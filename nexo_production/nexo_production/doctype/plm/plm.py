@@ -5,7 +5,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import flt
 
-from nexo_production.production import default_company, operation_warehouse
+from nexo_production.production import default_company, ensure_subcontracting_bom, operation_warehouse
 
 # Customer Order statuses a PLM can be made from.
 OPEN_ORDER_STATUSES = ("Confirmed", "In Production")
@@ -221,11 +221,13 @@ class PLM(Document):
 		rows = frappe.get_all(
 			"Route Operation",
 			filters={"parent": self.route, "parenttype": "Route"},
-			fields=["operation", "operation_type"],
+			fields=["operation", "operation_type", "supplier"],
 			order_by="idx",
 		)
 		for row in rows:
-			self.append("operations", {"operation": row.operation, "operation_type": row.operation_type})
+			self.append(
+				"operations", {"operation": row.operation, "operation_type": row.operation_type, "supplier": row.supplier}
+			)
 
 	def part_yield(self, part):
 		"""Combined yield of one part: cutting yield x the yield of each process it goes through. 0 means 100%."""
@@ -498,7 +500,12 @@ class PLM(Document):
 		)
 		bom.insert()
 		bom.submit()
+		if self.operation_type(row.operation) == "Outsourced":
+			ensure_subcontracting_bom(row.item, bom.name, row.operation)
 		return bom.name
+
+	def operation_type(self, operation):
+		return next((op.operation_type for op in self.operations if op.operation == operation), None)
 
 	@frappe.whitelist()
 	def sync_from_order(self):
@@ -616,6 +623,8 @@ class PLM(Document):
 		key = key[:140]
 		existing = frappe.db.get_value("Item", {"sku_key": key}) or (key if frappe.db.exists("Item", key) else None)
 		if existing:
+			if op.operation_type == "Outsourced":
+				frappe.db.set_value("Item", existing, "is_sub_contracted_item", 1)
 			return existing
 
 		item = frappe.get_doc(
@@ -627,6 +636,7 @@ class PLM(Document):
 				"stock_uom": row["uom"],
 				"is_stock_item": 1,
 				"include_item_in_manufacturing": 1,
+				"is_sub_contracted_item": 1 if op.operation_type == "Outsourced" else 0,
 				"sku_key": key,
 				"production_operation": op.operation,
 				"operation_type": op.operation_type,
