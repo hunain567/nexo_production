@@ -1,0 +1,66 @@
+{
+ "doctype": "DocType",
+ "name": "Customer Order Revision",
+ "module": "Nexo Production",
+ "custom": 0,
+ "engine": "InnoDB",
+ "creation": "2026-10-15 00:00:00",
+ "modified": "2026-10-15 09:40:00",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "fields": [
+  {
+   "fieldname": "revision",
+   "fieldtype": "Int",
+   "label": "Revision",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "revised_on",
+   "fieldtype": "Datetime",
+   "label": "Revised On",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "revised_by",
+   "fieldtype": "Link",
+   "label": "Revised By",
+   "options": "User",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "label": "Reason",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "changes",
+   "fieldtype": "Small Text",
+   "label": "Changes",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 3
+  }
+ ],
+ "field_order": [
+  "revision",
+  "revised_on",
+  "revised_by",
+  "reason",
+  "changes"
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "permissions": [],
+ "istable": 1
+}

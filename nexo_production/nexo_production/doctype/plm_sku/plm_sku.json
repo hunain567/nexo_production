@@ -1,0 +1,148 @@
+{
+ "doctype": "DocType",
+ "name": "PLM SKU",
+ "module": "Nexo Production",
+ "custom": 0,
+ "engine": "InnoDB",
+ "creation": "2026-10-15 00:00:00",
+ "modified": "2026-10-15 10:10:00",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "fields": [
+  {
+   "fieldname": "operation",
+   "fieldtype": "Link",
+   "label": "Operation",
+   "options": "Operation",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "item",
+   "fieldtype": "Link",
+   "label": "SKU",
+   "options": "Item",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "item_name",
+   "fieldtype": "Data",
+   "label": "Item Name",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 3
+  },
+  {
+   "fieldname": "qty",
+   "fieldtype": "Float",
+   "label": "Qty",
+   "in_list_view": 1,
+   "read_only": 1,
+   "precision": "2",
+   "columns": 1
+  },
+  {
+   "fieldname": "uom",
+   "fieldtype": "Link",
+   "label": "UOM",
+   "options": "UOM",
+   "read_only": 1
+  },
+  {
+   "fieldname": "operation_type",
+   "fieldtype": "Data",
+   "label": "Type",
+   "read_only": 1
+  },
+  {
+   "fieldname": "bom",
+   "fieldtype": "Link",
+   "label": "BOM",
+   "options": "BOM",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "warehouse",
+   "fieldtype": "Link",
+   "label": "Store",
+   "options": "Warehouse",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 2,
+   "description": "Where this SKU is kept after its operation"
+  },
+  {
+   "fieldname": "column_break_s",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "fabric",
+   "fieldtype": "Link",
+   "label": "Fabric",
+   "options": "Item",
+   "read_only": 1
+  },
+  {
+   "fieldname": "fabric_color",
+   "fieldtype": "Link",
+   "label": "Fabric Color",
+   "options": "Color",
+   "read_only": 1
+  },
+  {
+   "fieldname": "color",
+   "fieldtype": "Link",
+   "label": "Garment Color",
+   "options": "Color",
+   "read_only": 1
+  },
+  {
+   "fieldname": "part",
+   "fieldtype": "Link",
+   "label": "Part",
+   "options": "Part",
+   "read_only": 1
+  },
+  {
+   "fieldname": "team",
+   "fieldtype": "Link",
+   "label": "Team",
+   "options": "Team",
+   "read_only": 1
+  },
+  {
+   "fieldname": "size",
+   "fieldtype": "Link",
+   "label": "Size",
+   "options": "Size",
+   "read_only": 1
+  }
+ ],
+ "field_order": [
+  "operation",
+  "item",
+  "item_name",
+  "qty",
+  "uom",
+  "operation_type",
+  "bom",
+  "warehouse",
+  "column_break_s",
+  "fabric",
+  "fabric_color",
+  "color",
+  "part",
+  "team",
+  "size"
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "permissions": [],
+ "istable": 1
+}

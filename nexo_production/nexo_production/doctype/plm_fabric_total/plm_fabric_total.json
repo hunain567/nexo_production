@@ -1,0 +1,59 @@
+{
+ "doctype": "DocType",
+ "name": "PLM Fabric Total",
+ "module": "Nexo Production",
+ "custom": 0,
+ "engine": "InnoDB",
+ "creation": "2026-10-15 00:00:00",
+ "modified": "2026-10-15 07:10:00",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "fields": [
+  {
+   "fieldname": "fabric",
+   "fieldtype": "Link",
+   "label": "Fabric",
+   "options": "Item",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "fabric_name",
+   "fieldtype": "Data",
+   "label": "Fabric Name",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 4
+  },
+  {
+   "fieldname": "required_qty",
+   "fieldtype": "Float",
+   "label": "Total Required",
+   "in_list_view": 1,
+   "read_only": 1,
+   "precision": "3",
+   "columns": 2
+  },
+  {
+   "fieldname": "uom",
+   "fieldtype": "Link",
+   "label": "UOM",
+   "options": "UOM",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 2
+  }
+ ],
+ "field_order": [
+  "fabric",
+  "fabric_name",
+  "required_qty",
+  "uom"
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "permissions": [],
+ "istable": 1
+}

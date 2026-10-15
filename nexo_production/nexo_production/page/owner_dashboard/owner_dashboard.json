@@ -1,0 +1,23 @@
+{
+ "content": null,
+ "creation": "2026-10-15 12:50:00",
+ "docstatus": 0,
+ "doctype": "Page",
+ "idx": 0,
+ "modified": "2026-10-15 12:50:00",
+ "modified_by": "Administrator",
+ "module": "Nexo Production",
+ "name": "owner-dashboard",
+ "owner": "Administrator",
+ "page_name": "owner-dashboard",
+ "roles": [
+  {"role": "System Manager"},
+  {"role": "Manufacturing Manager"},
+  {"role": "Sales Manager"}
+ ],
+ "script": null,
+ "standard": "Yes",
+ "style": null,
+ "system_page": 0,
+ "title": "Owner Dashboard"
+}

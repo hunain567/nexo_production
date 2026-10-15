@@ -1,0 +1,23 @@
+{
+ "content": null,
+ "creation": "2026-10-15 11:10:00",
+ "docstatus": 0,
+ "doctype": "Page",
+ "idx": 0,
+ "modified": "2026-10-15 11:10:00",
+ "modified_by": "Administrator",
+ "module": "Nexo Production",
+ "name": "bundle-scan",
+ "owner": "Administrator",
+ "page_name": "bundle-scan",
+ "roles": [
+  {"role": "Manufacturing User"},
+  {"role": "Manufacturing Manager"},
+  {"role": "System Manager"}
+ ],
+ "script": null,
+ "standard": "Yes",
+ "style": null,
+ "system_page": 0,
+ "title": "Bundle Scan"
+}

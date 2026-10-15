@@ -1,0 +1,174 @@
+{
+ "doctype": "DocType",
+ "name": "Cutting Entry",
+ "module": "Nexo Production",
+ "custom": 0,
+ "engine": "InnoDB",
+ "creation": "2026-10-15 00:00:00",
+ "modified": "2026-10-15 11:50:00",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "fields": [
+  {
+   "fieldname": "naming_series",
+   "fieldtype": "Select",
+   "label": "Series",
+   "options": "CUT-.#####",
+   "default": "CUT-.#####",
+   "hidden": 1
+  },
+  {
+   "fieldname": "customer_order",
+   "fieldtype": "Link",
+   "label": "Customer Order",
+   "options": "Customer Order",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "plm",
+   "fieldtype": "Link",
+   "label": "PLM",
+   "options": "PLM",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "style",
+   "fieldtype": "Link",
+   "label": "Style",
+   "options": "Style",
+   "fetch_from": "plm.style",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "posting_date",
+   "fieldtype": "Date",
+   "label": "Posting Date",
+   "reqd": 1,
+   "default": "Today"
+  },
+  {
+   "fieldname": "operation",
+   "fieldtype": "Link",
+   "label": "Operation",
+   "options": "Operation",
+   "read_only": 1,
+   "description": "The PLM's Cutting operation"
+  },
+  {
+   "fieldname": "section_items",
+   "fieldtype": "Section Break",
+   "label": "Bundles"
+  },
+  {
+   "fieldname": "bundles",
+   "fieldtype": "Table",
+   "label": "Bundles",
+   "options": "Cutting Entry Bundle",
+   "description": "Click Enter Bundles: pick the color, then enter how many bundles each size has; the pieces are split evenly."
+  },
+  {
+   "fieldname": "items",
+   "fieldtype": "Table",
+   "label": "Sizes Cut",
+   "options": "Cutting Entry Item",
+   "read_only": 1,
+   "description": "Totals of the bundles per color and size."
+  },
+  {
+   "fieldname": "section_totals",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "total_cut_qty",
+   "fieldtype": "Int",
+   "label": "Total Cut Qty",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_t",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "total_bundles",
+   "fieldtype": "Int",
+   "label": "Total Bundles",
+   "read_only": 1
+  },
+  {
+   "fieldname": "amended_from",
+   "fieldtype": "Link",
+   "label": "Amended From",
+   "options": "Cutting Entry",
+   "read_only": 1,
+   "no_copy": 1,
+   "print_hide": 1
+  }
+ ],
+ "field_order": [
+  "naming_series",
+  "customer_order",
+  "plm",
+  "style",
+  "column_break_1",
+  "posting_date",
+  "operation",
+  "section_items",
+  "bundles",
+  "items",
+  "section_totals",
+  "total_cut_qty",
+  "column_break_t",
+  "total_bundles",
+  "amended_from"
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "permissions": [
+  {
+   "role": "Manufacturing Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1,
+   "submit": 1,
+   "cancel": 1,
+   "amend": 1
+  },
+  {
+   "role": "Manufacturing User",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 0,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1,
+   "submit": 1,
+   "cancel": 1,
+   "amend": 1
+  }
+ ],
+ "is_submittable": 1,
+ "track_changes": 1,
+ "title_field": "style",
+ "search_fields": "customer_order,style",
+ "default_print_format": "Bundle Tickets"
+}

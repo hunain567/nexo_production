@@ -1,0 +1,23 @@
+{
+ "doctype": "Print Format",
+ "name": "Bundle Ticket",
+ "doc_type": "Bundle",
+ "module": "Nexo Production",
+ "standard": "Yes",
+ "custom_format": 1,
+ "print_format_type": "Jinja",
+ "disabled": 0,
+ "html": "{% set b = doc %}\n<div class=\"bt\">\n\t<div class=\"ln\"><span class=\"l\">PO #: <b>{{ frappe.db.get_value(\"Customer Order\", b.customer_order, \"customer_po_number\") or \"\" }}</b></span><span class=\"r\">B #: <b>{{ b.name }}</b></span></div>\n\t<div class=\"ln\"><span class=\"l\">Style: <b>{{ b.style }}</b></span><span class=\"r\">Size: <b>{{ b.size }}</b></span></div>\n\t<div class=\"ln\"><span class=\"l\">Color: <b>{{ b.color }}</b></span><span class=\"r\">QTY: <b>{{ b.qty }}</b></span></div>\n\t<div class=\"bt-code\">{{ code128_svg(b.name) }}</div>\n\t<div class=\"ln\"><span class=\"l\">Bundle: <b>{{ b.bundle_no }}</b>{% if b.team %} &nbsp; Team: <b>{{ b.team }}</b>{% endif %}</span><span class=\"r\"><b>{{ b.name }}</b></span></div>\n</div>",
+ "css": ".bt { width: 100mm !important; height: 50mm !important; border: 1mm double #000 !important; padding: 1.5mm 4mm !important;\n\tmargin: 0 0 3mm 0 !important; box-sizing: border-box; overflow: hidden; font-family: Arial, Helvetica, sans-serif;\n\tcolor: #000; page-break-after: always; page-break-inside: avoid; }\n.bt .ln { display: block; height: 6.5mm !important; line-height: 6.5mm !important; font-size: 12pt !important;\n\tmargin: 0 !important; padding: 0 !important; overflow: hidden; white-space: nowrap; }\n.bt .ln .l { float: left; }\n.bt .ln .r { float: right; }\n.bt b { font-weight: bold; }\n.bt-code { height: 16mm !important; margin: 1mm 0 0.5mm 0 !important; padding: 0 !important; line-height: 0 !important; }\n.bt-code svg { width: 100%; height: 16mm; display: block; }",
+ "creation": "2026-10-15 11:10:00",
+ "modified": "2026-10-15 12:30:00",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "docstatus": 0,
+ "idx": 0,
+ "align_labels_right": 0,
+ "line_breaks": 0,
+ "show_section_headings": 0,
+ "raw_printing": 0,
+ "print_format_builder": 0
+}

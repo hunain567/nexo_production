@@ -1,0 +1,504 @@
+{
+ "doctype": "DocType",
+ "name": "PLM",
+ "module": "Nexo Production",
+ "custom": 0,
+ "engine": "InnoDB",
+ "creation": "2026-10-15 00:00:00",
+ "modified": "2026-10-15 10:10:00",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "fields": [
+  {
+   "fieldname": "customer_order",
+   "fieldtype": "Link",
+   "label": "Customer Order",
+   "options": "Customer Order",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "style",
+   "fieldtype": "Link",
+   "label": "Style",
+   "options": "Style",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "label": "Customer",
+   "options": "Customer",
+   "fetch_from": "customer_order.customer",
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "customer_po_number",
+   "fieldtype": "Data",
+   "label": "Customer PO Number",
+   "fetch_from": "customer_order.customer_po_number",
+   "read_only": 1
+  },
+  {
+   "fieldname": "order_revision",
+   "fieldtype": "Int",
+   "label": "Order Revision",
+   "read_only": 1,
+   "default": "0",
+   "description": "Customer Order revision this PLM follows"
+  },
+  {
+   "fieldname": "merchandiser",
+   "fieldtype": "Link",
+   "label": "Merchandiser",
+   "options": "User",
+   "fetch_from": "customer_order.merchandiser",
+   "fetch_if_empty": 1
+  },
+  {
+   "fieldname": "deadline",
+   "fieldtype": "Date",
+   "label": "Deadline"
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "style_name",
+   "fieldtype": "Data",
+   "label": "Style Name",
+   "fetch_from": "style.style_name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "dress_category",
+   "fieldtype": "Link",
+   "label": "Dress Category",
+   "options": "Dress Category",
+   "fetch_from": "style.dress_category",
+   "read_only": 1
+  },
+  {
+   "fieldname": "gender",
+   "fieldtype": "Data",
+   "label": "Gender",
+   "fetch_from": "style.gender",
+   "read_only": 1
+  },
+  {
+   "fieldname": "image",
+   "fieldtype": "Attach Image",
+   "label": "Image",
+   "fetch_from": "style.image",
+   "read_only": 1
+  },
+  {
+   "fieldname": "spec_file",
+   "fieldtype": "Attach",
+   "label": "Spec File"
+  },
+  {
+   "fieldname": "section_sales",
+   "fieldtype": "Section Break",
+   "label": "Sales and Production"
+  },
+  {
+   "fieldname": "sales_order",
+   "fieldtype": "Link",
+   "label": "Sales Order",
+   "options": "Sales Order",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "column_break_sales",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "production_plan",
+   "fieldtype": "Link",
+   "label": "Production Plan",
+   "options": "Production Plan",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "section_instructions",
+   "fieldtype": "Section Break",
+   "label": "Description and Instructions"
+  },
+  {
+   "fieldname": "description",
+   "fieldtype": "Text Editor",
+   "label": "Description",
+   "fetch_from": "style.description",
+   "fetch_if_empty": 1
+  },
+  {
+   "fieldname": "instructions",
+   "fieldtype": "Small Text",
+   "label": "Instructions"
+  },
+  {
+   "fieldname": "section_qty",
+   "fieldtype": "Tab Break",
+   "label": "Size Detail"
+  },
+  {
+   "fieldname": "extra_percent",
+   "fieldtype": "Percent",
+   "label": "Extra %",
+   "default": "5",
+   "description": "Loaded from the Customer Order. Planned Qty = Order Qty + Extra %."
+  },
+  {
+   "fieldname": "qty_matrix",
+   "fieldtype": "HTML",
+   "label": "Color / Size Matrix"
+  },
+  {
+   "fieldname": "section_qty_rows",
+   "fieldtype": "Section Break",
+   "label": "Rows",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "quantities",
+   "fieldtype": "Table",
+   "label": "Quantities",
+   "options": "PLM Quantity",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_totals",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "total_order_qty",
+   "fieldtype": "Int",
+   "label": "Total Order Qty",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "total_planned_qty",
+   "fieldtype": "Int",
+   "label": "Total Planned Qty",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_parts",
+   "fieldtype": "Tab Break",
+   "label": "Size Wise Consumption"
+  },
+  {
+   "fieldname": "parts",
+   "fieldtype": "Table",
+   "label": "Parts",
+   "options": "PLM Part",
+   "reqd": 1
+  },
+  {
+   "fieldname": "markers",
+   "fieldtype": "Table",
+   "label": "Markers",
+   "options": "PLM Marker",
+   "description": "Filled from Parts when you save or click Load Markers. Enter consumption per piece for each marker."
+  },
+  {
+   "fieldname": "section_colors",
+   "fieldtype": "Section Break",
+   "label": "Marker Colors"
+  },
+  {
+   "fieldname": "marker_colors",
+   "fieldtype": "Table",
+   "label": "Marker Colors",
+   "options": "PLM Marker Color",
+   "description": "Fabric color of each marker in each garment color. It starts as the garment color; change it where a marker is cut in a contrast color, e.g. white sleeves on a black body."
+  },
+  {
+   "fieldname": "section_fabric",
+   "fieldtype": "Section Break",
+   "label": "Fabric Required"
+  },
+  {
+   "fieldname": "fabric_total",
+   "fieldtype": "Table",
+   "label": "Total Fabric",
+   "options": "PLM Fabric Total",
+   "read_only": 1
+  },
+  {
+   "fieldname": "fabric_required",
+   "fieldtype": "Table",
+   "label": "Color Wise Fabric",
+   "options": "PLM Fabric Required",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_accessories",
+   "fieldtype": "Tab Break",
+   "label": "Accessories"
+  },
+  {
+   "fieldname": "accessories",
+   "fieldtype": "Table",
+   "label": "Accessories",
+   "options": "PLM Accessory",
+   "description": "Required Qty = Consumption x Planned Qty of the matching sizes and teams."
+  },
+  {
+   "fieldname": "section_packing",
+   "fieldtype": "Tab Break",
+   "label": "Packing Detail"
+  },
+  {
+   "fieldname": "packing_items",
+   "fieldtype": "Table",
+   "label": "Packing Items",
+   "options": "PLM Packing Item",
+   "description": "Required Qty = Planned Qty of the matching sizes / Pieces per Pack, rounded up."
+  },
+  {
+   "fieldname": "section_operations",
+   "fieldtype": "Tab Break",
+   "label": "Operations"
+  },
+  {
+   "fieldname": "route",
+   "fieldtype": "Link",
+   "label": "Route",
+   "options": "Route",
+   "description": "Pick a route to load its operations, then add or remove what this garment needs."
+  },
+  {
+   "fieldname": "operations",
+   "fieldtype": "Table",
+   "label": "Operations",
+   "options": "PLM Operation"
+  },
+  {
+   "fieldname": "section_sku",
+   "fieldtype": "Tab Break",
+   "label": "SKU"
+  },
+  {
+   "fieldname": "sku_summary",
+   "fieldtype": "HTML",
+   "label": "Operation Wise SKUs"
+  },
+  {
+   "fieldname": "skus",
+   "fieldtype": "Table",
+   "label": "SKUs",
+   "options": "PLM SKU",
+   "read_only": 1,
+   "description": "Made by Create SKUs. Fabric operations before Cutting get one SKU per fabric, fabric color and garment color; Cutting gets one per part, garment color, team and size; Stitching and later get one per garment color, team and size."
+  },
+  {
+   "fieldname": "section_bom",
+   "fieldtype": "Tab Break",
+   "label": "BOM"
+  },
+  {
+   "fieldname": "bom_list",
+   "fieldtype": "HTML",
+   "label": "BOMs"
+  },
+  {
+   "fieldname": "section_calculations",
+   "fieldtype": "Tab Break",
+   "label": "Calculations"
+  },
+  {
+   "fieldname": "fabric_calculation",
+   "fieldtype": "Table",
+   "label": "Fabric Calculation",
+   "options": "PLM Fabric Calculation",
+   "description": "Qty with Yield = Required Qty / Yield %. Yield comes from the cutting and process yields of the parts cut from that fabric. Enter rates; they are kept when quantities change."
+  },
+  {
+   "fieldname": "accessory_calculation",
+   "fieldtype": "Table",
+   "label": "Accessories Calculation",
+   "options": "PLM Accessory Calculation"
+  },
+  {
+   "fieldname": "packing_calculation",
+   "fieldtype": "Table",
+   "label": "Packing Calculation",
+   "options": "PLM Packing Calculation"
+  },
+  {
+   "fieldname": "section_cost",
+   "fieldtype": "Section Break",
+   "label": "Cost"
+  },
+  {
+   "fieldname": "fabric_cost",
+   "fieldtype": "Currency",
+   "label": "Fabric Cost",
+   "read_only": 1
+  },
+  {
+   "fieldname": "accessory_cost",
+   "fieldtype": "Currency",
+   "label": "Accessories Cost",
+   "read_only": 1
+  },
+  {
+   "fieldname": "packing_cost",
+   "fieldtype": "Currency",
+   "label": "Packing Cost",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_cost",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "total_material_cost",
+   "fieldtype": "Currency",
+   "label": "Total Material Cost",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cost_per_piece",
+   "fieldtype": "Currency",
+   "label": "Material Cost / Piece",
+   "read_only": 1,
+   "description": "Total Material Cost / Total Order Qty"
+  }
+ ],
+ "field_order": [
+  "customer_order",
+  "style",
+  "customer",
+  "customer_po_number",
+  "order_revision",
+  "merchandiser",
+  "deadline",
+  "column_break_1",
+  "style_name",
+  "dress_category",
+  "gender",
+  "image",
+  "spec_file",
+  "section_sales",
+  "sales_order",
+  "column_break_sales",
+  "production_plan",
+  "section_instructions",
+  "description",
+  "instructions",
+  "section_qty",
+  "extra_percent",
+  "qty_matrix",
+  "section_qty_rows",
+  "quantities",
+  "section_totals",
+  "total_order_qty",
+  "column_break_2",
+  "total_planned_qty",
+  "section_parts",
+  "parts",
+  "markers",
+  "section_colors",
+  "marker_colors",
+  "section_fabric",
+  "fabric_total",
+  "fabric_required",
+  "section_accessories",
+  "accessories",
+  "section_packing",
+  "packing_items",
+  "section_operations",
+  "route",
+  "operations",
+  "section_sku",
+  "sku_summary",
+  "skus",
+  "section_bom",
+  "bom_list",
+  "section_calculations",
+  "fabric_calculation",
+  "accessory_calculation",
+  "packing_calculation",
+  "section_cost",
+  "fabric_cost",
+  "accessory_cost",
+  "packing_cost",
+  "column_break_cost",
+  "total_material_cost",
+  "cost_per_piece"
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "permissions": [
+  {
+   "role": "Manufacturing Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Manufacturing User",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 0,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Sales Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Sales User",
+   "read": 1,
+   "write": 0,
+   "create": 0,
+   "delete": 0,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  }
+ ],
+ "autoname": "format:{style}-PLM-{####}",
+ "track_changes": 1,
+ "title_field": "style",
+ "search_fields": "customer_order,customer,style",
+ "image_field": "image"
+}

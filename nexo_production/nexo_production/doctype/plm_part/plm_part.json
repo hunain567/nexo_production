@@ -1,0 +1,202 @@
+{
+ "doctype": "DocType",
+ "name": "PLM Part",
+ "module": "Nexo Production",
+ "custom": 0,
+ "engine": "InnoDB",
+ "creation": "2026-10-15 00:00:00",
+ "modified": "2026-10-15 06:50:00",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "fields": [
+  {
+   "fieldname": "part_name",
+   "fieldtype": "Link",
+   "label": "Part",
+   "options": "Part",
+   "reqd": 1,
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "part_type",
+   "fieldtype": "Data",
+   "label": "Part Type",
+   "fetch_from": "part_name.part_type",
+   "read_only": 1
+  },
+  {
+   "fieldname": "article",
+   "fieldtype": "Link",
+   "label": "Article",
+   "options": "Dress Category",
+   "in_list_view": 1,
+   "columns": 1,
+   "description": "Which garment of the set this part belongs to, e.g. Shirt or Short"
+  },
+  {
+   "fieldname": "fabric",
+   "fieldtype": "Link",
+   "label": "Fabric",
+   "options": "Item",
+   "reqd": 1,
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "fabric_name",
+   "fieldtype": "Data",
+   "label": "Fabric Name",
+   "fetch_from": "fabric.item_name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "fabric_group",
+   "fieldtype": "Link",
+   "label": "Fabric Group",
+   "options": "Item Group",
+   "fetch_from": "fabric.item_group",
+   "read_only": 1
+  },
+  {
+   "fieldname": "width",
+   "fieldtype": "Data",
+   "label": "Width",
+   "description": "Fabric width, e.g. 60\""
+  },
+  {
+   "fieldname": "marker",
+   "fieldtype": "Data",
+   "label": "Marker",
+   "reqd": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "standard_size",
+   "fieldtype": "Check",
+   "label": "Standard Size",
+   "description": "Same consumption for every size"
+  },
+  {
+   "fieldname": "ready_made",
+   "fieldtype": "Check",
+   "label": "Ready Made",
+   "description": "Bought ready, not cut in house"
+  },
+  {
+   "fieldname": "column_break_p",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "dyeing",
+   "fieldtype": "Check",
+   "label": "Dyeing"
+  },
+  {
+   "fieldname": "bulk_printing",
+   "fieldtype": "Check",
+   "label": "Bulk Printing"
+  },
+  {
+   "fieldname": "printing",
+   "fieldtype": "Check",
+   "label": "Printing"
+  },
+  {
+   "fieldname": "printing_yield",
+   "fieldtype": "Percent",
+   "label": "Printing Yield",
+   "depends_on": "printing"
+  },
+  {
+   "fieldname": "printing_priority",
+   "fieldtype": "Int",
+   "label": "Printing Priority",
+   "depends_on": "printing"
+  },
+  {
+   "fieldname": "embroidery",
+   "fieldtype": "Check",
+   "label": "Embroidery"
+  },
+  {
+   "fieldname": "designing",
+   "fieldtype": "Check",
+   "label": "Designing"
+  },
+  {
+   "fieldname": "designing_yield",
+   "fieldtype": "Percent",
+   "label": "Designing Yield",
+   "depends_on": "designing"
+  },
+  {
+   "fieldname": "heat_transfer",
+   "fieldtype": "Check",
+   "label": "Heat Transfer"
+  },
+  {
+   "fieldname": "heat_transfer_yield",
+   "fieldtype": "Percent",
+   "label": "Heat Transfer Yield",
+   "depends_on": "heat_transfer"
+  },
+  {
+   "fieldname": "handwork",
+   "fieldtype": "Check",
+   "label": "Handwork"
+  },
+  {
+   "fieldname": "handwork_yield",
+   "fieldtype": "Percent",
+   "label": "Handwork Yield",
+   "depends_on": "handwork"
+  },
+  {
+   "fieldname": "cutting_yield",
+   "fieldtype": "Percent",
+   "label": "Cutting Yield",
+   "depends_on": "eval:!doc.ready_made"
+  },
+  {
+   "fieldname": "cutting_priority",
+   "fieldtype": "Int",
+   "label": "Cutting Priority",
+   "depends_on": "eval:!doc.ready_made"
+  }
+ ],
+ "field_order": [
+  "part_name",
+  "part_type",
+  "article",
+  "fabric",
+  "fabric_name",
+  "fabric_group",
+  "width",
+  "marker",
+  "standard_size",
+  "ready_made",
+  "column_break_p",
+  "dyeing",
+  "bulk_printing",
+  "printing",
+  "printing_yield",
+  "printing_priority",
+  "embroidery",
+  "designing",
+  "designing_yield",
+  "heat_transfer",
+  "heat_transfer_yield",
+  "handwork",
+  "handwork_yield",
+  "cutting_yield",
+  "cutting_priority"
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "permissions": [],
+ "istable": 1,
+ "editable_grid": 1
+}

@@ -1,0 +1,76 @@
+{
+ "doctype": "DocType",
+ "name": "Customer Order Style",
+ "module": "Nexo Production",
+ "custom": 0,
+ "engine": "InnoDB",
+ "creation": "2026-10-15 00:00:00",
+ "modified": "2026-10-15 09:40:00",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "fields": [
+  {
+   "fieldname": "style",
+   "fieldtype": "Link",
+   "label": "Style",
+   "options": "Style",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "total_qty",
+   "fieldtype": "Int",
+   "label": "Total Qty",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "rate",
+   "fieldtype": "Currency",
+   "label": "Rate",
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "amount",
+   "fieldtype": "Currency",
+   "label": "Amount",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "plm",
+   "fieldtype": "Data",
+   "label": "PLM",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 2,
+   "description": "Filled when the PLM is created"
+  },
+  {
+   "fieldname": "plm_status",
+   "fieldtype": "Data",
+   "label": "PLM Status",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 3,
+   "description": "Whether the PLM, its SKUs and BOMs follow the latest revision"
+  }
+ ],
+ "field_order": [
+  "style",
+  "total_qty",
+  "rate",
+  "amount",
+  "plm",
+  "plm_status"
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "permissions": [],
+ "istable": 1,
+ "editable_grid": 1
+}

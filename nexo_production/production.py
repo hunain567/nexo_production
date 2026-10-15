@@ -1,0 +1,356 @@
+"""Stores of the production flow: each operation puts its output in its own warehouse,
+raw materials (fabric, accessories, packing) come from the default store."""
+
+import frappe
+from frappe import _
+from frappe.utils import flt
+
+
+def default_company():
+	return frappe.defaults.get_user_default("Company") or frappe.db.get_single_value(
+		"Global Defaults", "default_company"
+	)
+
+
+def operation_warehouse(operation, company=None):
+	"""The operation's store (Operation > Production Warehouse), made the first time it is needed."""
+	warehouse = frappe.db.get_value("Operation", operation, "production_warehouse")
+	if warehouse:
+		return warehouse
+
+	company = company or default_company()
+	abbr = frappe.get_cached_value("Company", company, "abbr")
+	warehouse = f"{operation} - {abbr}"
+	if not frappe.db.exists("Warehouse", warehouse):
+		root = frappe.db.get_value(
+			"Warehouse", {"company": company, "is_group": 1, "parent_warehouse": ["in", ["", None]]}
+		)
+		frappe.get_doc(
+			{"doctype": "Warehouse", "warehouse_name": operation, "company": company, "parent_warehouse": root}
+		).insert()
+	frappe.db.set_value("Operation", operation, "production_warehouse", warehouse)
+	return warehouse
+
+
+def raw_material_warehouse():
+	warehouse = frappe.db.get_single_value("Stock Settings", "default_warehouse")
+	if not warehouse:
+		frappe.throw(_("Set Default Warehouse in Stock Settings; raw materials are issued from it."))
+	return warehouse
+
+
+def item_warehouse(item_code):
+	"""Where an item waits for the next step: its operation's store if it is a SKU, else the raw material store."""
+	operation = frappe.db.get_value("Item", item_code, "production_operation")
+	return operation_warehouse(operation) if operation else raw_material_warehouse()
+
+
+def unlink_from_customer_order(doc, method=None):
+	"""A cancelled or deleted Sales Order / Production Plan frees the Customer Order to make a new one."""
+	if not doc.get("customer_order"):
+		return
+	field = "sales_order" if doc.doctype == "Sales Order" else "production_plan"
+	frappe.db.set_value("Customer Order", {"name": doc.customer_order, field: doc.name}, field, None)
+	frappe.db.set_value("PLM", {"customer_order": doc.customer_order, field: doc.name}, field, None)
+	if doc.doctype == "Production Plan":
+		frappe.db.set_value("Customer Order", doc.customer_order, "work_orders", 0)
+
+
+def set_work_order_stores(production_plan, submit=True):
+	"""Draft Work Orders of a Production Plan: take input from the previous operation's store,
+	put output in the own operation's store, no separate material transfer, then submit them
+	so nobody has to submit them one by one. Safe to run again."""
+	customer_order = frappe.db.get_value("Production Plan", production_plan, "customer_order")
+	raw_store = raw_material_warehouse()
+	names = frappe.get_all("Work Order", filters={"production_plan": production_plan, "docstatus": 0}, pluck="name")
+	for name in names:
+		wo = frappe.get_doc("Work Order", name)
+		wo.customer_order = customer_order
+		wo.production_operation = frappe.db.get_value("Item", wo.production_item, "production_operation")
+		wo.skip_transfer = 1
+		wo.source_warehouse = raw_store
+		wo.fg_warehouse = item_warehouse(wo.production_item)
+		for row in wo.required_items:
+			row.source_warehouse = item_warehouse(row.item_code)
+		wo.save()
+		if submit:
+			wo.submit()
+	frappe.db.commit()
+	print(f"{len(names)} Work Orders set" + (" and submitted" if submit else ""))
+	return len(names)
+
+
+def service_item(operation, uom):
+	"""Non-stock item the supplier bills for an outsourced operation, e.g. "Printing Service"."""
+	name = f"{operation} Service"
+	if not frappe.db.exists("Item", name):
+		group = "Services" if frappe.db.exists("Item Group", "Services") else "All Item Groups"
+		frappe.get_doc(
+			{
+				"doctype": "Item",
+				"item_code": name,
+				"item_name": name,
+				"item_group": group,
+				"stock_uom": uom,
+				"is_stock_item": 0,
+				"is_purchase_item": 1,
+			}
+		).insert()
+	return name
+
+
+def ensure_subcontracting_bom(item_code, bom, operation):
+	"""ERPNext needs a Subcontracting BOM to buy an outsourced step: SKU <- its BOM + the operation's service."""
+	uom = frappe.db.get_value("Item", item_code, "stock_uom")
+	existing = frappe.db.get_value("Subcontracting BOM", {"finished_good": item_code, "is_active": 1})
+	if existing:
+		frappe.db.set_value("Subcontracting BOM", existing, "finished_good_bom", bom)
+		return existing
+	service = service_item(operation, uom)
+	doc = frappe.get_doc(
+		{
+			"doctype": "Subcontracting BOM",
+			"is_active": 1,
+			"finished_good": item_code,
+			"finished_good_qty": 1,
+			"finished_good_bom": bom,
+			"service_item": service,
+			"service_item_qty": 1,
+			"service_item_uom": frappe.db.get_value("Item", service, "stock_uom"),
+		}
+	)
+	doc.insert()
+	return doc.name
+
+
+def prepare_outsourced_skus():
+	"""For PLMs made before subcontracting: mark outsourced SKUs and give them a Subcontracting BOM."""
+	rows = frappe.db.sql(
+		"""select s.item, s.bom, s.operation
+		from `tabPLM SKU` s join `tabPLM Operation` o on o.parent = s.parent and o.operation = s.operation
+		where o.operation_type = 'Outsourced' and ifnull(s.bom, '') != ''""",
+		as_dict=True,
+	)
+	for row in rows:
+		frappe.db.set_value("Item", row.item, "is_sub_contracted_item", 1)
+		ensure_subcontracting_bom(row.item, row.bom, row.operation)
+	frappe.db.commit()
+	print(f"{len(rows)} outsourced SKUs ready for subcontracting")
+
+
+def submit_draft_work_orders():
+	"""One-off: set stores on and submit every draft Work Order of the Customer Orders' Production Plans."""
+	for pp in frappe.get_all(
+		"Production Plan", filters={"customer_order": ["is", "set"], "docstatus": 1}, pluck="name"
+	):
+		print(pp, end=": ")
+		set_work_order_stores(pp)
+
+
+def work_orders_for(item_code, customer_order):
+	"""A SKU can have several Work Orders (one per parent step when the Production Plan did not
+	combine sub-assemblies), oldest first."""
+	return frappe.get_all(
+		"Work Order",
+		filters={"production_item": item_code, "customer_order": customer_order, "docstatus": ["<", 2]},
+		fields=["name", "qty", "produced_qty"],
+		order_by="creation asc",
+	)
+
+
+def allocate(item_code, customer_order, qty):
+	"""Split qty of a SKU over its Work Orders, filling each one's pending qty in turn;
+	anything beyond goes on the last one. Returns [(work_order, qty)], empty if it has none."""
+	wos = work_orders_for(item_code, customer_order)
+	if not wos:
+		return []
+	out, left = [], flt(qty)
+	for wo in wos:
+		take = min(max(flt(wo.qty) - flt(wo.produced_qty), 0), left)
+		if take > 0:
+			out.append([wo.name, round(take, 6)])
+			left = round(left - take, 6)
+	if left > 0.0001:
+		if out and out[-1][0] == wos[-1].name:
+			out[-1][1] = round(out[-1][1] + left, 6)
+		else:
+			out.append([wos[-1].name, round(left, 6)])
+	return [tuple(x) for x in out]
+
+
+def check_work_order_inputs(bookings):
+	"""bookings: [(work_order, qty)]. Each operation consumes the previous operation's output, so stop
+	with a clear message when that output (or a raw material) is not in its store yet."""
+	need = {}
+	for work_order, qty in bookings:
+		wo_qty = flt(frappe.db.get_value("Work Order", work_order, "qty")) or 1
+		for item in frappe.get_all(
+			"Work Order Item",
+			filters={"parent": work_order},
+			fields=["item_code", "source_warehouse", "required_qty"],
+		):
+			key = (item.item_code, item.source_warehouse)
+			need[key] = need.get(key, 0) + flt(item.required_qty) * flt(qty) / wo_qty
+
+	short = []
+	for (item_code, warehouse), qty in need.items():
+		in_stock = flt(frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": warehouse}, "actual_qty"))
+		if in_stock + 0.001 >= qty:
+			continue
+		operation = frappe.db.get_value("Item", item_code, "production_operation")
+		if operation:
+			how = _("book {0} first").format(operation)
+		else:
+			how = _("receive it with a Purchase Receipt or Material Receipt (with rate)")
+		short.append(
+			_("{0}: needs {1}, {2} has {3}. Please {4}.").format(
+				item_code, round(qty, 3), warehouse, round(in_stock, 3), how
+			)
+		)
+	if short:
+		frappe.throw("<br>".join(short), title=_("Input not in store yet"))
+
+
+def book_work_order(work_order, qty, posting_date=None, **links):
+	"""Manufacture Stock Entry for qty of a Work Order (submitting the Work Order first if it is a draft).
+	links: custom Stock Entry fields to set, e.g. cutting_entry or bundle."""
+	from erpnext.manufacturing.doctype.work_order.work_order import make_stock_entry
+
+	if frappe.db.get_value("Work Order", work_order, "docstatus") == 0:
+		frappe.get_doc("Work Order", work_order).submit()
+	se = frappe.get_doc(make_stock_entry(work_order, "Manufacture", qty))
+	if posting_date:
+		se.set_posting_time = 1
+		se.posting_date = posting_date
+	se.update(links)
+	se.insert()
+	se.submit()
+	return se.name
+
+
+def cancel_stock_entries(names):
+	for name in reversed(names):
+		if name and frappe.db.get_value("Stock Entry", name, "docstatus") == 1:
+			frappe.get_doc("Stock Entry", name).cancel()
+
+
+# Code 128 (set B) bar/space widths, values 0-106 (106 = stop).
+CODE128 = (
+	"212222 222122 222221 121223 121322 131222 122213 122312 132212 221213 221312 231212 112232 122132 "
+	"122231 113222 123122 123221 223211 221132 221231 213212 223112 312131 311222 321122 321221 312212 "
+	"322112 322211 212123 212321 232121 111323 131123 131321 112313 132113 132311 211313 231113 231311 "
+	"112133 112331 132131 113123 113321 133121 313121 211331 231131 213113 213311 213131 311123 311321 "
+	"331121 312113 312311 332111 314111 221411 431111 111224 111422 121124 121421 141122 141221 112214 "
+	"112412 122114 122411 142112 142211 241211 221114 413111 241112 134111 111242 121142 121241 114212 "
+	"124112 124211 411212 421112 421211 212141 214121 412121 111143 111341 131141 114113 114311 411113 "
+	"411311 113141 114131 311141 411131 211412 211214 211232 2331112"
+).split()
+
+
+def code128_svg(text, height=50, module=2):
+	"""Barcode for a bundle ticket (any 1D/2D scanner reads Code 128). Used in print formats."""
+	text = str(text)
+	values = [104] + [ord(c) - 32 for c in text]
+	values.append(sum(v * max(i, 1) for i, v in enumerate(values)) % 103)
+	values.append(106)
+	x = 10 * module
+	bars = []
+	for v in values:
+		for i, w in enumerate(CODE128[v]):
+			w = int(w) * module
+			if i % 2 == 0:
+				bars.append(f'<rect x="{x}" y="0" width="{w}" height="{height}"/>')
+			x += w
+	width = x + 10 * module
+	return (
+		f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
+		f'viewBox="0 0 {width} {height}" preserveAspectRatio="none"><rect width="{width}" height="{height}" fill="#fff"/>'
+		f'<g fill="#000">{"".join(bars)}</g></svg>'
+	)
+
+
+def plm_route(plm):
+	"""The PLM's operations in order with what each outputs: fabric / part / garment."""
+	return [
+		frappe._dict(operation=op.operation, operation_type=op.operation_type, stage=stage)
+		for op, stage in zip(plm.operations, plm.sku_stages())
+	]
+
+
+def cutting_operation(plm):
+	op = next((r for r in plm_route(plm) if r.stage == "part"), None)
+	if not op:
+		frappe.throw(_("{0} has no Cutting operation in its Operations tab.").format(plm.name))
+	return op
+
+
+def operation_skus(plm, operation, color, team, size):
+	"""The SKUs one bundle (color, team, size) makes at an operation: one per part, or the garment."""
+	return [
+		s.item
+		for s in plm.skus
+		if s.operation == operation and s.color == color and (s.team or "") == (team or "") and s.size == size
+	]
+
+
+def rebuild_work_orders(customer_order):
+	"""One-off (Hunain approved 2026-10-15) for orders whose Production Plan made several Work Orders
+	per SKU: cancel those Work Orders, their draft subcontracting POs and the Production Plan, then make
+	the Production Plan again with sub-assemblies combined: one Work Order per SKU at the full qty.
+	Stops if anything is already booked on them (cancel the Master Production Tools first)."""
+	co = frappe.get_doc("Customer Order", customer_order)
+	pp_name = co.production_plan
+	if not pp_name:
+		print("No Production Plan on", customer_order)
+		return
+	wos = frappe.get_all("Work Order", filters={"production_plan": pp_name, "docstatus": ["<", 2]}, pluck="name")
+	booked = frappe.get_all(
+		"Stock Entry",
+		filters={"work_order": ["in", wos or [""]], "docstatus": 1},
+		fields=["name", "master_production_tool", "cutting_entry", "bundle"],
+	)
+	if booked:
+		print("STOP: production is booked on these Work Orders. Cancel these first, then run again:")
+		for name in sorted({b.master_production_tool or b.cutting_entry or b.bundle or b.name for b in booked}):
+			print("  ", name)
+		return
+	pos = sorted(
+		set(frappe.get_all("Purchase Order Item", filters={"production_plan": pp_name, "docstatus": ["<", 2]}, pluck="parent"))
+	)
+
+	try:
+		for name in wos:
+			wo = frappe.get_doc("Work Order", name)
+			if wo.docstatus == 1:
+				wo.cancel()
+			else:
+				frappe.delete_doc("Work Order", name)
+		for name in pos:
+			po = frappe.get_doc("Purchase Order", name)
+			if po.docstatus == 1:
+				po.cancel()
+			else:
+				frappe.delete_doc("Purchase Order", name)
+		frappe.get_doc("Production Plan", pp_name).cancel()
+		print(f"Cancelled {len(wos)} Work Orders, {len(pos)} subcontracting POs and {pp_name}")
+
+		co = frappe.get_doc("Customer Order", customer_order)
+		co.create_production_plan()
+		co.reload()
+		pp = frappe.get_doc("Production Plan", co.production_plan)
+		pp.submit()
+		co.reload()
+		count = co.create_work_orders()
+		frappe.db.commit()
+	except Exception:
+		frappe.db.rollback()
+		print("FAILED, nothing was changed:")
+		raise
+	print(f"New Production Plan {pp.name} with {count} Work Orders (one per SKU)")
+	for wo in frappe.get_all(
+		"Work Order",
+		filters={"production_plan": pp.name, "docstatus": 1, "production_operation": ["in", ["Designing", "Printing", "Heat Transfer"]]},
+		fields=["name", "production_item", "qty"],
+		order_by="production_item",
+	):
+		print(f"   {wo.production_item:<40} {wo.qty:>10.2f}  {wo.name}")

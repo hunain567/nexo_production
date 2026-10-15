@@ -1,0 +1,88 @@
+{
+ "doctype": "DocType",
+ "name": "Cutting Entry Item",
+ "module": "Nexo Production",
+ "custom": 0,
+ "engine": "InnoDB",
+ "creation": "2026-10-15 00:00:00",
+ "modified": "2026-10-15 11:50:00",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "fields": [
+  {
+   "fieldname": "color",
+   "fieldtype": "Link",
+   "label": "Garment Color",
+   "options": "Color",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "team",
+   "fieldtype": "Link",
+   "label": "Team",
+   "options": "Team",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "size",
+   "fieldtype": "Link",
+   "label": "Size",
+   "options": "Size",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "planned_qty",
+   "fieldtype": "Int",
+   "label": "Planned Qty",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "cut_before",
+   "fieldtype": "Int",
+   "label": "Cut Before",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "cut_qty",
+   "fieldtype": "Int",
+   "label": "Cut Qty",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 1,
+   "description": "Total of this size's bundles"
+  },
+  {
+   "fieldname": "bundles",
+   "fieldtype": "Int",
+   "label": "Bundles",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 1
+  }
+ ],
+ "field_order": [
+  "color",
+  "team",
+  "size",
+  "planned_qty",
+  "cut_before",
+  "cut_qty",
+  "bundles"
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "permissions": [],
+ "istable": 1,
+ "editable_grid": 1
+}

@@ -1,0 +1,108 @@
+import frappe
+from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+
+
+def after_migrate():
+	create_sku_fields()
+
+
+def create_sku_fields():
+	"""Fields that link an Item to the PLM operation it is the SKU of."""
+	create_custom_fields(
+		{
+			"Operation": [
+				dict(
+					fieldname="sku_code",
+					label="SKU Code",
+					fieldtype="Data",
+					insert_after="workstation",
+					description="Prefix of the SKUs made for this operation, e.g. DSG. Left empty, a default is used.",
+				),
+				dict(
+					fieldname="production_warehouse",
+					label="Production Warehouse",
+					fieldtype="Link",
+					options="Warehouse",
+					insert_after="sku_code",
+					description="Store where this operation's output waits for the next step. Made automatically if empty.",
+				),
+				dict(
+					fieldname="scan_users",
+					label="Scan Users",
+					fieldtype="Table MultiSelect",
+					options="Operation Scan User",
+					insert_after="production_warehouse",
+					description="Users of this department. On Bundle Scan they can only scan bundles for this operation.",
+				),
+			],
+			"Sales Order": [
+				dict(fieldname="customer_order", label="Customer Order", fieldtype="Link", options="Customer Order", insert_after="po_date", read_only=1, in_standard_filter=1),
+			],
+			"Production Plan": [
+				dict(fieldname="customer_order", label="Customer Order", fieldtype="Link", options="Customer Order", insert_after="posting_date", read_only=1, in_standard_filter=1),
+			],
+			"Stock Entry": [
+				dict(fieldname="master_production_tool", label="Master Production Tool", fieldtype="Link", options="Master Production Tool", insert_after="work_order", read_only=1, no_copy=1),
+				dict(fieldname="cutting_entry", label="Cutting Entry", fieldtype="Link", options="Cutting Entry", insert_after="master_production_tool", read_only=1, no_copy=1),
+				dict(fieldname="bundle", label="Bundle", fieldtype="Link", options="Bundle", insert_after="cutting_entry", read_only=1, no_copy=1, search_index=1),
+			],
+			"Work Order": [
+				dict(fieldname="customer_order", label="Customer Order", fieldtype="Link", options="Customer Order", insert_after="sales_order", read_only=1, in_standard_filter=1),
+				dict(fieldname="production_operation", label="Operation", fieldtype="Link", options="Operation", insert_after="customer_order", read_only=1, in_standard_filter=1),
+			],
+			"BOM": [
+				dict(fieldname="style", label="Style", fieldtype="Link", options="Style", insert_after="set_rate_of_sub_assembly_item_based_on_bom", read_only=1, in_standard_filter=1),
+				dict(fieldname="plm", label="PLM", fieldtype="Link", options="PLM", insert_after="style", read_only=1, in_standard_filter=1),
+			],
+			"Item": [
+				dict(fieldname="production_sku_section", label="Production SKU", fieldtype="Section Break", insert_after="description", collapsible=1),
+				dict(fieldname="sku_key", label="SKU Key", fieldtype="Data", insert_after="production_sku_section", read_only=1, search_index=1, no_copy=1),
+				dict(fieldname="production_operation", label="Operation", fieldtype="Link", options="Operation", insert_after="sku_key", read_only=1, in_standard_filter=1),
+				dict(fieldname="operation_type", label="Type", fieldtype="Data", insert_after="production_operation", read_only=1),
+				dict(fieldname="style", label="Style", fieldtype="Link", options="Style", insert_after="operation_type", read_only=1, in_standard_filter=1),
+				dict(fieldname="base_fabric", label="Base Fabric", fieldtype="Link", options="Item", insert_after="style", read_only=1),
+				dict(fieldname="garment_part", label="Part", fieldtype="Link", options="Part", insert_after="base_fabric", read_only=1),
+				dict(fieldname="fabric_color", label="Fabric Color", fieldtype="Link", options="Color", insert_after="garment_part", read_only=1),
+				dict(fieldname="production_sku_column", fieldtype="Column Break", insert_after="fabric_color"),
+				dict(fieldname="garment_color", label="Garment Color", fieldtype="Link", options="Color", insert_after="production_sku_column", read_only=1),
+				dict(fieldname="colorway", label="Colorway", fieldtype="Data", insert_after="garment_color", read_only=1),
+				dict(fieldname="team", label="Team", fieldtype="Link", options="Team", insert_after="colorway", read_only=1),
+				dict(fieldname="size", label="Size", fieldtype="Link", options="Size", insert_after="team", read_only=1),
+			],
+		},
+		update=True,
+	)
+
+
+def switch_sku_uom_to_pcs():
+	"""One-off: SKUs made before the switch from Nos to Pcs. Items with stock entries are left as they are."""
+	from nexo_production.nexo_production.doctype.plm.plm import ensure_pcs_uom
+
+	ensure_pcs_uom()
+	for name in frappe.get_all("Item", filters={"sku_key": ["is", "set"], "stock_uom": "Nos"}, pluck="name"):
+		if frappe.db.exists("Stock Ledger Entry", {"item_code": name}):
+			print("skipped, has stock entries:", name)
+			continue
+		item = frappe.get_doc("Item", name)
+		item.stock_uom = "Pcs"
+		item.set("uoms", [])
+		item.save()
+		print("Pcs:", name)
+	frappe.db.commit()
+
+
+def setup_operations():
+	"""Give every Operation its SKU code and its store, and print what each one got."""
+	from nexo_production.nexo_production.doctype.plm.plm import sku_code
+	from nexo_production.production import operation_warehouse, raw_material_warehouse
+
+	create_sku_fields()
+	for name in frappe.get_all("Operation", pluck="name", order_by="name"):
+		code = sku_code(name)
+		frappe.db.set_value("Operation", name, "sku_code", code)
+		print(f"{name:<30} {code:<6} {operation_warehouse(name)}")
+	frappe.db.commit()
+	try:
+		print("Raw materials from:", raw_material_warehouse())
+	except frappe.ValidationError:
+		print("WARNING: set Default Warehouse in Stock Settings (raw materials are issued from it)")

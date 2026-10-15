@@ -1,0 +1,81 @@
+{
+ "doctype": "DocType",
+ "name": "Cutting Entry Bundle",
+ "module": "Nexo Production",
+ "custom": 0,
+ "engine": "InnoDB",
+ "creation": "2026-10-15 00:00:00",
+ "modified": "2026-10-15 11:50:00",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "fields": [
+  {
+   "fieldname": "color",
+   "fieldtype": "Link",
+   "label": "Garment Color",
+   "options": "Color",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "team",
+   "fieldtype": "Link",
+   "label": "Team",
+   "options": "Team",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "size",
+   "fieldtype": "Link",
+   "label": "Size",
+   "options": "Size",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "bundle_no",
+   "fieldtype": "Int",
+   "label": "Bundle No",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "qty",
+   "fieldtype": "Int",
+   "label": "Pcs",
+   "in_list_view": 1,
+   "reqd": 1,
+   "non_negative": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "bundle",
+   "fieldtype": "Link",
+   "label": "Bundle",
+   "options": "Bundle",
+   "in_list_view": 1,
+   "read_only": 1,
+   "no_copy": 1,
+   "columns": 2
+  }
+ ],
+ "field_order": [
+  "color",
+  "team",
+  "size",
+  "bundle_no",
+  "qty",
+  "bundle"
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "permissions": [],
+ "istable": 1,
+ "editable_grid": 1
+}
