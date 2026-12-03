@@ -1,0 +1,358 @@
+{
+ "doctype": "DocType",
+ "name": "Customer Order Import",
+ "module": "Nexo Production",
+ "custom": 0,
+ "engine": "InnoDB",
+ "creation": "2026-12-03 21:00:00",
+ "modified": "2026-12-03 21:00:00",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "autoname": "naming_series:",
+ "naming_rule": "By \"Naming Series\" field",
+ "track_changes": 1,
+ "title_field": "customer_po_number",
+ "search_fields": "customer,customer_po_number,status",
+ "fields": [
+  {
+   "fieldname": "tab_details",
+   "fieldtype": "Tab Break",
+   "label": "Details"
+  },
+  {
+   "fieldname": "naming_series",
+   "fieldtype": "Select",
+   "label": "Series",
+   "options": "COI-.YYYY.-.#####",
+   "default": "COI-.YYYY.-.#####",
+   "hidden": 1
+  },
+  {
+   "fieldname": "import_file",
+   "fieldtype": "Attach",
+   "label": "Excel File",
+   "reqd": 1,
+   "description": "The .xlsx or .xls file received from the customer. Drop it here or click to upload."
+  },
+  {
+   "fieldname": "file_name",
+   "fieldtype": "Data",
+   "label": "File Name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "template",
+   "fieldtype": "Link",
+   "label": "Template",
+   "options": "Customer Order Import Template",
+   "description": "Saved column mapping. Picked automatically from the Customer when left empty."
+  },
+  {
+   "fieldname": "column_break_status",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Draft\nExtracted\nMatched\nValidated\nApproved\nGenerating\nCompleted\nFailed\nCancelled",
+   "default": "Draft",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "total_qty",
+   "fieldtype": "Int",
+   "label": "Total Qty",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_order",
+   "fieldtype": "Section Break",
+   "label": "Order Details"
+  },
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "label": "Customer",
+   "options": "Customer",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "customer_name",
+   "fieldtype": "Data",
+   "label": "Customer Name",
+   "fetch_from": "customer.customer_name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "customer_text",
+   "fieldtype": "Data",
+   "label": "Customer in File",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_po",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "customer_po_number",
+   "fieldtype": "Data",
+   "label": "Customer PO Number",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "order_date",
+   "fieldtype": "Date",
+   "label": "Order Date"
+  },
+  {
+   "fieldname": "ship_date",
+   "fieldtype": "Date",
+   "label": "Ship Date"
+  },
+  {
+   "fieldname": "section_break_duplicate",
+   "fieldtype": "Section Break",
+   "label": "Duplicate Check",
+   "depends_on": "eval:doc.duplicate_of || doc.existing_customer_order"
+  },
+  {
+   "fieldname": "duplicate_of",
+   "fieldtype": "Link",
+   "label": "Imported Before In",
+   "options": "Customer Order Import",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_duplicate",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "existing_customer_order",
+   "fieldtype": "Link",
+   "label": "Existing Customer Order",
+   "options": "Customer Order",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_result",
+   "fieldtype": "Section Break",
+   "label": "Generated Records",
+   "depends_on": "eval:doc.customer_order"
+  },
+  {
+   "fieldname": "customer_order",
+   "fieldtype": "Link",
+   "label": "Customer Order",
+   "options": "Customer Order",
+   "read_only": 1
+  },
+  {
+   "fieldname": "results",
+   "fieldtype": "Table",
+   "label": "PLMs",
+   "options": "Customer Order Import Result",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_warnings",
+   "fieldtype": "Section Break",
+   "label": "Warnings",
+   "depends_on": "eval:doc.warnings",
+   "collapsible": 0
+  },
+  {
+   "fieldname": "warnings",
+   "fieldtype": "Text",
+   "label": "Warnings",
+   "read_only": 1
+  },
+  {
+   "fieldname": "tab_sheets",
+   "fieldtype": "Tab Break",
+   "label": "Sheets"
+  },
+  {
+   "fieldname": "sheets",
+   "fieldtype": "Table",
+   "label": "Sheets",
+   "options": "Customer Order Import Sheet"
+  },
+  {
+   "fieldname": "section_break_mapping",
+   "fieldtype": "Section Break",
+   "label": "Column Mapping",
+   "description": "Check what each column holds. Change Maps To where it is wrong, then click Read Again."
+  },
+  {
+   "fieldname": "mappings",
+   "fieldtype": "Table",
+   "label": "Column Mapping",
+   "options": "Customer Order Import Mapping"
+  },
+  {
+   "fieldname": "tab_items",
+   "fieldtype": "Tab Break",
+   "label": "Items"
+  },
+  {
+   "fieldname": "items",
+   "fieldtype": "Table",
+   "label": "Items",
+   "options": "Customer Order Import Item"
+  },
+  {
+   "fieldname": "tab_materials",
+   "fieldtype": "Tab Break",
+   "label": "Materials"
+  },
+  {
+   "fieldname": "materials",
+   "fieldtype": "Table",
+   "label": "Materials",
+   "options": "Customer Order Import Material"
+  },
+  {
+   "fieldname": "tab_unmapped",
+   "fieldtype": "Tab Break",
+   "label": "Unmapped Values"
+  },
+  {
+   "fieldname": "unmapped",
+   "fieldtype": "Table",
+   "label": "Unmapped Values",
+   "options": "Customer Order Import Value",
+   "read_only": 1
+  },
+  {
+   "fieldname": "tab_log",
+   "fieldtype": "Tab Break",
+   "label": "Log"
+  },
+  {
+   "fieldname": "file_hash",
+   "fieldtype": "Data",
+   "label": "File Hash",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approved_by",
+   "fieldtype": "Link",
+   "label": "Approved By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approved_on",
+   "fieldtype": "Datetime",
+   "label": "Approved On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "error_log",
+   "fieldtype": "Code",
+   "label": "Error Log",
+   "read_only": 1
+  }
+ ],
+ "field_order": [
+  "tab_details",
+  "naming_series",
+  "import_file",
+  "file_name",
+  "template",
+  "column_break_status",
+  "status",
+  "total_qty",
+  "section_break_order",
+  "customer",
+  "customer_name",
+  "customer_text",
+  "column_break_po",
+  "customer_po_number",
+  "order_date",
+  "ship_date",
+  "section_break_duplicate",
+  "duplicate_of",
+  "column_break_duplicate",
+  "existing_customer_order",
+  "section_break_result",
+  "customer_order",
+  "results",
+  "section_break_warnings",
+  "warnings",
+  "tab_sheets",
+  "sheets",
+  "section_break_mapping",
+  "mappings",
+  "tab_items",
+  "items",
+  "tab_materials",
+  "materials",
+  "tab_unmapped",
+  "unmapped",
+  "tab_log",
+  "file_hash",
+  "approved_by",
+  "approved_on",
+  "error_log"
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Sales Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Sales User",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 0,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Manufacturing User",
+   "read": 1,
+   "write": 0,
+   "create": 0,
+   "delete": 0,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 0,
+   "share": 0
+  }
+ ]
+}

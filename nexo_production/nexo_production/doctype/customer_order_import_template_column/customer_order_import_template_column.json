@@ -1,0 +1,57 @@
+{
+ "doctype": "DocType",
+ "name": "Customer Order Import Template Column",
+ "module": "Nexo Production",
+ "custom": 0,
+ "engine": "InnoDB",
+ "creation": "2026-12-03 21:00:00",
+ "modified": "2026-12-03 21:00:00",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "fields": [
+  {
+   "fieldname": "sheet_name",
+   "fieldtype": "Data",
+   "label": "Sheet",
+   "in_list_view": 1,
+   "columns": 2,
+   "description": "Leave empty to use this header on every sheet."
+  },
+  {
+   "fieldname": "header",
+   "fieldtype": "Data",
+   "label": "Header in File",
+   "reqd": 1,
+   "in_list_view": 1,
+   "columns": 3
+  },
+  {
+   "fieldname": "target",
+   "fieldtype": "Select",
+   "label": "Maps To",
+   "options": "\nStyle\nProduct Description\nColorway\nTeam\nColor\nSize\nQty\nSize Qty\nFabric\nFabric GSM\nFabric Width\nFabric Composition\nFabric Consumption\nAccessory\nAccessory Consumption\nUOM\nIgnore",
+   "reqd": 1,
+   "in_list_view": 1,
+   "columns": 3
+  },
+  {
+   "fieldname": "size",
+   "fieldtype": "Data",
+   "label": "Size",
+   "in_list_view": 1,
+   "columns": 2
+  }
+ ],
+ "field_order": [
+  "sheet_name",
+  "header",
+  "target",
+  "size"
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "istable": 1,
+ "editable_grid": 1,
+ "permissions": []
+}

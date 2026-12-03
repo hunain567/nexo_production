@@ -1,0 +1,50 @@
+{
+ "doctype": "DocType",
+ "name": "Customer Order Import Result",
+ "module": "Nexo Production",
+ "custom": 0,
+ "engine": "InnoDB",
+ "creation": "2026-12-03 21:00:00",
+ "modified": "2026-12-03 21:00:00",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "fields": [
+  {
+   "fieldname": "style",
+   "fieldtype": "Link",
+   "label": "Style",
+   "options": "Style",
+   "in_list_view": 1,
+   "columns": 3,
+   "read_only": 1
+  },
+  {
+   "fieldname": "plm",
+   "fieldtype": "Link",
+   "label": "PLM",
+   "options": "PLM",
+   "in_list_view": 1,
+   "columns": 3,
+   "read_only": 1
+  },
+  {
+   "fieldname": "plm_status",
+   "fieldtype": "Data",
+   "label": "Status",
+   "in_list_view": 1,
+   "columns": 4,
+   "read_only": 1
+  }
+ ],
+ "field_order": [
+  "style",
+  "plm",
+  "plm_status"
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "istable": 1,
+ "editable_grid": 1,
+ "permissions": []
+}

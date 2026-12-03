@@ -1,0 +1,380 @@
+"""Find the order table in each worksheet, suggest what each column holds and extract the order rows.
+
+Kept free of Frappe so it can be tested on its own. The caller passes the size names of the Size master
+and any column mapping saved for the customer.
+"""
+
+import re
+
+from .excel_reader import cell_ref, column_letter
+
+try:
+	from rapidfuzz import fuzz
+
+	def similarity(a, b):
+		return fuzz.ratio(a, b)
+
+except ImportError:  # pragma: no cover
+	from difflib import SequenceMatcher
+
+	def similarity(a, b):
+		return SequenceMatcher(None, a, b).ratio() * 100
+
+
+# Column targets. "size_qty" is a column whose header is a size and whose cells are quantities.
+COLUMN_TARGETS = {
+	"style_code": ("Style", ["style", "style no", "style number", "style code", "style ref", "style #", "article", "article no", "art no", "model", "model no", "design no", "design", "ref no", "item no", "item code"]),
+	"product_description": ("Product Description", ["description", "product", "product description", "item description", "product name", "garment", "garment type", "style name", "style description", "item name"]),
+	"colorway": ("Colorway", ["colorway", "colourway", "color way", "colour way", "combo", "color combo"]),
+	"team": ("Team", ["team", "team name", "club", "club name", "school"]),
+	"color": ("Color", ["color", "colour", "garment color", "garment colour", "body color", "body colour", "shade", "color name", "colour name"]),
+	"size": ("Size", ["size", "sizes", "size name"]),
+	"qty": ("Qty", ["qty", "quantity", "pcs", "pieces", "order qty", "order quantity", "total qty", "total quantity", "total pcs", "units"]),
+	"fabric": ("Fabric", ["fabric", "fabric type", "body fabric", "main fabric", "fabric name", "fabric quality", "material", "quality", "fabric description"]),
+	"gsm": ("Fabric GSM", ["gsm", "fabric gsm", "weight", "fabric weight", "g m2", "gram"]),
+	"width": ("Fabric Width", ["width", "fabric width", "cuttable width", "cut width"]),
+	"composition": ("Fabric Composition", ["composition", "fabric composition", "content", "fabric content", "fibre", "fiber"]),
+	"consumption": ("Fabric Consumption", ["consumption", "fabric consumption", "cons", "avg", "average", "fabric avg", "fabric average"]),
+	"accessory": ("Accessory", ["accessory", "accessories", "trim", "trims", "trims accessories"]),
+	"accessory_consumption": ("Accessory Consumption", ["accessory consumption", "accessory qty", "qty per piece", "qty per pc", "per piece", "cons per pc", "consumption per piece"]),
+	"uom": ("UOM", ["uom", "unit", "unit of measure"]),
+	"size_qty": ("Size Qty", []),
+	"ignore": ("Ignore", []),
+}
+
+# Values written once for the whole order, found as "label: value" pairs above the table.
+DOCUMENT_FIELDS = {
+	"customer": ["customer", "customer name", "buyer", "buyer name", "client", "client name", "bill to", "sold to"],
+	"customer_po_number": ["po", "po no", "po number", "po #", "purchase order", "purchase order no", "purchase order number", "customer po", "order no", "order number", "work order no", "work order number", "wo no", "wo number"],
+	"order_date": ["order date", "po date", "date of order", "wo date", "date"],
+	"ship_date": ["ship date", "shipment date", "delivery date", "ex factory", "ex factory date", "etd", "x fty", "x fty date"],
+}
+
+DEFAULT_SIZES = [
+	"xxs", "xs", "s", "m", "l", "xl", "xxl", "xxxl", "2xl", "3xl", "4xl", "5xl", "6xl",
+	"ys", "ym", "yl", "yxl", "yxs", "small", "medium", "large", "x large", "xx large",
+]
+
+# Rows whose first text is one of these are totals, not order rows.
+TOTAL_WORDS = ("total", "grand total", "sub total", "subtotal")
+
+# Columns carried down from the row above when left blank on a row that has quantities.
+CARRY_DOWN = ("style_code", "product_description", "colorway", "team", "color", "fabric", "gsm", "width", "composition")
+
+HEADER_SCAN_ROWS = 40
+
+
+def normalize(text):
+	"""Lower case, '#' kept as a word, every other sign removed, spaces collapsed."""
+	if text is None:
+		return ""
+	text = str(text).lower().replace("#", " # ")
+	text = re.sub(r"[^a-z0-9#]+", " ", text)
+	return re.sub(r"\s+", " ", text).strip()
+
+
+def guess_target(header, size_names):
+	"""Best target for a column header and how sure we are (0-100)."""
+	key = normalize(header)
+	if not key:
+		return None, 0
+	if key in size_names:
+		return "size_qty", 100
+
+	best, score = None, 0
+	for target, (_label, synonyms) in COLUMN_TARGETS.items():
+		for syn in synonyms:
+			if key == syn:
+				return target, 100
+			if re.search(r"\b" + re.escape(syn) + r"\b", key) and len(syn) >= 3:
+				points = 70 + int(20 * len(syn) / max(len(key), 1))
+			elif len(key) >= 4:
+				points = similarity(key, syn) * 0.9
+			else:
+				continue
+			if points > score:
+				best, score = target, points
+	return (best, int(score)) if score >= 75 else (None, int(score))
+
+
+def size_names(master_sizes):
+	return {normalize(s) for s in list(master_sizes or []) + DEFAULT_SIZES if normalize(s)}
+
+
+def find_header_row(rows, sizes):
+	"""Index of the row that looks most like the table header, or None."""
+	best, best_score = None, 0
+	for r, row in enumerate(rows[:HEADER_SCAN_ROWS]):
+		targets = [guess_target(v, sizes)[0] for v in row if isinstance(v, str)]
+		found = {t for t in targets if t}
+		size_cols = targets.count("size_qty")
+		score = len(found - {"size_qty"}) + (2 if size_cols >= 2 else 0)
+		# An order table has quantities; a fabric or trims list has fabrics or accessories.
+		useful = "qty" in found or size_cols >= 2 or "size" in found or "fabric" in found or "accessory" in found
+		if score >= 2 and useful and score > best_score:
+			best, best_score = r, score
+	return best
+
+
+def detect_columns(sheet, header_row, sizes, saved=None):
+	"""Suggested mapping of every column under the header row.
+	saved: {normalized header: target} from the customer's template; it wins over the guess."""
+	rows = sheet["rows"]
+	header = rows[header_row] if header_row is not None and header_row < len(rows) else []
+	width = max((len(r) for r in rows), default=0)
+	columns = []
+	for c in range(width):
+		text = header[c] if c < len(header) else None
+		samples = [rows[r][c] for r in range(header_row + 1, min(header_row + 30, len(rows))) if c < len(rows[r]) and rows[r][c] is not None]
+		if text is None and not samples:
+			continue
+		key = normalize(text)
+		if saved and key in saved:
+			target, confidence, source = saved[key], 100, "Template"
+		else:
+			target, confidence = guess_target(text, sizes)
+			source = "Detected" if target else ""
+		columns.append(
+			{
+				"column": column_letter(c),
+				"col_index": c,
+				"header": "" if text is None else str(text),
+				"sample_value": ", ".join(str(s) for s in samples[:3])[:140],
+				"target": target or "",
+				"size": str(text).strip() if target == "size_qty" and text is not None else "",
+				"confidence": confidence,
+				"source": source,
+			}
+		)
+	return columns
+
+
+def find_document_fields(sheet, before_row=None):
+	"""'Label: value' pairs above the table, e.g. 'PO No: 4501' or 'Buyer' with the value in the next cell.
+	Returns {field: (value, cell)} and the set of cells used."""
+	rows = sheet["rows"]
+	last = before_row if before_row is not None else min(len(rows), HEADER_SCAN_ROWS)
+	found, used = {}, set()
+	for r in range(min(last, len(rows))):
+		row = rows[r]
+		for c, value in enumerate(row):
+			if not isinstance(value, str):
+				continue
+			label, inline = value, None
+			if ":" in value:
+				label, inline = value.split(":", 1)
+				inline = inline.strip() or None
+			key = normalize(label)
+			field = next((f for f, syns in DOCUMENT_FIELDS.items() if key in syns), None)
+			if not field or field in found:
+				continue
+			cell = (r, c)
+			if inline is not None and is_label(inline):
+				inline = None
+			if inline is None:
+				# The value sits in one of the next cells to the right, else in the cell below.
+				for cc in range(c + 1, min(c + 4, len(row))):
+					if row[cc] is not None and row[cc] != value and not is_label(row[cc]):
+						inline, cell = row[cc], (r, cc)
+						break
+				if inline is None and r + 1 < len(rows) and c < len(rows[r + 1]) and rows[r + 1][c] not in (None, value) and not is_label(rows[r + 1][c]):
+					inline, cell = rows[r + 1][c], (r + 1, c)
+			if inline is not None:
+				found[field] = (str(inline).strip(), cell_ref(*cell))
+				used.update({(r, c), cell})
+	return found, used
+
+
+def is_label(value):
+	"""True for text that is itself a label like 'Buyer:' or 'PO No', not a value."""
+	if not isinstance(value, str):
+		return False
+	if value.strip().endswith(":"):
+		return True
+	key = normalize(value)
+	return any(key in syns for syns in DOCUMENT_FIELDS.values())
+
+
+def to_number(value):
+	if value is None or value == "":
+		return None
+	if isinstance(value, (int, float)):
+		return value
+	text = str(value).replace(",", "").strip()
+	match = re.fullmatch(r"-?\d+(\.\d+)?", text)
+	return float(text) if match else None
+
+
+def first_number(value):
+	"""180 from '180 GSM', 58 from '58"' or '58 inch'."""
+	if value is None:
+		return None
+	if isinstance(value, (int, float)):
+		return value
+	match = re.search(r"\d+(\.\d+)?", str(value).replace(",", ""))
+	return float(match.group()) if match else None
+
+
+def is_total_row(row):
+	first = next((v for v in row if isinstance(v, str)), "")
+	return normalize(first) in TOTAL_WORDS or normalize(first).startswith("total ")
+
+
+def extract_sheet(sheet, header_row, columns):
+	"""Order rows, fabrics, accessories and unmapped values of one sheet, read with the given mapping.
+	columns: [{"col_index", "column", "header", "target", "size"}]."""
+	rows = sheet["rows"]
+	name = sheet["name"]
+	items, materials, unmapped, warnings = [], [], [], []
+	by_target = {}
+	for col in columns:
+		if col.get("target"):
+			by_target.setdefault(col["target"], []).append(col)
+	single = {t: cols[0]["col_index"] for t, cols in by_target.items() if t not in ("size_qty", "accessory", "ignore")}
+	for t, cols in by_target.items():
+		if t not in ("size_qty", "accessory", "ignore") and len(cols) > 1:
+			warnings.append(
+				f"Sheet {name}: {COLUMN_TARGETS[t][0]} is mapped to {len(cols)} columns; column {cols[0]['column']} is used."
+			)
+	size_cols = by_target.get("size_qty", [])
+	accessory_cols = by_target.get("accessory", [])
+	unmapped_cols = [col for col in columns if not col.get("target")]
+	if not size_cols and "qty" not in single and not accessory_cols and "fabric" not in single:
+		warnings.append(f"Sheet {name}: no Qty, size, fabric or accessory column is mapped, so nothing is read from it.")
+
+	carried = {}
+	seen_materials = set()
+	for r in range(header_row + 1, len(rows)):
+		row = rows[r]
+		if all(v is None for v in row) or is_total_row(row):
+			continue
+
+		def get(target):
+			c = single.get(target)
+			return row[c] if c is not None and c < len(row) else None
+
+		values = {t: get(t) for t in single}
+		size_values = [(col, row[col["col_index"]] if col["col_index"] < len(row) else None) for col in size_cols]
+		has_qty = any(to_number(v) for _c, v in size_values) or to_number(values.get("qty"))
+		if has_qty:
+			for t in CARRY_DOWN:
+				if values.get(t) is None and t in single and carried.get(t) is not None:
+					values[t] = carried[t]
+		for t in CARRY_DOWN:
+			if values.get(t) is not None:
+				carried[t] = values[t]
+
+		style = values.get("style_code")
+		base = {
+			"sheet": name,
+			"row_no": r + 1,
+			"style_code": none_or_str(style),
+			"product_description": none_or_str(values.get("product_description")),
+			"colorway": none_or_str(values.get("colorway")),
+			"team_text": none_or_str(values.get("team")),
+			"color_text": none_or_str(values.get("color")),
+		}
+		if size_cols:
+			for col, value in size_values:
+				qty = to_number(value)
+				if value is not None and qty is None:
+					unmapped.append(value_row(name, r, col, value, "Size qty is not a number"))
+				if qty:
+					items.append({**base, "size_text": col["size"], "qty": qty, "source": cell_ref(r, col["col_index"])})
+		elif "qty" in single:
+			qty = to_number(values.get("qty"))
+			if values.get("qty") is not None and qty is None:
+				unmapped.append(value_row(name, r, {"col_index": single["qty"], "header": "Qty"}, values.get("qty"), "Qty is not a number"))
+			if qty:
+				items.append(
+					{**base, "size_text": none_or_str(values.get("size")), "qty": qty, "source": cell_ref(r, single["qty"])}
+				)
+
+		fabric = values.get("fabric")
+		if fabric is None:
+			# Fabric details given without a fabric name are still kept, described by what is given.
+			details = [values.get(t) for t in ("composition", "gsm", "width") if values.get(t) is not None]
+			if details:
+				fabric = " ".join(str(d) for d in details)
+		if fabric is not None:
+			material = {
+				"material_type": "Fabric",
+				"style_code": base["style_code"],
+				"excel_description": str(fabric),
+				"gsm": first_number(values.get("gsm")),
+				"width": none_or_str(values.get("width")),
+				"composition": none_or_str(values.get("composition")),
+				"color_text": base["color_text"],
+				"consumption": to_number(values.get("consumption")),
+				"uom": none_or_str(values.get("uom")),
+				"source": f"{name}!{cell_ref(r, single.get('fabric', single.get('composition', single.get('gsm', single.get('width', 0)))))}",
+			}
+			add_material(materials, seen_materials, material)
+		for col in accessory_cols:
+			value = row[col["col_index"]] if col["col_index"] < len(row) else None
+			if value is None:
+				continue
+			header = col.get("header") or ""
+			description = str(value)
+			if header and normalize(header) not in COLUMN_TARGETS["accessory"][1]:
+				description = f"{header}: {value}"
+			material = {
+				"material_type": "Accessory",
+				"style_code": base["style_code"],
+				"excel_description": description,
+				"color_text": base["color_text"],
+				"consumption": to_number(values.get("accessory_consumption")) if len(accessory_cols) == 1 else None,
+				"uom": none_or_str(values.get("uom")) if len(accessory_cols) == 1 else None,
+				"source": f"{name}!{cell_ref(r, col['col_index'])}",
+			}
+			add_material(materials, seen_materials, material)
+
+		for col in unmapped_cols:
+			value = row[col["col_index"]] if col["col_index"] < len(row) else None
+			if value is not None:
+				unmapped.append(value_row(name, r, col, value, "Column not mapped"))
+	return items, materials, unmapped, warnings
+
+
+def add_material(materials, seen, material):
+	key = (
+		material["material_type"],
+		material.get("style_code") or "",
+		normalize(material["excel_description"]),
+		material.get("gsm"),
+		normalize(material.get("width")),
+		normalize(material.get("composition")),
+		normalize(material.get("color_text")) if material["material_type"] == "Accessory" else "",
+	)
+	if key not in seen:
+		seen.add(key)
+		materials.append(material)
+
+
+def value_row(sheet, r, col, value, reason):
+	return {
+		"sheet": sheet,
+		"cell": cell_ref(r, col["col_index"]),
+		"header": col.get("header") or "",
+		"cell_value": str(value)[:140],
+		"reason": reason,
+	}
+
+
+def none_or_str(value):
+	return None if value is None else str(value).strip()
+
+
+def leftover_cells(sheet, until_row, used, reason):
+	"""Every filled cell above the table (or in a sheet without one) that was not read as an order field."""
+	rows = sheet["rows"]
+	out = []
+	for r in range(min(until_row, len(rows))):
+		for c, value in enumerate(rows[r]):
+			if value is None or (r, c) in used:
+				continue
+			# A merged cell repeats its value; list it once.
+			if c > 0 and rows[r][c - 1] == value:
+				continue
+			out.append({"sheet": sheet["name"], "cell": cell_ref(r, c), "header": "", "cell_value": str(value)[:140], "reason": reason})
+	return out

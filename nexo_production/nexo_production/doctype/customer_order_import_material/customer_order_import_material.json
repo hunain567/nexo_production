@@ -1,0 +1,152 @@
+{
+ "doctype": "DocType",
+ "name": "Customer Order Import Material",
+ "module": "Nexo Production",
+ "custom": 0,
+ "engine": "InnoDB",
+ "creation": "2026-12-03 21:00:00",
+ "modified": "2026-12-03 21:00:00",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "fields": [
+  {
+   "fieldname": "material_type",
+   "fieldtype": "Select",
+   "label": "Type",
+   "options": "Fabric\nAccessory",
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "style_code",
+   "fieldtype": "Data",
+   "label": "Style in File",
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "excel_description",
+   "fieldtype": "Small Text",
+   "label": "Description in File",
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "color_text",
+   "fieldtype": "Data",
+   "label": "Color in File"
+  },
+  {
+   "fieldname": "source",
+   "fieldtype": "Data",
+   "label": "Cell",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_spec",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "gsm",
+   "fieldtype": "Float",
+   "label": "GSM"
+  },
+  {
+   "fieldname": "width",
+   "fieldtype": "Data",
+   "label": "Width"
+  },
+  {
+   "fieldname": "composition",
+   "fieldtype": "Data",
+   "label": "Composition"
+  },
+  {
+   "fieldname": "consumption",
+   "fieldtype": "Float",
+   "label": "Consumption in File",
+   "precision": "4",
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "uom",
+   "fieldtype": "Data",
+   "label": "UOM in File"
+  },
+  {
+   "fieldname": "section_break_match",
+   "fieldtype": "Section Break",
+   "label": "Match"
+  },
+  {
+   "fieldname": "match_status",
+   "fieldtype": "Select",
+   "label": "Match Status",
+   "options": "\nExact\nAlias\nSuggested\nAmbiguous\nMissing\nConfirmed",
+   "in_list_view": 1,
+   "columns": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "confidence",
+   "fieldtype": "Percent",
+   "label": "Confidence",
+   "in_list_view": 1,
+   "columns": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_match",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "item",
+   "fieldtype": "Link",
+   "label": "Item",
+   "options": "Item",
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "item_name",
+   "fieldtype": "Data",
+   "label": "Item Name",
+   "fetch_from": "item.item_name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "suggestions",
+   "fieldtype": "Small Text",
+   "label": "Suggestions",
+   "hidden": 1,
+   "read_only": 1
+  }
+ ],
+ "field_order": [
+  "material_type",
+  "style_code",
+  "excel_description",
+  "color_text",
+  "source",
+  "column_break_spec",
+  "gsm",
+  "width",
+  "composition",
+  "consumption",
+  "uom",
+  "section_break_match",
+  "match_status",
+  "confidence",
+  "column_break_match",
+  "item",
+  "item_name",
+  "suggestions"
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "istable": 1,
+ "editable_grid": 1,
+ "permissions": []
+}
