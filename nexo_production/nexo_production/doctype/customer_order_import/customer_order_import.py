@@ -592,7 +592,12 @@ class CustomerOrderImport(Document):
 		self.set("items", [])
 		for row in items:
 			links = kept.get((row["sheet"], cint(row["row_no"]), row.get("size_text") or ""), {})
-			self.append("items", {**row, **links, "qty": cint(row["qty"])})
+			values = {**row, **links, "qty": cint(row["qty"])}
+			# Short text fields hold 140 characters; a longer value in the file is cut, never refused.
+			for field in ("style_code", "colorway", "team_text", "color_text", "size_text", "sheet", "source"):
+				if isinstance(values.get(field), str):
+					values[field] = values[field][:140]
+			self.append("items", values)
 			if flt(row["qty"]) != cint(row["qty"]):
 				warnings.append(
 					_("Sheet {0}, row {1}: Qty {2} is not a whole number and was cut to {3}.").format(
@@ -721,6 +726,11 @@ class CustomerOrderImport(Document):
 				{
 					**row,
 					"excel_description": row["excel_description"][:1000],
+					**{
+						f: row[f][:140]
+						for f in ("style_code", "color_text", "width", "composition", "uom", "source")
+						if isinstance(row.get(f), str)
+					},
 					"item": item,
 					"match_status": status,
 					"confidence": confidence,

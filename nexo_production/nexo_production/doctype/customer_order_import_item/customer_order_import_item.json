@@ -5,7 +5,7 @@
  "custom": 0,
  "engine": "InnoDB",
  "creation": "2026-12-03 21:00:00",
- "modified": "2026-12-03 21:00:00",
+ "modified": "2026-12-04 01:30:00",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "fields": [
@@ -48,7 +48,7 @@
   },
   {
    "fieldname": "product_description",
-   "fieldtype": "Data",
+   "fieldtype": "Small Text",
    "label": "Product Description"
   },
   {
