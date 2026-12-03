@@ -639,7 +639,10 @@ class CustomerOrderImport(Document):
 			unmapped += leftover_cells(sheet, header, used, _("Text above the table"))
 
 		if not self.keep_style_codes:
-			base_of = split_style_endings(items)
+			aliases = load_aliases(self.customer).get("Style", {})
+			system_styles = {normalize(n): n for n in active_names("Style")}
+			system_styles.update({k: v for k, v in aliases.items()})
+			base_of = split_style_endings(items, system_styles)
 			if base_of:
 				for row in items + materials:
 					if row.get("style_code") in base_of:

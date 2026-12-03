@@ -4,6 +4,7 @@ Kept free of Frappe so it can be tested on its own. The caller passes the size n
 and any column mapping saved for the customer.
 """
 
+import datetime
 import re
 
 from .excel_reader import cell_ref, column_letter
@@ -80,7 +81,7 @@ ORDER_QTY_WORDS = {"po qty", "qty", "order qty", "ordered", "po", "quantity", "p
 NOT_ORDER_WORDS = {"shipped", "ship qty", "shipped qty", "delivered", "dispatched", "balance", "bal", "short", "excess", "received"}
 
 # Rows whose first text is one of these are totals, not order rows.
-TOTAL_WORDS = ("total", "grand total", "sub total", "subtotal")
+TOTAL_WORDS = ("total", "grand total", "sub total", "subtotal", "ttl", "g total", "gtotal")
 
 # Columns carried down from the row above when left blank on a row that has quantities.
 CARRY_DOWN = ("style_code", "product_description", "colorway", "team", "color", "fabric", "gsm", "width", "composition")
@@ -180,7 +181,7 @@ def size_block(rows, r, sizes):
 		if is_total_row(row):
 			break  # notes under the total row are not part of the table
 		data.append(row)
-	numeric = {}
+	numeric, filled = {}, set()
 	for c, value in enumerate(header):
 		nums = texts = 0
 		for row in data:
@@ -191,8 +192,11 @@ def size_block(rows, r, sizes):
 				texts += 1
 			else:
 				nums += 1
-		if nums and not texts:
+		if not texts:
+			# Only numbers, or nothing at all (a size nobody ordered).
 			numeric[c] = value
+			if nums:
+				filled.add(c)
 
 	candidates = [c for c, value in numeric.items() if size_like_header(value, sizes)]
 	# The longest run of neighbouring columns (a merged size over 'PO Qty | Shipped' leaves a gap of one).
@@ -204,18 +208,43 @@ def size_block(rows, r, sizes):
 		run.append(c)
 	if run:
 		runs.append(run)
-	block = max(runs, key=len, default=[])
+	# Empty columns at the ends of a run add nothing; the run needs two columns with numbers.
+	runs = [run for run in runs if len([c for c in run if c in filled]) >= 2]
+	block = max(runs, key=lambda run: len([c for c in run if c in filled]), default=[])
+	# A column in the block that holds the sum of the others is their total, whatever its header
+	# says ('TTL', 'Pcs'...): it is not a size.
+	inner_total = None
+	for t in (block[-1:] + block[:1]) if len(block) >= 3 else []:
+		others = [c for c in block if c != t]
+		checked = equal = 0
+		for row in data:
+			parts = [whole_number(row[c]) for c in others if c < len(row) and row[c] is not None]
+			parts = [p for p in parts if p is not None]
+			if not parts or t >= len(row) or whole_number(row[t]) is None:
+				continue
+			checked += 1
+			equal += whole_number(row[t]) == sum(parts)
+		# One row can add up by chance (29 = 6 + 15 + 8): a header that is a size name or a size number
+		# needs two rows to prove it; one row is enough for a header like 'TTL'.
+		is_number = not isinstance(header[t], str) or normalize(header[t]).isdigit()
+		enough = checked >= 2 or (not is_number and normalize(header[t]) not in sizes)
+		if enough and checked and equal == checked and any(len([c for c in others if c < len(row) and whole_number(row[c])]) >= 2 for row in data):
+			inner_total = t
+			block = others
+			break
 	if len(block) < 2:
 		return [], None, False
 	if all(not isinstance(header[c], str) for c in block):
 		# Number headers (28 30 32) must rise, or a row of quantities would look like a header.
 		values = [whole_number(header[c]) for c in block]
-		if any(b <= a for a, b in zip(values, values[1:])):
+		if None in values or any(b <= a for a, b in zip(values, values[1:])):
 			return [], None, False
 
 	total, proven = None, False
+	if inner_total is not None:
+		return block, inner_total, True
 	for t in numeric:
-		if t in block:
+		if t in block or t not in filled:
 			continue
 		checked = equal = 0
 		for row in data:
@@ -225,7 +254,8 @@ def size_block(rows, r, sizes):
 				continue
 			checked += 1
 			equal += whole_number(row[t]) == sum(parts)
-		if checked and equal >= max(1, 0.6 * checked):
+		# One row can add up by chance; a TOTAL column is proven by two rows or more.
+		if checked >= 2 and equal >= 0.6 * checked:
 			total, proven = t, True
 			break
 	return block, total, proven
@@ -238,8 +268,8 @@ def find_header_row(rows, sizes):
 		targets = [guess_target(v, sizes)[0] for v in row if isinstance(v, str)]
 		found = {t for t in targets if t}
 		block, _total, proven = size_block(rows, r, sizes)
-		if block and not proven and all(not isinstance(row[c], str) for c in block) and not (found - {"size_qty"}):
-			block = []  # a row of numbers with nothing else is data, not a header
+		if block and all(not isinstance(row[c], str) for c in block) and not (found - {"size_qty"}):
+			block = []  # a row of numbers with no Style or Color header is data, not a header
 		size_cols = max(targets.count("size_qty"), len(block))
 		score = len(found - {"size_qty"}) + (2 if size_cols >= 2 else 0) + (3 if proven else 0)
 		# An order table has quantities; a fabric or trims list has fabrics or accessories.
@@ -376,13 +406,19 @@ def find_labels(sheet, before_row, fields):
 					used.add((r, c))
 				continue
 			cell = (r, c)
-			check = is_date_like if field in DATE_FIELDS else None
+			check = VALUE_CHECKS.get(field)
 			if inline is not None and (is_label(inline) or (check and not check(inline))):
 				inline = None
 			if inline is None:
 				inline, cell = value_beside(rows, r, c, value, check)
 			if inline is not None:
-				found[field] = (str(inline).strip(), cell_ref(*cell))
+				text = str(inline).strip()
+				if field == "customer_po_number":
+					# 'CM PO# 2139018' beside the label: the number only.
+					inner = PO_IN_TEXT.search(text)
+					if inner:
+						text = inner.group(1)
+				found[field] = (text, cell_ref(*cell))
 				used.update({(r, c), cell})
 	return found, used
 
@@ -450,7 +486,30 @@ DATE_PATTERNS = (
 
 
 def is_date_like(value):
+	if isinstance(value, (datetime.date, datetime.datetime)):
+		return True
 	return any(p.search(str(value)) for p in DATE_PATTERNS)
+
+
+def is_po_like(value):
+	"""A PO number: short, with a digit in it ('AE45323', '4501-A'); not a title or an address."""
+	text = str(value).strip()
+	return bool(re.search(r"\d", text)) and len(text) <= 30 and len(text.split()) <= 3 and not is_date_like(value)
+
+
+def is_name_like(value):
+	"""A customer name: has letters; not a date or a number."""
+	text = str(value).strip()
+	return (
+		bool(re.search(r"[A-Za-z]{2}", text))
+		and not is_date_like(value)
+		and not PO_IN_TEXT.search(text)
+		and len(text) <= 140
+	)
+
+
+# What a value must look like for the label it sits next to.
+VALUE_CHECKS = {"order_date": is_date_like, "ship_date": is_date_like, "customer_po_number": is_po_like, "customer": is_name_like}
 
 
 def is_label(value):
@@ -813,53 +872,91 @@ def is_abbreviation(short, text):
 def variant_bases(code, value):
 	"""Every style the code could be once the part naming the team or color is taken off its start or
 	end: for LI-HNFLOX (LIONS) that is HNFLOX, for HNFLOXSST-CF (CHIEFS) HNFLOXSST.
-	Returns {style: True when cut at a dash or space}."""
+	Returns {style: (cut at a dash or space, the part is the team's whole name or a whole word of it,
+	the part is how people shorten a name: its first letters or initials)}."""
+	words = {w for w in re.findall(r"[A-Z0-9]+", str(value).upper())}
+	whole = re.sub(r"[^A-Z0-9]", "", str(value).upper())
 	bases = {}
 	for length in range(2, min(len(code) - 2, 20) + 1):
-		for part, base, joint in (
-			(code[-length:], code[:-length], code[-length - 1 : -length]),
-			(code[:length], code[length:], code[length : length + 1]),
+		for part, base, joint, inner in (
+			(code[-length:], code[:-length], code[-length - 1 : -length], code[-length - 1 : -length]),
+			(code[:length], code[length:], code[length : length + 1], code[length : length + 1]),
 		):
 			# A cut at a dash or space is surer than one inside a word: LIONS JERSEY is JERSEY, not S JERSEY.
 			clean = joint in STYLE_ENDING_SEPARATORS or part[-1:] in STYLE_ENDING_SEPARATORS or part[:1] in STYLE_ENDING_SEPARATORS
 			base = base.strip(STYLE_ENDING_SEPARATORS)
+			bare = part.strip(STYLE_ENDING_SEPARATORS)
 			if len(re.sub(r"[^A-Za-z0-9]", "", base)) < 3:
 				continue
-			if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ]*[A-Za-z0-9]", part.strip(STYLE_ENDING_SEPARATORS) or "-"):
+			if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ]*[A-Za-z0-9]", bare or "-"):
 				continue
-			if part.strip(STYLE_ENDING_SEPARATORS).isdigit() and not clean:
-				continue  # digits glued to a code are part of the code: SUB50284 is not SUB502 + '84'
-			if part.strip(STYLE_ENDING_SEPARATORS).isdigit() and not re.search(r"[A-Za-z]", str(value)):
-				continue  # a number names a team only inside a name like 49ERS
+			if bare.isdigit():
+				if not re.search(r"[A-Za-z]", str(value)):
+					continue  # a number names a team only inside a name like 49ERS
+				if not clean and inner.isdigit():
+					continue  # digits glued to digits are one number: SUB50284 is not SUB502 + '84'
 			if is_abbreviation(part, value):
-				bases[base] = bases.get(base, False) or clean
+				key = re.sub(r"[^A-Z0-9]", "", bare.upper())
+				full = key == whole or key in words
+				# How people shorten a name: its first letters (EA, EAG for EAGLES) or its initials.
+				natural = full or whole.startswith(key) or key == "".join(w[0] for w in re.findall(r"[A-Z0-9]+", str(value).upper()))
+				old = bases.get(base, (False, False, False))
+				bases[base] = (old[0] or clean, old[1] or full, old[2] or natural)
 	return bases
 
 
-def split_style_endings(items):
+def shared_joint(base, codes):
+	"""How many letters every code has right next to the style, on the team's side."""
+	parts = []
+	for code in codes:
+		if code.startswith(base):
+			parts.append(code[len(base) :].strip(STYLE_ENDING_SEPARATORS).upper())
+		elif code.endswith(base):
+			parts.append(code[: -len(base)].strip(STYLE_ENDING_SEPARATORS).upper()[::-1])
+		else:
+			return 0
+	if len(parts) < 2 or not all(parts):
+		return 0
+	n = 0
+	while all(len(p) > n for p in parts) and len({p[n] for p in parts}) == 1:
+		n += 1
+	return n
+
+
+def split_style_endings(items, known_styles=None):
 	"""Some buyers write one style with the team (or color) in its code: NCAAP2193GEO for Georgia,
 	HNFLOXSST-CF for Chiefs, LI-HNFLOX for Lions. Such codes are one style with the team as its variant.
 	The style is the part that is left in 2 or more codes once each code's own team (or color) short
 	form is taken off its start or end, with a different team for each code. A code of the same style
 	whose ending is not a short form (UKY for Kentucky) joins when it is that style plus 2-5 letters.
+	known_styles: {normalized name: name} of the Styles already in the system; a code that is one of them
+	plus its team is read as it, and between two possible styles the one in the system wins.
 	Returns {full code: style}."""
+	known_styles = known_styles or {}
 	rows_by_code = {}
 	for item in items:
 		if item.get("style_code"):
 			rows_by_code.setdefault(item["style_code"], []).append(item)
-	if len(rows_by_code) < 2:
+	# A code that is itself a Style in the system was made on purpose: it is kept.
+	rows_by_code = {code: rows for code, rows in rows_by_code.items() if normalize(code) not in known_styles}
+	if not rows_by_code or (len(rows_by_code) < 2 and not known_styles):
 		return {}
 
-	# A code that is a style already in the file plus its own team or color: HNFLYGCSS-49 for the
+	# A code that is a style already in the file (or in the system) plus its own team or color: HNFLYGCSS-49 for the
 	# 49ERS next to HNFLYGCSS for the other teams.
-	known = {normalize(code): code for code in rows_by_code}
+	known = {**known_styles, **{normalize(code): code for code in rows_by_code}}
 	on_known = {}
 	for field in ("team_text", "color_text", "colorway"):
 		for code, rows in rows_by_code.items():
 			values = {normalize(r.get(field)): r.get(field) for r in rows if r.get(field)}
-			if code in on_known or len(values) != 1:
+			if code in on_known or not values:
 				continue
-			bases = [b for b in variant_bases(code, next(iter(values.values()))) if normalize(b) in known and normalize(b) != normalize(code)]
+			# A code ordered for two teams (CO for COLTS and COWBOYS) must fit each of them.
+			fitting = None
+			for value in values.values():
+				found = {b for b in variant_bases(code, value) if normalize(b) in known and normalize(b) != normalize(code)}
+				fitting = found if fitting is None else fitting & found
+			bases = sorted(fitting or [])
 			if bases:
 				on_known[code] = known[normalize(max(bases, key=len))]
 
@@ -873,30 +970,69 @@ def split_style_endings(items):
 		result = {}
 		left = {code: value for code, value in value_of.items() if code not in on_known}
 		while len(left) >= 2:
-			candidates, clean_cuts = {}, {}
+			candidates, clean_cuts, full_cuts, natural_cuts = {}, {}, {}, {}
 			for code, value in left.items():
-				for base, clean in variant_bases(code, value).items():
+				for base, (clean, full, natural) in variant_bases(code, value).items():
 					candidates.setdefault(base, set()).add(code)
 					clean_cuts[base] = clean_cuts.get(base, 0) + clean
-			# The style shared by the most codes; then the one cut cleanly; then the longer one.
-			fits = [(len(codes), clean_cuts[base], len(base), base, codes) for base, codes in candidates.items() if len(codes) >= 2]
-			fits = [f for f in fits if len({normalize(left[c]) for c in f[4]}) == len(f[4])]
-			if not fits:
+					full_cuts[base] = full_cuts.get(base, 0) + full
+					natural_cuts[base] = natural_cuts.get(base, 0) + natural
+			# The style shared by the most codes; then the one cut at a dash or space; then the one cut
+			# after the team's first letters, as people shorten names (JETSUB50284 is SUB50284, not UB50284);
+			# then the one cut after the team's whole name (BROWNSHNFLY is HNFLY, not SHNFLY); then the one
+			# that takes more of the team's name (ABRHN 100 for AUBURN is HN 100, not RHN 100).
+			# Letters that every code has next to the style are the style's own: in AB12CDS, AB12CDM,
+			# AB12CDL the style is AB12CD (with sizes), not AB12 with 'CDS' for the CARDINALS.
+			fits = []
+			for base, codes in candidates.items():
+				if len(codes) < 2:
+					continue
+				shared = shared_joint(base, codes)
+				all_full = full_cuts[base] == len(codes)
+				if shared >= 2 and len(codes) >= 3 and not all_full:
+					continue
+				penalty = shared if not all_full else 0
+				in_system = normalize(base) in known_styles
+				fits.append((len(codes), in_system, clean_cuts[base], -penalty, natural_cuts[base], full_cuts[base], -len(base), base, codes))
+			fits = [f for f in fits if len({normalize(left[c]) for c in f[-1]}) == len(f[-1])]
+			chosen = None
+			for *score, base, codes in sorted(fits, reverse=True):
+				codes = set(codes)
+				full = score[5]
+				pattern = re.compile(
+					r"^(?:" + re.escape(base) + r"[" + re.escape(STYLE_ENDING_SEPARATORS) + r"]*[A-Za-z]{2,5}|[A-Za-z]{2,5}["
+					+ re.escape(STYLE_ENDING_SEPARATORS) + r"]*" + re.escape(base) + r")$"
+				)
+				taken = {normalize(left[c]) for c in codes}
+				for code, value in left.items():
+					if code not in codes and pattern.match(code) and normalize(value) not in taken:
+						codes.add(code)
+						taken.add(normalize(value))
+				# Checked again with the codes that joined: AB12CDS, AB12CDM, AB12CDL, AB12CDXL share 'CD',
+				# so they are sizes of AB12CD even if 'CDS' and 'CDL' look like two teams.
+				if shared_joint(base, codes) >= 2 and len(codes) >= 3 and full < len(codes):
+					continue
+				chosen = (base, codes)
 				break
-			*_score, base, codes = max(fits)
-			codes = set(codes)
-			pattern = re.compile(
-				r"^(?:" + re.escape(base) + r"[" + re.escape(STYLE_ENDING_SEPARATORS) + r"]*[A-Za-z]{2,5}|[A-Za-z]{2,5}["
-				+ re.escape(STYLE_ENDING_SEPARATORS) + r"]*" + re.escape(base) + r")$"
-			)
-			taken = {normalize(left[c]) for c in codes}
-			for code, value in left.items():
-				if code not in codes and pattern.match(code) and normalize(value) not in taken:
-					codes.add(code)
-					taken.add(normalize(value))
+			if not chosen:
+				break
+			base, codes = chosen
 			for code in codes:
 				result[code] = base
 				left.pop(code)
+		# A code ordered for two teams with the same short form (BRO for BROWNS and BRONCOS) joins its
+		# style when the short form fits each of them.
+		styles = {normalize(b): b for b in result.values()}
+		for code, rows in rows_by_code.items():
+			values = {normalize(r.get(field)): r.get(field) for r in rows if r.get(field)}
+			if code in result or code in on_known or len(values) < 2:
+				continue
+			fitting = None
+			for value in values.values():
+				found = {normalize(b) for b in variant_bases(code, value)} & set(styles)
+				fitting = found if fitting is None else fitting & found
+			if fitting:
+				result[code] = styles[max(fitting, key=len)]
 		if len(result) > len(best):
 			best = result
 	return {**best, **on_known}
