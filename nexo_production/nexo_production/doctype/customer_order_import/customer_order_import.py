@@ -34,7 +34,7 @@ TARGET_BY_LABEL = {label: key for key, (label, _syns) in COLUMN_TARGETS.items()}
 LABEL_BY_TARGET = {key: label for key, (label, _syns) in COLUMN_TARGETS.items()}
 
 # An import in these statuses is not edited any more.
-LOCKED_STATUSES = ("Approved", "Generating", "Completed")
+LOCKED_STATUSES = ("Approved", "Order Created", "Generating", "Completed")
 
 # Imports in these statuses are history; a new import of the same file or PO is not a duplicate of them.
 CLOSED_STATUSES = ("Cancelled",)
@@ -52,7 +52,7 @@ class CustomerOrderImport(Document):
 	def validate_not_locked(self):
 		"""An approved import is what will be made; it is changed only after Reopen."""
 		before = self.get_doc_before_save()
-		if before and before.status in LOCKED_STATUSES and self.status in LOCKED_STATUSES and not self.flags.status_change:
+		if before and is_locked(before) and not self.flags.status_change:
 			frappe.throw(_("This import is {0}. Click Reopen to change it.").format(_(before.status)))
 
 	# ------------------------------------------------------------------ validation and approval
@@ -157,8 +157,8 @@ class CustomerOrderImport(Document):
 	@frappe.whitelist()
 	def reopen(self):
 		self.check_permission("write")
-		if self.status != "Approved":
-			frappe.throw(_("Only an approved import can be reopened."))
+		if self.status not in ("Approved", "Failed") or self.customer_order:
+			frappe.throw(_("Only an approved import whose Customer Order is not made yet can be reopened."))
 		self.status = "Validated"
 		self.approved_by = None
 		self.approved_on = None
@@ -220,7 +220,7 @@ class CustomerOrderImport(Document):
 		"""Read the file: find each sheet's table, suggest the column mapping, pick up the order details
 		written above the table, and extract the rows."""
 		self.check_permission("write")
-		if self.status in LOCKED_STATUSES:
+		if is_locked(self):
 			frappe.throw(_("This import is {0}. Click Reopen to change it.").format(_(self.status)))
 		if not self.import_file:
 			frappe.throw(_("Attach the Excel file first."))
@@ -282,7 +282,7 @@ class CustomerOrderImport(Document):
 	def extract(self):
 		"""Read the rows again with the header rows and column mapping as corrected by the user."""
 		self.check_permission("write")
-		if self.status in LOCKED_STATUSES:
+		if is_locked(self):
 			frappe.throw(_("This import is {0}. Click Reopen to change it.").format(_(self.status)))
 		if not self.sheets:
 			frappe.throw(_("Click Analyze File first."))
@@ -508,7 +508,7 @@ class CustomerOrderImport(Document):
 	def match(self):
 		"""Match the rows and materials again, e.g. after new Items, Teams or aliases were added."""
 		self.check_permission("write")
-		if self.status in LOCKED_STATUSES:
+		if is_locked(self):
 			frappe.throw(_("This import is {0}. Click Reopen to change it.").format(_(self.status)))
 		if not self.items and not self.materials:
 			frappe.throw(_("Click Analyze File first."))
@@ -702,6 +702,11 @@ class CustomerOrderImport(Document):
 			"warnings": [w for w in (self.warnings or "").split("\n") if w],
 			"missing": sum(1 for row in self.get("style_rows") or [] if row.missing),
 		}
+
+
+def is_locked(doc):
+	"""Approved and later, or a failed generation of an approved import."""
+	return doc.status in LOCKED_STATUSES or (doc.status == "Failed" and bool(doc.approved_by))
 
 
 def collapse_repeats(rows):

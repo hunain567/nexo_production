@@ -7,6 +7,7 @@ frappe.listview_settings["Customer Order Import"] = {
 			Matched: "blue",
 			Validated: "purple",
 			Approved: "purple",
+			"Order Created": "orange",
 			Generating: "orange",
 			Completed: "green",
 			Failed: "red",

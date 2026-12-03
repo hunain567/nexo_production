@@ -28,14 +28,12 @@ frappe.ui.form.on("Customer Order Import", {
 
 	refresh(frm) {
 		show_warnings(frm);
-		if (["Approved", "Generating", "Completed", "Cancelled"].includes(frm.doc.status)) {
+		const locked = ["Approved", "Order Created", "Generating", "Completed", "Cancelled"].includes(frm.doc.status)
+			|| (frm.doc.status === "Failed" && frm.doc.approved_by);
+		if (locked) {
 			frm.set_read_only();
 			frm.disable_save();
-			if (frm.doc.status === "Approved") {
-				frm.add_custom_button(__("Reopen"), () =>
-					frm.call({ method: "reopen", doc: frm.doc, freeze: true }).then(() => frm.reload_doc())
-				);
-			}
+			generation_buttons(frm);
 			return;
 		}
 		frm.fields_dict.materials.grid.add_custom_button(__("Choose Item"), () => choose_item(frm));
@@ -256,4 +254,36 @@ function approve(frm) {
 				if (r.message) frappe.show_alert({ message: __("Approved."), indicator: "green" });
 			})
 	);
+}
+
+const GENERATION = "nexo_production.nexo_production.doctype.customer_order_import.generation.";
+
+function generation_buttons(frm) {
+	const doc = frm.doc;
+	const step = (method, label, message) => {
+		frm.add_custom_button(label, () =>
+			frappe
+				.call({ method: GENERATION + method, args: { name: doc.name }, freeze: true, freeze_message: message })
+				.always(() => frm.reload_doc())
+		);
+		frm.change_custom_button_type(label, null, "primary");
+	};
+	if (doc.customer_order) {
+		frm.add_custom_button(__("Customer Order"), () => frappe.set_route("Form", "Customer Order", doc.customer_order), __("View"));
+	}
+	if (doc.status === "Failed" && doc.error_log) {
+		frm.dashboard.set_headline_alert(
+			__("The last run failed and nothing was kept: {0}", [frappe.utils.escape_html(doc.error_log.split("\n")[0])]),
+			"red"
+		);
+	}
+	if (doc.status === "Approved" || (doc.status === "Failed" && !doc.customer_order)) {
+		step("generate", doc.status === "Failed" ? __("Try Again") : __("Generate Customer Order"), __("Making Teams, Styles and the Customer Order..."));
+		frm.add_custom_button(__("Reopen"), () => frm.call({ method: "reopen", doc: doc, freeze: true }).then(() => frm.reload_doc()));
+	} else if (doc.status === "Order Created" || (doc.status === "Failed" && doc.customer_order)) {
+		step("create_plms", doc.status === "Failed" ? __("Try Again") : __("Create PLMs"), __("Making PLMs..."));
+		if (doc.status === "Order Created") {
+			frm.set_intro(__("Confirm Customer Order {0}, then click Create PLMs.", [doc.customer_order]), "blue");
+		}
+	}
 }
