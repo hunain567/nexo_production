@@ -5,7 +5,7 @@
  "custom": 0,
  "engine": "InnoDB",
  "creation": "2026-12-03 21:00:00",
- "modified": "2026-12-04 01:00:00",
+ "modified": "2026-12-04 02:00:00",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "autoname": "naming_series:",
@@ -120,6 +120,17 @@
    "fieldname": "ship_date",
    "fieldtype": "Date",
    "label": "Ship Date"
+  },
+  {
+   "fieldname": "section_break_summary",
+   "fieldtype": "Section Break",
+   "label": "Order Summary",
+   "depends_on": "eval:doc.items && doc.items.length"
+  },
+  {
+   "fieldname": "order_summary",
+   "fieldtype": "HTML",
+   "label": "Order Summary"
   },
   {
    "fieldname": "section_break_duplicate",
@@ -361,6 +372,8 @@
   "customer_po_number",
   "order_date",
   "ship_date",
+  "section_break_summary",
+  "order_summary",
   "section_break_duplicate",
   "duplicate_of",
   "column_break_duplicate",

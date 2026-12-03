@@ -28,6 +28,7 @@ frappe.ui.form.on("Customer Order Import", {
 
 	refresh(frm) {
 		show_warnings(frm);
+		render_summary(frm);
 		const locked = ["Approved", "Order Created", "Generating", "Completed", "Cancelled"].includes(frm.doc.status)
 			|| (frm.doc.status === "Failed" && frm.doc.approved_by);
 		if (locked) {
@@ -386,4 +387,120 @@ function fix_missing(frm) {
 			d.show();
 		});
 	return frm.is_dirty() ? frm.save().then(open) : open();
+}
+
+// Sizes in the order a size run is read; sizes not listed follow in the order the file has them.
+const SIZE_ORDER = [
+	"2T", "3T", "4T", "5T", "6T", "YXXS", "YXS", "YS", "YM", "YL", "YXL", "2Y", "4Y", "6Y", "8Y", "10Y", "12Y", "14Y", "16Y",
+	"XXS", "AXXS", "XS", "AXS", "XS/S", "S", "AS", "S/M", "M", "AM", "M/L", "L", "AL", "LT", "L/XL", "XL", "AXL", "XLT",
+	"XL/2XL", "XXL", "2XL", "A2XL", "2XLT", "XXXL", "3XL", "A3XL", "3XLT", "4XL", "4XLT", "5XL", "6XL",
+];
+
+function render_summary(frm) {
+	const field = frm.fields_dict.order_summary;
+	if (!field) return;
+	const items = frm.doc.items || [];
+	if (!items.length) {
+		field.$wrapper.empty();
+		return;
+	}
+	const esc = (v) => frappe.utils.escape_html(v == null ? "" : String(v));
+	const name = (link, text) => link || text || "";
+	const missing = (link, text) => !link && !!text;
+
+	const sizes = [];
+	items.forEach((r) => {
+		const size = name(r.size, r.size_text);
+		if (size && !sizes.includes(size)) sizes.push(size);
+	});
+	const rank = (s) => {
+		const i = SIZE_ORDER.indexOf(String(s).toUpperCase());
+		return i === -1 ? SIZE_ORDER.length + sizes.indexOf(s) : i;
+	};
+	sizes.sort((a, b) => rank(a) - rank(b));
+	const size_missing = {};
+	items.forEach((r) => {
+		if (missing(r.size, r.size_text)) size_missing[r.size_text] = true;
+	});
+
+	const has_team = items.some((r) => r.team || r.team_text);
+	const has_colorway = items.some((r) => r.colorway);
+	const groups = [];
+	const by_key = {};
+	items.forEach((r) => {
+		const key = [name(r.style, r.style_code), r.colorway || "", name(r.color, r.color_text), name(r.team, r.team_text)].join("|");
+		if (!by_key[key]) {
+			by_key[key] = { row: r, qty: {}, total: 0 };
+			groups.push(by_key[key]);
+		}
+		const size = name(r.size, r.size_text);
+		by_key[key].qty[size] = (by_key[key].qty[size] || 0) + (r.qty || 0);
+		by_key[key].total += r.qty || 0;
+	});
+
+	const cell = (link, text) =>
+		missing(link, text)
+			? `<span class="text-danger" title="${__("Not found. Click Fix Missing.")}">${esc(text)}</span>`
+			: esc(name(link, text));
+	const size_head = (s) =>
+		size_missing[s] ? `<span class="text-danger" title="${__("Not found. Click Fix Missing.")}">${esc(s)}</span>` : esc(s);
+
+	const totals = {};
+	let grand = 0;
+	const body = groups
+		.map((g) => {
+			const r = g.row;
+			grand += g.total;
+			const qty_cells = sizes
+				.map((s) => {
+					totals[s] = (totals[s] || 0) + (g.qty[s] || 0);
+					return `<td class="text-right">${g.qty[s] ? format_number(g.qty[s], null, 0) : ""}</td>`;
+				})
+				.join("");
+			return `<tr>
+				<td>${cell(r.style, r.style_code)}</td>
+				${has_colorway ? `<td>${esc(r.colorway)}</td>` : ""}
+				<td>${cell(r.color, r.color_text)}</td>
+				${has_team ? `<td>${esc(name(r.team, r.team_text))}${r.team_text && !r.team ? ` <span class="text-muted small">(${__("new")})</span>` : ""}</td>` : ""}
+				${qty_cells}
+				<td class="text-right"><b>${format_number(g.total, null, 0)}</b></td>
+			</tr>`;
+		})
+		.join("");
+
+	const label_cols = 2 + (has_colorway ? 1 : 0) + (has_team ? 1 : 0);
+	const styles = new Set(items.map((r) => name(r.style, r.style_code))).size;
+	const colors = new Set(items.map((r) => name(r.color, r.color_text))).size;
+	const teams = has_team ? new Set(items.map((r) => name(r.team, r.team_text))).size : 0;
+	const not_found = items.some((r) => missing(r.style, r.style_code) || missing(r.color, r.color_text) || missing(r.size, r.size_text));
+
+	field.$wrapper.html(`
+		<div class="text-muted small" style="margin-bottom: 8px">
+			${__("{0} styles", [styles])} · ${__("{0} colors", [colors])}${has_team ? " · " + __("{0} teams", [teams]) : ""} ·
+			${__("{0} sizes", [sizes.length])} · ${__("{0} rows", [items.length])} ·
+			<b>${__("Total Qty {0}", [format_number(grand, null, 0)])}</b>
+			${not_found ? ` · <span class="text-danger">${__("Red: not in the system yet")}</span>` : ""}
+		</div>
+		<div style="overflow-x: auto">
+			<table class="table table-bordered table-sm" style="margin-bottom: 0">
+				<thead>
+					<tr>
+						<th>${__("Style")}</th>
+						${has_colorway ? `<th>${__("Colorway")}</th>` : ""}
+						<th>${__("Color")}</th>
+						${has_team ? `<th>${__("Team")}</th>` : ""}
+						${sizes.map((s) => `<th class="text-right">${size_head(s)}</th>`).join("")}
+						<th class="text-right">${__("Total")}</th>
+					</tr>
+				</thead>
+				<tbody>${body}</tbody>
+				<tfoot>
+					<tr>
+						<th colspan="${label_cols}">${__("Total")}</th>
+						${sizes.map((s) => `<th class="text-right">${format_number(totals[s] || 0, null, 0)}</th>`).join("")}
+						<th class="text-right">${format_number(grand, null, 0)}</th>
+					</tr>
+				</tfoot>
+			</table>
+		</div>`);
 }
