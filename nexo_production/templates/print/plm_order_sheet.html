@@ -1,0 +1,160 @@
+<meta name="pdfkit-orientation" content="Landscape"/>
+{%- set s = plm_order_sheet(doc.name) -%}
+<style>
+	@page { size: A4 landscape; margin: 5mm; }
+	@media screen {
+		.print-format { width: 11.69in !important; max-width: 11.69in !important; padding: 0.2in !important; min-height: 0 !important; }
+	}
+	.print-format { padding-top: 0 !important; }
+	.os, .os td, .os th, .os div, .os span { font-family: Arial, Helvetica, sans-serif !important; color: #000; line-height: 1.25 !important; }
+	.os { font-size: 10.5px !important; }
+	.os table { width: 100%; border-collapse: collapse; margin: 0 !important; }
+	.os .grid td, .os .grid th { border: 1px solid #000 !important; padding: 2px 3px !important; vertical-align: middle !important; font-size: 10.5px !important; }
+	.os .grid th { background: #bfbfbf !important; text-align: center; font-weight: bold; }
+	.os .grid td { font-weight: bold; }
+	.os .head td { padding: 0 4px !important; vertical-align: top !important; font-size: 10.5px !important; border: none !important; }
+	.os .c { text-align: center; }
+	.os .tot td { background: #d9d9d9 !important; font-size: 11.5px !important; }
+	.os .big { font-size: 13px !important; }
+	.os .logo { max-height: 30px; max-width: 105px; display: block; margin: 0 auto; }
+	.os .tag { display: inline-block; border: 1px solid #e67e22; background: #fde9d9; color: #c0590b !important;
+		padding: 1px 6px; margin: 2px; font-weight: bold; font-size: 10.5px !important; }
+	.os .note { display: inline-block; border: 1px solid #e67e22; color: #c0590b !important; padding: 1px 6px;
+		margin: 1px; font-weight: bold; }
+	.os .red { border: 1px solid #c0392b; color: #c0392b !important; padding: 3px 6px; font-weight: bold; display: inline-block; }
+	.os .title { font-size: 12px !important; font-weight: bold; }
+	.os .muted { color: #555 !important; font-weight: normal; }
+	.os .panel { border: 1px solid #000 !important; padding: 4px !important; vertical-align: top !important; }
+	.os .colors { border: 1px solid #e67e22; background: #fde9d9; padding: 3px 6px; font-weight: bold; color: #c0590b !important; }
+	.os .colors * { color: #c0590b !important; }
+	.os img { page-break-inside: avoid; }
+</style>
+<div class="os">
+	<table class="head">
+		<tr>
+			<td style="width:40%">
+				<table class="head">
+					<tr><td class="title" style="width:28%">{{ s.company or "" }}</td><td class="title">{{ doc.name }}</td></tr>
+					<tr><td>{{ _("Sales Order No.") }}</td><td>{{ s.sales_order or "" }}
+						&nbsp; {{ _("Dated") }}: {{ frappe.utils.formatdate(s.so_date) if s.so_date else "" }}</td></tr>
+					<tr><td>{{ _("P.O. No.") }}</td><td><b>{{ s.po_no or "" }}</b>
+						&nbsp; {{ _("Dated") }}: {{ frappe.utils.formatdate(s.po_date) if s.po_date else "" }}</td></tr>
+					<tr><td>{{ _("Total Pcs") }}</td><td><b style="border:1px solid #000;padding:0 12px">{{ s.total }}</b>
+						&nbsp; {{ _("Ship Date") }}: {{ frappe.utils.formatdate(s.ship_date) if s.ship_date else "" }}</td></tr>
+					<tr><td>{{ _("Fabric") }}</td><td>{{ s.fabrics | join(", ") }}{% if s.gsm %} &nbsp; <b>{{ _("GSM") }}:</b> {{ s.gsm | join(", ") }}{% endif %}</td></tr>
+				</table>
+			</td>
+			<td style="width:17%" class="c">
+				<span class="tag" style="font-size:11.5px !important">{{ _("Customer Name") }}:<br>{{ s.customer or "" }}</span>
+			</td>
+			<td style="width:32%">
+				<div class="colors">
+					{% for letter, c in s.combos.items() %}
+						<div>{{ letter }}{% if c.teams %} ({{ c.teams | join(", ") }}){% endif %}:
+							{% for marker, color in c.colors.items() %}{{ color }} <span style="font-weight:normal">[{{ s.marker_parts.get(marker) or marker }}]</span>{% if not loop.last %} · {% endif %}{% endfor %}
+						</div>
+					{% endfor %}
+				</div>
+			</td>
+			<td style="width:11%" class="c">
+				{% if doc.extra_percent %}
+					<span class="red">{{ _("Cut with {0}% extra").format(frappe.utils.flt(doc.extra_percent, 2)) }}</span>
+				{% endif %}
+			</td>
+		</tr>
+		<tr>
+			<td colspan="4" style="padding-top:2px !important">
+				<b>{{ _("Garment Style") }}:</b> <b>{{ doc.style }}</b> - {{ s.style_name or "" }}. {{ s.description }}
+			</td>
+		</tr>
+	</table>
+
+	<table class="grid" style="margin-top:4px !important">
+		<thead>
+			<tr>
+				<th style="width:14%">{{ _("Color Detail") }}</th>
+				<th>{{ _("Total") }}</th>
+				{% for size in s.sizes %}<th>{{ size }}</th>{% endfor %}
+				<th>{{ _("Labels & Hangtag") }}</th>
+				<th>{{ _("Hologram") }}</th>
+				<th>{{ _("Teams") }}</th>
+				{% for type, part in s.columns %}<th>{{ type }}{% if part %}<div class="muted">{{ part }}</div>{% endif %}</th>{% endfor %}
+			</tr>
+		</thead>
+		<tbody>
+			{% for r in s.rows %}
+			<tr>
+				<td class="c">{{ r.colorway }}</td>
+				<td class="c big">{{ r.total }}</td>
+				{% for size in s.sizes %}<td class="c">{{ r.qty.get(size) or "-" }}</td>{% endfor %}
+				{% set label = s.cells.get((r.team, "Label", "")) %}
+				<td class="c">{{ label.name if label and label.name else "-" }}</td>
+				{% set holo = s.cells.get((r.team, "Hologram", "")) %}
+				<td class="c">{% if holo and holo.image %}<img class="logo" src="{{ holo.image }}">{% else %}-{% endif %}</td>
+				<td class="c">{{ r.team | upper }}</td>
+				{% for type, part in s.columns %}
+					{% set a = s.cells.get((r.team, type, part)) %}
+					<td class="c" style="padding:1px !important">{% if a and a.image %}<img class="logo" src="{{ a.image }}">{% else %}-{% endif %}</td>
+				{% endfor %}
+			</tr>
+			{% endfor %}
+			<tr class="tot">
+				<td class="c">{{ _("Total") }}</td>
+				<td class="c big">{{ s.total }}</td>
+				{% for size in s.sizes %}<td class="c">{{ s.size_totals[size] }}</td>{% endfor %}
+				<td colspan="{{ 3 + (s.columns | length) }}"></td>
+			</tr>
+		</tbody>
+	</table>
+
+	<table style="margin-top:4px !important">
+		<tr>
+			<td class="panel" style="width:46%">
+				{% if s.image %}
+					<img src="{{ s.image }}" style="max-width:100%;max-height:190px;display:block;margin:0 auto">
+				{% else %}
+					<div class="muted c" style="padding:30px 0">{{ _("Attach the garment picture in the PLM Image field.") }}</div>
+				{% endif %}
+				{% if s.accessories %}
+					<div style="margin-top:3px">
+					{% for a in s.accessories %}
+						<div style="display:inline-block;margin:2px 4px;vertical-align:top;text-align:center">
+							{% if a.image %}<img src="{{ a.image }}" style="max-height:34px;max-width:60px;display:block;margin:0 auto 1px">{% endif %}
+							<span class="note">{{ a.name }} ({{ frappe.utils.flt(a.qty, 2) }} {{ a.uom or "" }})</span>
+						</div>
+					{% endfor %}
+					</div>
+				{% endif %}
+			</td>
+			<td style="width:1%;border:none !important"></td>
+			<td class="panel">
+				<table class="head">
+					<tr>
+					{% for g in s.accessory_groups %}
+						<td class="c" style="vertical-align:top !important">
+							<span class="tag">{{ _("Use this accessory for") }} {{ _("all teams") if g.all else (g.teams | join(", ")) + " " + _("only") }}</span>
+							<div>
+							{% for item in g["items"] %}
+								<div style="display:inline-block;margin:2px 6px;vertical-align:top">
+									<span class="tag">{{ item.type }}</span><br>
+									{% if item.image %}<img src="{{ item.image }}" style="max-height:90px;max-width:130px;margin-top:2px">{% endif %}
+									<div class="muted">{{ item.name }}</div>
+								</div>
+							{% endfor %}
+							</div>
+						</td>
+					{% endfor %}
+					</tr>
+				</table>
+				<div class="c" style="margin-top:3px">
+					{% for note in s.notes %}<span class="tag">{{ note }}</span> {% endfor %}
+				</div>
+				{% if s.packing %}
+					<div class="c" style="margin-top:2px">
+						{% for name, pcs in s.packing %}<span class="note">{{ name }} ({{ pcs }} {{ _("pcs per pack") }})</span> {% endfor %}
+					</div>
+				{% endif %}
+			</td>
+		</tr>
+	</table>
+</div>

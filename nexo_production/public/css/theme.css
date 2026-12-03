@@ -1,0 +1,141 @@
+/* Company theme taken from the nexoERP logo: navy #0b1220 and green #53b59d.
+   Buttons use a deeper green (#25826b) so white text on them stays easy to read. */
+
+:root,
+[data-theme="light"] {
+	--brand-navy: #0b1220;
+	--brand-green: #53b59d;
+	--brand-green-dark: #25826b;
+	--brand-green-darker: #1f735f;
+	--brand-green-light: #e8f5f1;
+	--brand-green-soft: #d4ece6;
+
+	--primary: var(--brand-green-dark);
+	--primary-color: var(--brand-green-dark);
+	--btn-primary: var(--brand-green-dark);
+	--link-color: var(--brand-green-darker);
+	--heading-color: var(--brand-navy);
+	--sidebar-select-color: var(--brand-green-light);
+	--sidebar-hover-color: #f1f8f6;
+	--checkbox-color: var(--brand-green-dark);
+	--switch-bg: var(--brand-green-dark);
+	--focus-default: 0 0 0 2px var(--brand-green-soft);
+	--highlight-color: var(--brand-green-light);
+	--bg-light-blue: var(--brand-green-light);
+}
+
+[data-theme="dark"] {
+	--brand-navy: #0b1220;
+	--brand-green: #53b59d;
+	--brand-green-dark: #53b59d;
+	--brand-green-darker: #7ec8b6;
+	--brand-green-light: #16302a;
+	--brand-green-soft: #1d4a3f;
+
+	--primary: var(--brand-green);
+	--primary-color: var(--brand-green);
+	--btn-primary: var(--brand-green);
+	--link-color: #7ec8b6;
+	--sidebar-select-color: var(--brand-green-light);
+	--checkbox-color: var(--brand-green);
+	--switch-bg: var(--brand-green);
+	--focus-default: 0 0 0 2px var(--brand-green-soft);
+	--bg-dark-gray: #0b1220;
+}
+
+/* Top bar: white with a thin brand line under it */
+.navbar {
+	border-bottom: 3px solid var(--brand-green) !important;
+}
+
+/* Primary buttons */
+.btn-primary,
+.btn.btn-primary {
+	background-color: var(--brand-green-dark) !important;
+	border-color: var(--brand-green-dark) !important;
+	color: #fff !important;
+}
+.btn-primary:hover,
+.btn-primary:focus,
+.btn-primary:active,
+.btn.btn-primary:not(:disabled):not(.disabled):active {
+	background-color: var(--brand-green-darker) !important;
+	border-color: var(--brand-green-darker) !important;
+	color: #fff !important;
+}
+[data-theme="dark"] .btn-primary,
+[data-theme="dark"] .btn.btn-primary {
+	color: #0b1220 !important;
+}
+
+/* Sidebar: selected item gets a green tint and a green bar on the left */
+.desk-sidebar .standard-sidebar-item.selected,
+.sidebar-item-container .standard-sidebar-item.selected,
+.list-sidebar .sidebar-item-container .selected {
+	background-color: var(--brand-green-light) !important;
+	box-shadow: inset 3px 0 0 var(--brand-green);
+}
+.desk-sidebar .standard-sidebar-item.selected .sidebar-item-label,
+.desk-sidebar .standard-sidebar-item.selected .sidebar-item-icon .icon {
+	color: var(--brand-green-darker) !important;
+	stroke: var(--brand-green-darker);
+	font-weight: 600;
+}
+.desk-sidebar .standard-sidebar-item:hover {
+	background-color: var(--sidebar-hover-color);
+}
+
+/* Page titles and workspace headings in the logo navy */
+.page-head .page-title .title-text,
+.workspace .ce-header,
+.widget .widget-title {
+	color: var(--brand-navy);
+}
+[data-theme="dark"] .page-head .page-title .title-text,
+[data-theme="dark"] .workspace .ce-header,
+[data-theme="dark"] .widget .widget-title {
+	color: var(--heading-color);
+}
+
+/* Workspace shortcut counters and links */
+.widget.shortcut-widget-box .indicator-pill.no-indicator-dot,
+.shortcut-widget-box .indicator-pill {
+	background-color: var(--brand-green-light) !important;
+	color: var(--brand-green-darker) !important;
+}
+.widget.shortcut-widget-box:hover,
+.widget.links-widget-box .link-item:hover {
+	color: var(--brand-green-darker);
+}
+
+/* Check boxes, switches, focus */
+input[type="checkbox"]:checked {
+	background-color: var(--brand-green-dark) !important;
+	border-color: var(--brand-green-dark) !important;
+}
+.form-control:focus,
+.form-control:focus-visible {
+	border-color: var(--brand-green) !important;
+	box-shadow: var(--focus-default) !important;
+}
+
+/* Form tabs: the active tab is underlined in green */
+.form-tabs .nav-link.active {
+	color: var(--brand-navy) !important;
+	border-bottom-color: var(--brand-green) !important;
+}
+.form-tabs .nav-link.active::after {
+	background-color: var(--brand-green) !important;
+}
+
+/* Avatar (user letter at top right) */
+.avatar .avatar-frame.standard-image,
+.navbar .avatar-frame {
+	background-color: var(--brand-green-light);
+	color: var(--brand-green-darker);
+}
+
+/* Links in text */
+a:not(.btn):not(.nav-link):not(.dropdown-item):not(.item-anchor):not(.link-item):not(.sidebar-link):hover {
+	color: var(--link-color);
+}

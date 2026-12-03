@@ -1,0 +1,18 @@
+{
+ "name": "PLM Finished Item",
+ "module": "Nexo Production",
+ "doctype": "DocType",
+ "istable": 1,
+ "editable_grid": 1,
+ "fields": [
+  {"fieldname": "item", "fieldtype": "Link", "label": "Item", "options": "Item", "in_list_view": 1, "read_only": 1},
+  {"fieldname": "item_name", "fieldtype": "Data", "label": "Item Name", "in_list_view": 1, "read_only": 1},
+  {"fieldname": "color", "fieldtype": "Data", "label": "Color", "in_list_view": 1, "read_only": 1},
+  {"fieldname": "team", "fieldtype": "Data", "label": "Team", "read_only": 1},
+  {"fieldname": "size", "fieldtype": "Data", "label": "Size", "in_list_view": 1, "read_only": 1},
+  {"fieldname": "qty", "fieldtype": "Float", "label": "Qty", "in_list_view": 1, "read_only": 1},
+  {"fieldname": "source_item", "fieldtype": "Link", "label": "Packed SKU", "options": "Item", "read_only": 1},
+  {"fieldname": "bom", "fieldtype": "Link", "label": "BOM", "options": "BOM", "in_list_view": 1, "read_only": 1}
+ ],
+ "permissions": []
+}

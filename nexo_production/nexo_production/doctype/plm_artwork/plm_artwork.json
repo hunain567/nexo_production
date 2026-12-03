@@ -1,0 +1,77 @@
+{
+ "doctype": "DocType",
+ "name": "PLM Artwork",
+ "module": "Nexo Production",
+ "custom": 0,
+ "engine": "InnoDB",
+ "istable": 1,
+ "editable_grid": 1,
+ "fields": [
+  {
+   "fieldname": "team",
+   "fieldtype": "Link",
+   "label": "Team",
+   "options": "Team",
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "part",
+   "fieldtype": "Link",
+   "label": "Part",
+   "options": "Part",
+   "in_list_view": 1,
+   "columns": 2,
+   "description": "Empty means the whole garment."
+  },
+  {
+   "fieldname": "artwork_type",
+   "fieldtype": "Select",
+   "label": "Artwork Type",
+   "options": "Chest Logo\nWordmark\nSleeve Logo\nBack Logo\nNumber\nName\nHologram\nLabel\nHang Tag\nOther",
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "artwork",
+   "fieldtype": "Link",
+   "label": "Artwork",
+   "options": "Artwork",
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "artwork_process",
+   "fieldtype": "Data",
+   "label": "Process",
+   "fetch_from": "artwork.artwork_process",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "placement",
+   "fieldtype": "Data",
+   "label": "Placement",
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "image",
+   "fieldtype": "Attach Image",
+   "label": "Image",
+   "fetch_from": "artwork.image",
+   "read_only": 1
+  }
+ ],
+ "permissions": [],
+ "field_order": [
+  "team",
+  "part",
+  "artwork_type",
+  "artwork",
+  "artwork_process",
+  "placement",
+  "image"
+ ]
+}

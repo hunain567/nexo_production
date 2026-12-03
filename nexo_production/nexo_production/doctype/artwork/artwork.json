@@ -1,0 +1,156 @@
+{
+ "doctype": "DocType",
+ "name": "Artwork",
+ "module": "Nexo Production",
+ "custom": 0,
+ "engine": "InnoDB",
+ "autoname": "naming_series:",
+ "title_field": "artwork_name",
+ "show_title_field_in_link": 1,
+ "search_fields": "team,artwork_type",
+ "image_field": "image",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "fields": [
+  {
+   "fieldname": "naming_series",
+   "fieldtype": "Select",
+   "label": "Series",
+   "options": "ART-.#####",
+   "default": "ART-.#####",
+   "hidden": 1
+  },
+  {
+   "fieldname": "artwork_name",
+   "fieldtype": "Data",
+   "label": "Artwork Name",
+   "in_list_view": 1,
+   "description": "Left empty, it is made from Team and Artwork Type."
+  },
+  {
+   "fieldname": "team",
+   "fieldtype": "Link",
+   "label": "Team",
+   "options": "Team",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "Leave empty for an artwork used by every team, e.g. a common hologram or brand label."
+  },
+  {
+   "fieldname": "artwork_type",
+   "fieldtype": "Select",
+   "label": "Artwork Type",
+   "options": "Chest Logo\nWordmark\nSleeve Logo\nBack Logo\nNumber\nName\nHologram\nLabel\nHang Tag\nOther",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "artwork_process",
+   "fieldtype": "Select",
+   "label": "Process",
+   "options": "Embroidery\nApplique Embroidery\nHeat Transfer\nPrinting\nSticker\nSewn Label\nOther",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "size",
+   "fieldtype": "Data",
+   "label": "Size",
+   "description": "e.g. 8 x 4 cm"
+  },
+  {
+   "fieldname": "disabled",
+   "fieldtype": "Check",
+   "label": "Disabled"
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "image",
+   "fieldtype": "Attach Image",
+   "label": "Image",
+   "reqd": 1
+  },
+  {
+   "fieldname": "image_view",
+   "fieldtype": "Image",
+   "label": "Preview",
+   "options": "image"
+  },
+  {
+   "fieldname": "section_notes",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "description",
+   "fieldtype": "Small Text",
+   "label": "Description"
+  }
+ ],
+ "permissions": [
+  {
+   "role": "Manufacturing Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Manufacturing User",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 0,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Sales Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Sales User",
+   "read": 1,
+   "write": 0,
+   "create": 0,
+   "delete": 0,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  }
+ ],
+ "field_order": [
+  "naming_series",
+  "artwork_name",
+  "team",
+  "artwork_type",
+  "artwork_process",
+  "size",
+  "disabled",
+  "column_break_1",
+  "image",
+  "image_view",
+  "section_notes",
+  "description"
+ ]
+}

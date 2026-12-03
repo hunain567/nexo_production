@@ -1,0 +1,24 @@
+{
+ "doctype": "DocType",
+ "name": "PLM Part Color",
+ "module": "Nexo Production",
+ "custom": 0,
+ "istable": 1,
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "fields": [
+  {"fieldname": "part_name", "fieldtype": "Link", "label": "Part", "options": "Part", "in_list_view": 1, "read_only": 1, "columns": 2},
+  {"fieldname": "fabric", "fieldtype": "Link", "label": "Fabric", "options": "Item", "in_list_view": 1, "read_only": 1, "columns": 2},
+  {"fieldname": "consumption", "fieldtype": "Float", "label": "Consumption", "precision": "4", "in_list_view": 1, "read_only": 1, "columns": 1},
+  {"fieldname": "marker", "fieldtype": "Data", "label": "Marker", "in_list_view": 1, "read_only": 1, "columns": 1},
+  {"fieldname": "garment_color", "fieldtype": "Link", "label": "Garment Color", "options": "Color", "in_list_view": 1, "read_only": 1, "columns": 1},
+  {"fieldname": "part_color", "fieldtype": "Link", "label": "Part Color", "options": "Color", "in_list_view": 1, "read_only": 1, "columns": 1},
+  {"fieldname": "team", "fieldtype": "Link", "label": "Team", "options": "Team", "in_list_view": 1, "read_only": 1, "columns": 2},
+  {"fieldname": "uom", "fieldtype": "Link", "label": "UOM", "options": "UOM", "read_only": 1}
+ ],
+ "field_order": ["part_name", "fabric", "consumption", "marker", "garment_color", "part_color", "team", "uom"],
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}
