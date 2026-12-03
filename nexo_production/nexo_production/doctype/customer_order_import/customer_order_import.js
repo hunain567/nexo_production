@@ -78,10 +78,20 @@ frappe.ui.form.on("Customer Order Import", {
 			return;
 		}
 
-		frm.add_custom_button(__("Validate"), () => validate_import(frm));
-		if (frm.doc.status === "Validated") {
-			frm.add_custom_button(__("Approve"), () => approve(frm));
-			frm.change_custom_button_type(__("Approve"), null, "primary");
+		const missing = (frm.doc.items || []).some((r) => !r.style || !r.color || !r.size);
+		if (missing) {
+			frm.add_custom_button(__("Fix Missing"), () => fix_missing(frm));
+		}
+		if (frm.doc.plan_production) {
+			frm.add_custom_button(__("Validate"), () => validate_import(frm));
+			if (frm.doc.status === "Validated") {
+				frm.add_custom_button(__("Approve"), () => approve(frm));
+				frm.change_custom_button_type(__("Approve"), null, "primary");
+			}
+		} else {
+			frm.add_custom_button(__("Create Customer Order"), () => create_order(frm));
+			frm.change_custom_button_type(__("Create Customer Order"), null, missing ? "default" : "primary");
+			frm.add_custom_button(__("Check"), () => validate_import(frm), __("Actions"));
 		}
 		frm.add_custom_button(__("Read Again"), () => run(frm, "extract"), __("Actions"));
 		frm.add_custom_button(__("Match Again"), () => run(frm, "match"), __("Actions"));
@@ -300,4 +310,80 @@ function generation_buttons(frm) {
 			frm.set_intro(__("Confirm Customer Order {0}, then click Create PLMs.", [doc.customer_order]), "blue");
 		}
 	}
+}
+
+function create_order(frm) {
+	const doc = frm.doc;
+	const go = () =>
+		frappe.confirm(
+			__("Make a Customer Order for {0}, PO {1}: {2} rows, total qty {3}?", [
+				frappe.utils.escape_html(doc.customer_name || doc.customer || __("(no customer)")),
+				frappe.utils.escape_html(doc.customer_po_number || __("(no PO)")),
+				(doc.items || []).length,
+				doc.total_qty || 0,
+			]),
+			() =>
+				frappe
+					.call({ method: GENERATION + "generate", args: { name: doc.name }, freeze: true, freeze_message: __("Making the Customer Order...") })
+					.always(() => frm.reload_doc())
+		);
+	return frm.is_dirty() ? frm.save().then(go) : go();
+}
+
+function fix_missing(frm) {
+	const labels = { Style: __("Styles"), Color: __("Colors"), Size: __("Sizes") };
+	const open = () =>
+		frm.call({ method: "get_missing", doc: frm.doc }).then((r) => {
+			const missing = r.message || {};
+			const fields = [];
+			const rows = [];
+			["Style", "Color", "Size"].forEach((doctype) => {
+				const values = missing[doctype] || [];
+				if (!values.length) return;
+				fields.push({ fieldtype: "Section Break", label: __("{0} not found", [labels[doctype]]) });
+				if (doctype === "Style") {
+					fields.push({
+						fieldtype: "Link",
+						fieldname: "dress_category",
+						label: __("Dress Category for new Styles"),
+						options: "Dress Category",
+					});
+				}
+				values.forEach((text, i) => {
+					const fieldname = `${doctype.toLowerCase()}_${i}`;
+					rows.push({ doctype, text, fieldname });
+					fields.push({
+						fieldtype: "Link",
+						fieldname,
+						options: doctype,
+						label: text,
+						description: __("Same as an existing {0}? Select it. Leave empty to create \"{1}\".", [__(doctype), text]),
+					});
+				});
+			});
+			if (!rows.length) {
+				frappe.show_alert({ message: __("Nothing is missing."), indicator: "green" });
+				return;
+			}
+			const d = new frappe.ui.Dialog({
+				title: __("Fix Missing"),
+				size: "large",
+				fields,
+				primary_action_label: __("Create and Link"),
+				primary_action(values) {
+					const entries = rows.map((row) => ({ doctype: row.doctype, text: row.text, link: values[row.fieldname] || null }));
+					frm.call({
+						method: "create_missing",
+						doc: frm.doc,
+						args: { entries, dress_category: values.dress_category },
+						freeze: true,
+					}).then(() => {
+						d.hide();
+						frm.reload_doc();
+					});
+				},
+			});
+			d.show();
+		});
+	return frm.is_dirty() ? frm.save().then(open) : open();
 }

@@ -46,8 +46,11 @@ def generate(name):
 	"""Step 1: Teams, Styles and the Customer Order of an approved import."""
 	imp = frappe.get_doc("Customer Order Import", name)
 	imp.check_permission("write")
-	if imp.status not in ("Approved", "Failed") or not imp.approved_by:
-		frappe.throw(_("Approve the import first."))
+	if imp.plan_production:
+		if imp.status not in ("Approved", "Failed") or not imp.approved_by:
+			frappe.throw(_("Approve the import first."))
+	elif imp.status in ("Order Created", "Completed", "Cancelled"):
+		frappe.throw(_("This import is {0}.").format(_(imp.status)))
 	if imp.customer_order and frappe.db.exists("Customer Order", imp.customer_order):
 		frappe.throw(_("Customer Order {0} is already made from this import.").format(imp.customer_order))
 	errors = imp.run_checks()
@@ -55,10 +58,11 @@ def generate(name):
 		frappe.throw(_("Fix these first:") + "<br>" + "<br>".join(frappe.utils.escape_html(e["message"]) for e in errors))
 
 	run_step(imp, _("Customer Order"), make_order)
+	link = f'<a href="/app/customer-order/{imp.customer_order}">{imp.customer_order}</a>'
 	frappe.msgprint(
-		_("Customer Order {0} made as Draft. Check and confirm it, then click Create PLMs here.").format(
-			f'<a href="/app/customer-order/{imp.customer_order}">{imp.customer_order}</a>'
-		),
+		_("Customer Order {0} made as Draft. Check and confirm it, then click Create PLMs here.").format(link)
+		if imp.plan_production
+		else _("Customer Order {0} made as Draft. Check it and confirm it.").format(link),
 		title=_("Customer Order Made"),
 		indicator="green",
 	)
@@ -67,7 +71,8 @@ def generate(name):
 
 def make_order(imp):
 	make_teams(imp)
-	make_styles(imp)
+	if imp.plan_production:
+		make_styles(imp)
 
 	order = frappe.new_doc("Customer Order")
 	order.customer = imp.customer
@@ -91,7 +96,11 @@ def make_order(imp):
 
 	imp.flags.status_change = True
 	imp.customer_order = order.name
-	imp.status = "Order Created"
+	imp.status = "Order Created" if imp.plan_production else "Completed"
+	if not imp.approved_by:
+		# Creating the order is the approval of what the import read.
+		imp.approved_by = frappe.session.user
+		imp.approved_on = frappe.utils.now_datetime()
 	imp.error_log = None
 	imp.save()
 

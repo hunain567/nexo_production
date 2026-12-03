@@ -54,7 +54,7 @@ DOCUMENT_FIELDS = {
 SHEET_FIELDS = {
 	"garment_style": ["garment style", "style", "style no", "style number", "style code", "article", "article no", "model"],
 	"product_description": ["description", "product", "product description", "garment", "garment type", "item description"],
-	"fabric": ["fabric", "fabric type", "body fabric", "main fabric", "fabric quality", "quality"],
+	"fabric": ["fabric", "fabric type", "body fabric", "main fabric", "main body fabric", "fabric quality", "quality"],
 	"gsm": ["gsm", "fabric gsm", "weight", "fabric weight"],
 	"width": ["width", "fabric width", "cuttable width"],
 	"composition": ["composition", "fabric composition", "content", "fabric content"],
@@ -68,7 +68,13 @@ DEFAULT_SIZES = [
 	"xxs", "xs", "s", "m", "l", "xl", "xxl", "xxxl", "2xl", "3xl", "4xl", "5xl", "6xl",
 	"ys", "ym", "yl", "yxl", "yxs", "small", "medium", "large", "x large", "xx large",
 	"xs s", "s m", "m l", "l xl", "xl xxl", "xl 2xl", "2xl 3xl", "xxl xxxl",
+	"2y", "4y", "6y", "8y", "10y", "12y", "14y", "16y", "2t", "3t", "4t", "5t", "6t",
+	"as", "am", "al", "axl", "axs",
 ]
+
+# Second header line under the sizes: only the ordered quantity is read, never shipped or balance.
+ORDER_QTY_WORDS = {"po qty", "qty", "order qty", "ordered", "po", "quantity", "pcs"}
+NOT_ORDER_WORDS = {"shipped", "ship qty", "shipped qty", "delivered", "dispatched", "balance", "bal", "short", "excess", "received"}
 
 # Rows whose first text is one of these are totals, not order rows.
 TOTAL_WORDS = ("total", "grand total", "sub total", "subtotal")
@@ -141,6 +147,8 @@ def detect_columns(sheet, header_row, sizes, saved=None):
 	rows = sheet["rows"]
 	header = rows[header_row] if header_row is not None and header_row < len(rows) else []
 	width = max((len(r) for r in rows), default=0)
+	sub = sub_header(rows, header_row)
+	has_sizes = any(guess_target(v, sizes)[0] == "size_qty" for v in header if isinstance(v, str))
 	columns = []
 	for c in range(width):
 		text = header[c] if c < len(header) else None
@@ -157,6 +165,13 @@ def detect_columns(sheet, header_row, sizes, saved=None):
 		else:
 			target, confidence = guess_target(text, sizes)
 			source = "Detected" if target else ""
+			below = sub.get(c)
+			if below in NOT_ORDER_WORDS:
+				# 'Shipped' under a size or a total: never part of the order.
+				target, confidence, source = "ignore", 100, "Detected"
+			elif has_sizes and normalize(text) in TOTAL_WORDS:
+				# A total column next to size columns repeats their sum.
+				target, confidence, source = "ignore", 100, "Detected"
 		if target == "size_qty" and not size and text is not None:
 			size = str(text).strip()
 		columns.append(
@@ -172,6 +187,16 @@ def detect_columns(sheet, header_row, sizes, saved=None):
 			}
 		)
 	return columns
+
+
+def sub_header(rows, header_row):
+	"""{column: word} of a second header line like 'PO Qty | Shipped' right under the header, or {}."""
+	if header_row is None or header_row + 1 >= len(rows):
+		return {}
+	line = rows[header_row + 1]
+	words = {c: normalize(v) for c, v in enumerate(line) if isinstance(v, str) and normalize(v)}
+	known = [w for w in words.values() if w in ORDER_QTY_WORDS or w in NOT_ORDER_WORDS]
+	return words if len(known) >= 2 else {}
 
 
 def find_document_fields(sheet, before_row=None):
@@ -259,6 +284,12 @@ def split_style(text):
 	"""'SUB50284 Women's Racerback' -> ('SUB50284', "Women's Racerback"). The first word is the style code
 	when it has a digit in it; otherwise the whole text is the description."""
 	text = (text or "").strip()
+	if "//" in text:
+		# '341863W-SUB//BULLEEN LIONS 2026 CREW JUMPER//...': the code, then the description.
+		first, _sep, rest = text.partition("//")
+		first = first.strip()
+		if re.search(r"\d", first) and " " not in first:
+			return first, rest.replace("//", " - ").strip() or None
 	first, _sep, rest = text.partition(" ")
 	if re.search(r"\d", first):
 		return first, rest.strip() or None
@@ -327,9 +358,15 @@ def extract_sheet(sheet, header_row, columns, defaults=None):
 
 	carried = {}
 	seen_materials = set()
+	running = {}
 	for r in range(header_row + 1, len(rows)):
 		row = rows[r]
 		if all(v is None for v in row) or is_total_row(row):
+			running = {}
+			continue
+		if is_sum_row(row, single, size_cols, running):
+			# A row without style, team or color whose quantities are the sum of the rows above: a total.
+			running = {}
 			continue
 
 		def get(target):
@@ -362,6 +399,8 @@ def extract_sheet(sheet, header_row, columns, defaults=None):
 			"team_text": none_or_str(values.get("team")),
 			"color_text": none_or_str(values.get("color")),
 		}
+		for col, value in size_values:
+			running[col["col_index"]] = running.get(col["col_index"], 0) + (to_number(value) or 0)
 		if size_cols:
 			for col, value in size_values:
 				qty = to_number(value)
@@ -419,8 +458,10 @@ def extract_sheet(sheet, header_row, columns, defaults=None):
 			add_material(materials, seen_materials, material)
 
 		for col in unmapped_cols:
-			value = row[col["col_index"]] if col["col_index"] < len(row) else None
-			if value is not None:
+			c = col["col_index"]
+			value = row[c] if c < len(row) else None
+			# A merged cell spills its value into the next columns; it is read once.
+			if value is not None and not (c > 0 and row[c - 1] == value):
 				unmapped.append(value_row(name, r, col, value, "Column not mapped"))
 	return items, materials, unmapped, warnings
 
@@ -431,6 +472,19 @@ def material_source(sheet, r, single, fabric_source):
 		if target in single:
 			return f"{sheet}!{cell_ref(r, single[target])}"
 	return f"{sheet}!{fabric_source}" if fabric_source else sheet
+
+
+def is_sum_row(row, single, size_cols, running):
+	if not size_cols or not running:
+		return False
+	for target in ("style_code", "colorway", "team", "color", "product_description"):
+		c = single.get(target)
+		if c is not None and c < len(row) and row[c] not in (None, ""):
+			return False
+	numbers = {col["col_index"]: to_number(row[col["col_index"]]) if col["col_index"] < len(row) else None for col in size_cols}
+	if not any(numbers.values()):
+		return False
+	return all((numbers[c] or 0) == running.get(c, 0) for c in numbers)
 
 
 def is_sub_header(values, size_values):

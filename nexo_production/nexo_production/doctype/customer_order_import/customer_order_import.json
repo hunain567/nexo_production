@@ -5,7 +5,7 @@
  "custom": 0,
  "engine": "InnoDB",
  "creation": "2026-12-03 21:00:00",
- "modified": "2026-12-04 00:30:00",
+ "modified": "2026-12-04 01:00:00",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "autoname": "naming_series:",
@@ -46,6 +46,12 @@
    "label": "Template",
    "options": "Customer Order Import Template",
    "description": "Saved column mapping. Picked automatically from the Customer when left empty."
+  },
+  {
+   "fieldname": "plan_production",
+   "fieldtype": "Check",
+   "label": "Plan Production (PLM)",
+   "description": "Off: the file only makes the Customer Order. On: styles, consumption, BOM preview and PLMs are prepared too."
   },
   {
    "fieldname": "column_break_status",
@@ -209,7 +215,8 @@
   {
    "fieldname": "tab_materials",
    "fieldtype": "Tab Break",
-   "label": "Materials"
+   "label": "Materials",
+   "depends_on": "eval:doc.plan_production"
   },
   {
    "fieldname": "materials",
@@ -220,7 +227,8 @@
   {
    "fieldname": "tab_styles",
    "fieldtype": "Tab Break",
-   "label": "Styles"
+   "label": "Styles",
+   "depends_on": "eval:doc.plan_production"
   },
   {
    "fieldname": "style_rows",
@@ -243,7 +251,8 @@
   {
    "fieldname": "tab_requirements",
    "fieldtype": "Tab Break",
-   "label": "Requirements"
+   "label": "Requirements",
+   "depends_on": "eval:doc.plan_production"
   },
   {
    "fieldname": "requirements",
@@ -255,7 +264,8 @@
   {
    "fieldname": "tab_bom",
    "fieldtype": "Tab Break",
-   "label": "BOM Preview"
+   "label": "BOM Preview",
+   "depends_on": "eval:doc.plan_production"
   },
   {
    "fieldname": "bom_preview",
@@ -339,6 +349,7 @@
   "import_file",
   "file_name",
   "template",
+  "plan_production",
   "column_break_status",
   "status",
   "total_qty",

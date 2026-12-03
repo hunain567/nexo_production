@@ -46,7 +46,7 @@ class CustomerOrderImport(Document):
 		self.validate_file()
 		self.set_material_status()
 		self.total_qty = sum(cint(row.qty) for row in self.items)
-		if self.get("style_rows"):
+		if self.plan_production and self.get("style_rows"):
 			self.set_calculation_warnings(calculate(self))
 
 	def validate_not_locked(self):
@@ -83,10 +83,10 @@ class CustomerOrderImport(Document):
 		if self.duplicate_of:
 			add("Warning", _("Duplicate"), _("This file or PO was also imported in {0}.").format(self.duplicate_of))
 
-		for label, field, text_field in ((_("Size"), "size", "size_text"), (_("Color"), "color", "color_text")):
+		for label, field, text_field in ((_("Style"), "style", "style_code"), (_("Size"), "size", "size_text"), (_("Color"), "color", "color_text")):
 			missing = sorted({row.get(text_field) or _("(empty)") for row in self.items if not row.get(field)})
 			if missing:
-				add("Error", _("Items"), _("{0} not found for: {1}. Link them in the Items tab or create them first.").format(label, ", ".join(missing[:15])))
+				add("Error", _("Items"), _("{0} not found: {1}. Click Fix Missing to create or link them.").format(label, ", ".join(missing[:15])))
 		teams = sorted({row.team_text for row in self.items if row.team_text and not row.team})
 		if teams:
 			if self.create_missing_teams:
@@ -96,14 +96,14 @@ class CustomerOrderImport(Document):
 
 		seen = {}
 		for row in self.items:
-			key = (row.style_code, row.colorway, row.team or row.team_text, row.color, row.size)
+			key = (row.style or row.style_code, row.colorway, row.team or row.team_text, row.color or row.color_text, row.size or row.size_text)
 			if key in seen:
 				add("Error", _("Items"), _("Row #{0} repeats Row #{1} ({2} / {3} / {4}).").format(row.idx, seen[key], row.style_code, row.team or row.team_text or "", row.size or ""))
 			seen[key] = row.idx
 			if cint(row.qty) <= 0:
 				add("Error", _("Items"), _("Row #{0}: Qty must be more than 0.").format(row.idx))
 
-		for style_row in self.get("style_rows") or []:
+		for style_row in (self.get("style_rows") or []) if self.plan_production else []:
 			if not style_row.style:
 				if not style_row.dress_category:
 					add("Error", _("Styles"), _("Style {0} is new: select its Dress Category.").format(style_row.style_code))
@@ -123,7 +123,7 @@ class CustomerOrderImport(Document):
 					add("Warning", _("Styles"), _("Style {0}: {1}").format(style_row.style_code, line))
 
 		review = [row for row in self.materials if not row.item]
-		if review:
+		if review and self.plan_production:
 			add(
 				"Warning",
 				_("Materials"),
@@ -162,6 +162,66 @@ class CustomerOrderImport(Document):
 		self.flags.status_change = True
 		self.save()
 		return True
+
+	@frappe.whitelist()
+	def get_missing(self):
+		"""Values of the file that are not in the Style, Color and Size lists, to create or link."""
+		out = {}
+		for doctype, field, text_field in (("Style", "style", "style_code"), ("Color", "color", "color_text"), ("Size", "size", "size_text")):
+			values = []
+			for row in self.items:
+				text = row.get(text_field)
+				if text and not row.get(field) and text not in values:
+					values.append(text)
+			if values:
+				out[doctype] = values
+		if "Style" in out:
+			out["style_descriptions"] = {
+				row.style_code: row.product_description for row in self.items if row.style_code in out["Style"]
+			}
+		return out
+
+	@frappe.whitelist()
+	def create_missing(self, entries, dress_category=None):
+		"""entries: [{"doctype", "text", "link"}]. With a link the file's text is saved as an alias of that
+		record, so the next file matches it at once; without one a new record is made with the file's text."""
+		self.check_permission("write")
+		if is_locked(self):
+			frappe.throw(_("This import is {0}. Click Reopen to change it.").format(_(self.status)))
+		entries = frappe.parse_json(entries) or []
+		descriptions = (self.get_missing() or {}).get("style_descriptions") or {}
+		made, linked = 0, 0
+		for entry in entries:
+			doctype, text, link = entry.get("doctype"), (entry.get("text") or "").strip(), entry.get("link")
+			if doctype not in ("Style", "Color", "Size") or not text:
+				continue
+			if link:
+				linked += save_alias(doctype, text, link, None if doctype == "Size" else self.customer)
+				continue
+			if frappe.db.exists(doctype, text):
+				continue
+			if doctype == "Size":
+				frappe.get_doc({"doctype": "Size", "size_name": text}).insert()
+			elif doctype == "Color":
+				# ERPNext's Color needs a shade; grey until someone sets the real one.
+				frappe.get_doc({"doctype": "Color", "name": text, "__newname": text, "color_name": text, "color": "#808080"}).insert()
+			else:
+				if not dress_category:
+					frappe.throw(_("Select the Dress Category for the new styles."))
+				frappe.get_doc(
+					{
+						"doctype": "Style",
+						"style_code": text,
+						"style_name": (descriptions.get(text) or text)[:140],
+						"customer": self.customer,
+						"dress_category": dress_category,
+					}
+				).insert()
+			made += 1
+		self.match_records()
+		self.save()
+		frappe.msgprint(_("{0} made, {1} linked to existing records.").format(made, linked), indicator="green", alert=True)
+		return {"made": made, "linked": linked}
 
 	@frappe.whitelist()
 	def cancel_import(self):
@@ -512,7 +572,11 @@ class CustomerOrderImport(Document):
 			self.append("unmapped", row)
 
 		warnings += self.match_records()
-		prepare_styles(self)
+		if self.plan_production:
+			prepare_styles(self)
+		else:
+			for table in ("style_rows", "consumption", "requirements", "bom_preview"):
+				self.set(table, [])
 		warnings += self.duplicate_warnings()
 		if not items:
 			warnings.append(_("No order rows were read. Check the Header Row and Column Mapping in the Sheets tab."))
@@ -597,19 +661,21 @@ class CustomerOrderImport(Document):
 		warnings = []
 		for field, text_field, label in (
 			("style", "style_code", _("Styles")),
-			("team", "team_text", _("Teams")),
 			("color", "color_text", _("Colors")),
 			("size", "size_text", _("Sizes")),
 		):
 			missing = sorted({row.get(text_field) or _("(empty)") for row in self.items if not row.get(field)})
 			if missing:
 				warnings.append(
-					_("{0} not found ({1}): {2}").format(
+					_("{0} not found ({1}): {2}. Click Fix Missing to create or link them.").format(
 						label, len(missing), ", ".join(missing[:10]) + (" ..." if len(missing) > 10 else "")
 					)
 				)
+		teams = sorted({row.team_text for row in self.items if row.team_text and not row.team})
+		if teams:
+			warnings.append(_("{0} new Teams will be made with the Customer Order.").format(len(teams)))
 		review = [row for row in self.materials if row.match_status in ("Suggested", "Ambiguous", "Missing")]
-		if review:
+		if review and self.plan_production:
 			warnings.append(
 				_("{0} fabrics and accessories need an Item. Select them in the Materials tab and click Choose Item.").format(
 					len(review)
@@ -909,10 +975,13 @@ def find_customer(text):
 	if name:
 		return name
 	key = normalize(text)
-	for row in frappe.get_all("Customer", filters={"disabled": 0}, fields=["name", "customer_name"]):
+	customers = frappe.get_all("Customer", filters={"disabled": 0}, fields=["name", "customer_name"])
+	for row in customers:
 		if normalize(row.customer_name) == key or normalize(row.name) == key:
 			return row.name
-	return None
+	# 'KAPPA' for 'Kappa Australia': used only when exactly one customer starts with it.
+	starts = [row.name for row in customers if key and normalize(row.customer_name).startswith(key + " ")]
+	return starts[0] if len(starts) == 1 else None
 
 
 @frappe.whitelist()
