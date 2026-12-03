@@ -797,13 +797,13 @@ STYLE_ENDING_SEPARATORS = " -_/."
 
 
 def is_abbreviation(short, text):
-	"""'GEO' of 'GEORGIA', 'NOT' of 'NOTRE DAME', 'WIS' of 'WISCONSIN', 'BLK' of 'BLACK': the same first
-	letter and the rest in order; or the initials, e.g. 'HG' of 'HEATHER GREY'."""
-	short = re.sub(r"[^A-Z]", "", str(short).upper())
-	letters = re.sub(r"[^A-Z]", "", str(text or "").upper())
+	"""'GEO' of 'GEORGIA', 'NOT' of 'NOTRE DAME', '49' of '49ERS', 'BLK' of 'BLACK': the same first
+	letter or digit and the rest in order; or the initials, e.g. 'HG' of 'HEATHER GREY'."""
+	short = re.sub(r"[^A-Z0-9]", "", str(short).upper())
+	letters = re.sub(r"[^A-Z0-9]", "", str(text or "").upper())
 	if not short or not letters or short[0] != letters[0]:
 		return False
-	initials = "".join(w[0] for w in re.findall(r"[A-Z]+", str(text).upper()))
+	initials = "".join(w[0] for w in re.findall(r"[A-Z0-9]+", str(text).upper()))
 	if short == initials:
 		return True
 	rest = iter(letters[1:])
@@ -825,8 +825,12 @@ def variant_bases(code, value):
 			base = base.strip(STYLE_ENDING_SEPARATORS)
 			if len(re.sub(r"[^A-Za-z0-9]", "", base)) < 3:
 				continue
-			if not re.fullmatch(r"[A-Za-z][A-Za-z ]*[A-Za-z]", part.strip(STYLE_ENDING_SEPARATORS) or "-"):
+			if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ]*[A-Za-z0-9]", part.strip(STYLE_ENDING_SEPARATORS) or "-"):
 				continue
+			if part.strip(STYLE_ENDING_SEPARATORS).isdigit() and not clean:
+				continue  # digits glued to a code are part of the code: SUB50284 is not SUB502 + '84'
+			if part.strip(STYLE_ENDING_SEPARATORS).isdigit() and not re.search(r"[A-Za-z]", str(value)):
+				continue  # a number names a team only inside a name like 49ERS
 			if is_abbreviation(part, value):
 				bases[base] = bases.get(base, False) or clean
 	return bases
@@ -846,6 +850,19 @@ def split_style_endings(items):
 	if len(rows_by_code) < 2:
 		return {}
 
+	# A code that is a style already in the file plus its own team or color: HNFLYGCSS-49 for the
+	# 49ERS next to HNFLYGCSS for the other teams.
+	known = {normalize(code): code for code in rows_by_code}
+	on_known = {}
+	for field in ("team_text", "color_text", "colorway"):
+		for code, rows in rows_by_code.items():
+			values = {normalize(r.get(field)): r.get(field) for r in rows if r.get(field)}
+			if code in on_known or len(values) != 1:
+				continue
+			bases = [b for b in variant_bases(code, next(iter(values.values()))) if normalize(b) in known and normalize(b) != normalize(code)]
+			if bases:
+				on_known[code] = known[normalize(max(bases, key=len))]
+
 	best = {}
 	for field in ("team_text", "color_text", "colorway"):
 		value_of = {}
@@ -854,7 +871,7 @@ def split_style_endings(items):
 			if len(values) == 1:
 				value_of[code] = next(iter(values.values()))
 		result = {}
-		left = dict(value_of)
+		left = {code: value for code, value in value_of.items() if code not in on_known}
 		while len(left) >= 2:
 			candidates, clean_cuts = {}, {}
 			for code, value in left.items():
@@ -882,4 +899,4 @@ def split_style_endings(items):
 				left.pop(code)
 		if len(result) > len(best):
 			best = result
-	return best
+	return {**best, **on_known}

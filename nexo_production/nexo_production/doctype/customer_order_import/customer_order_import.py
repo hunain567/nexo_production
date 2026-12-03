@@ -647,8 +647,8 @@ class CustomerOrderImport(Document):
 				for base in sorted(set(base_of.values())):
 					codes = sorted(c for c, b in base_of.items() if b == base)
 					warnings.append(
-						_("{0} style codes ({1}) are read as one style, {2}: the rest of each code is its team or color. Tick Keep Full Style Codes and click Read Again to keep them as separate styles.").format(
-							len(codes), ", ".join(codes[:4]) + (" ..." if len(codes) > 4 else ""), base
+						_("Read as style {0}: {1}. The rest of each code is its team or color. Tick Keep Full Style Codes and click Read Again to keep the codes as they are.").format(
+							base, ", ".join(codes[:6]) + (" ..." if len(codes) > 6 else "")
 						)
 					)
 
