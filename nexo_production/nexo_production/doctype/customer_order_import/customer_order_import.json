@@ -5,7 +5,7 @@
  "custom": 0,
  "engine": "InnoDB",
  "creation": "2026-12-03 21:00:00",
- "modified": "2026-12-04 02:00:00",
+ "modified": "2026-12-03 23:45:00",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "autoname": "naming_series:",
@@ -299,6 +299,13 @@
    "description": "Teams in the file that are not in the Team list are made when the records are generated."
   },
   {
+   "default": "0",
+   "fieldname": "keep_style_codes",
+   "fieldtype": "Check",
+   "label": "Keep Full Style Codes",
+   "description": "Leave unticked to read codes like NCAAP2193GEO and NCAAP2193UKY, whose last letters are the team or color, as one style (NCAAP2193). Tick to keep each code as its own style."
+  },
+  {
    "fieldname": "allow_duplicate_po",
    "fieldtype": "Check",
    "label": "Allow Same PO Again",
@@ -401,6 +408,7 @@
   "bom_preview",
   "tab_validation",
   "create_missing_teams",
+  "keep_style_codes",
   "allow_duplicate_po",
   "checks",
   "tab_unmapped",

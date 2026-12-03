@@ -11,6 +11,7 @@ from .excel_reader import ExcelReadError, read_workbook
 from .calculations import calculate, prepare_styles
 from .matcher import DEFAULT_THRESHOLD, match_material, match_name
 from .extractor import (
+	split_style_endings,
 	COLUMN_TARGETS,
 	detect_columns,
 	extract_sheet,
@@ -636,6 +637,20 @@ class CustomerOrderImport(Document):
 			used |= sheet_used
 			used |= {(header, c) for c in range(len(sheet["rows"][header]))}
 			unmapped += leftover_cells(sheet, header, used, _("Text above the table"))
+
+		if not self.keep_style_codes:
+			base_of = split_style_endings(items)
+			if base_of:
+				for row in items + materials:
+					if row.get("style_code") in base_of:
+						row["style_code"] = base_of[row["style_code"]]
+				for base in sorted(set(base_of.values())):
+					codes = sorted(c for c, b in base_of.items() if b == base)
+					warnings.append(
+						_("{0} style codes ({1}) are read as one style, {2}: their last letters are the team or color. Tick Keep Full Style Codes and click Read Again to keep them as separate styles.").format(
+							len(codes), ", ".join(codes[:4]) + (" ..." if len(codes) > 4 else ""), base
+						)
+					)
 
 		for cells in repeated_rows(items).values():
 			warnings.append(

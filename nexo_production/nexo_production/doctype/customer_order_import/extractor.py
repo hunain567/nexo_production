@@ -789,3 +789,69 @@ def leftover_cells(sheet, until_row, used, reason):
 				continue
 			out.append({"sheet": sheet["name"], "cell": cell_ref(r, c), "header": "", "cell_value": str(value)[:140], "reason": reason})
 	return out
+
+
+# ---------------------------------------------------------------- one style written with a team or color ending
+
+STYLE_ENDING_SEPARATORS = " -_/."
+
+
+def is_abbreviation(short, text):
+	"""'GEO' of 'GEORGIA', 'NOT' of 'NOTRE DAME', 'WIS' of 'WISCONSIN', 'BLK' of 'BLACK': the same first
+	letter and the rest in order; or the initials, e.g. 'HG' of 'HEATHER GREY'."""
+	short = re.sub(r"[^A-Z]", "", str(short).upper())
+	letters = re.sub(r"[^A-Z]", "", str(text or "").upper())
+	if not short or not letters or short[0] != letters[0]:
+		return False
+	initials = "".join(w[0] for w in re.findall(r"[A-Z]+", str(text).upper()))
+	if short == initials:
+		return True
+	rest = iter(letters[1:])
+	return all(ch in rest for ch in short[1:])
+
+
+def split_style_endings(items):
+	"""Some buyers write one style with the team (or color) at its end: NCAAP2193GEO for Georgia,
+	NCAAP2193UKY for Kentucky. Such codes are one style, NCAAP2193, with the team as its variant.
+	Found when 2 or more codes share a base (with a digit in it) and differ only by a 2-5 letter
+	ending that is the same for a team (or color) and different between them, and most endings are a
+	short form of that team or color.
+	Returns {full code: base style}."""
+	rows_by_code = {}
+	for item in items:
+		if item.get("style_code"):
+			rows_by_code.setdefault(item["style_code"], []).append(item)
+	if len(rows_by_code) < 2:
+		return {}
+
+	result = {}
+	for length in (3, 2, 4, 5):
+		groups = {}
+		for code in rows_by_code:
+			if code in result or len(code) <= length + 3:
+				continue
+			ending = code[-length:]
+			base = code[:-length].rstrip(STYLE_ENDING_SEPARATORS)
+			if not ending.isalpha() or not re.search(r"\d", base):
+				continue
+			groups.setdefault(base, []).append((code, ending.upper()))
+		for base, codes in groups.items():
+			if len(codes) < 2:
+				continue
+			for field in ("team_text", "color_text", "colorway"):
+				# Each code must stand for one value of the field, and each value for one code.
+				value_of = {}
+				for code, _ending in codes:
+					values = {normalize(r.get(field)) for r in rows_by_code[code] if r.get(field)}
+					if len(values) != 1:
+						break
+					value_of[code] = (values.pop(), next(r.get(field) for r in rows_by_code[code] if r.get(field)))
+				else:
+					if len({v[0] for v in value_of.values()}) != len(codes):
+						continue
+					short_forms = sum(1 for code, ending in codes if is_abbreviation(ending, value_of[code][1]))
+					if short_forms >= max(2, 0.6 * len(codes)):
+						for code, _ending in codes:
+							result[code] = base
+						break
+	return result
