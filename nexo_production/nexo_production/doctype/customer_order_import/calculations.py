@@ -119,6 +119,7 @@ def file_fabric_consumption(imp, style_code):
 def calculate(imp):
 	"""Run the PLM calculation for every style and fill the Requirements tab and the cost of each style."""
 	imp.set("requirements", [])
+	imp.set("bom_preview", [])
 	warnings = []
 	for style_row in imp.get("style_rows") or []:
 		missing = []
@@ -171,6 +172,12 @@ def calculate(imp):
 		style_row.missing = "\n".join(missing)
 		add_requirements(imp, style_row.style_code, plm)
 		add_file_accessories(imp, style_row.style_code, plm)
+		if plm.route and not no_consumption:
+			try:
+				add_bom_preview(imp, style_row.style_code, plm)
+			except Exception as e:
+				missing.append(_("BOM preview failed: {0}").format(frappe.utils.strip_html(str(e))))
+				style_row.missing = "\n".join(missing)
 		if missing:
 			warnings.append(_("Style {0}: {1}").format(style_row.style_code, " ".join(missing)))
 	return warnings
@@ -336,3 +343,64 @@ def use_previous_consumption(name, style_code=None):
 		changed += 1
 	imp.save()
 	return changed
+
+
+def add_bom_preview(imp, style_code, plm):
+	"""The SKUs and BOMs the PLM will make, one row per operation, worked out with the PLM's own
+	sku_stages, *_sku_rows and bom_plan. No Item or BOM is made: SKU codes are only computed, and an
+	SKU that already exists (a reorder) is counted as existing."""
+	from nexo_production.nexo_production.doctype.plm.plm import sku_code
+
+	plm.load_route_operations()
+	plm.set("skus", [])
+	for op, stage in zip(plm.operations, plm.sku_stages()):
+		code = sku_code(op.operation)
+		if stage == "fabric":
+			rows = plm.fabric_sku_rows(op)
+		elif stage == "part":
+			rows = plm.part_sku_rows(op)
+		else:
+			rows = plm.garment_sku_rows()
+		for row in rows:
+			# The same SKU code create_skus gives the Item.
+			if row.get("fabric") and not row.get("part"):
+				key = "-".join([code, row["fabric"], row["fabric_color"] or "", row["color"] or ""])
+			else:
+				parts = [row.get("part"), row["color"], row["team"], row["size"]]
+				key = "-".join(p for p in [code, plm.style, *parts] if p)
+			plm.append("skus", {**row, "operation": op.operation, "operation_type": op.operation_type, "item": key[:140]})
+
+	summary = {}
+	for row, qty, materials in plm.bom_plan():
+		entry = summary.setdefault(
+			row.operation,
+			{"count": 0, "existing": 0, "qty": 0, "uom": row.get("uom"), "example": row.item, "inputs": materials, "example_qty": qty},
+		)
+		entry["count"] += 1
+		entry["qty"] += flt(qty)
+		if frappe.db.get_value("Item", {"sku_key": row.item}) or frappe.db.exists("Item", row.item):
+			entry["existing"] += 1
+
+	stages = dict(zip([op.operation for op in plm.operations], plm.sku_stages()))
+	for op in plm.operations:
+		entry = summary.get(op.operation)
+		if not entry:
+			continue
+		per_unit = {}
+		for item, item_qty in entry["inputs"]:
+			per_unit[item] = per_unit.get(item, 0) + flt(item_qty) / (flt(entry["example_qty"]) or 1)
+		imp.append(
+			"bom_preview",
+			{
+				"style_code": style_code,
+				"operation": op.operation,
+				"operation_type": op.operation_type,
+				"stage": stages.get(op.operation, "").title(),
+				"sku_count": entry["count"],
+				"existing_skus": entry["existing"],
+				"total_qty": entry["qty"],
+				"uom": entry["uom"],
+				"example_sku": entry["example"],
+				"inputs_per_unit": "\n".join(f"{item}: {round(q, 4)}" for item, q in per_unit.items())[:1000],
+			},
+		)

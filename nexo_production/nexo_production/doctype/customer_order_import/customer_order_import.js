@@ -28,6 +28,16 @@ frappe.ui.form.on("Customer Order Import", {
 
 	refresh(frm) {
 		show_warnings(frm);
+		if (["Approved", "Generating", "Completed", "Cancelled"].includes(frm.doc.status)) {
+			frm.set_read_only();
+			frm.disable_save();
+			if (frm.doc.status === "Approved") {
+				frm.add_custom_button(__("Reopen"), () =>
+					frm.call({ method: "reopen", doc: frm.doc, freeze: true }).then(() => frm.reload_doc())
+				);
+			}
+			return;
+		}
 		frm.fields_dict.materials.grid.add_custom_button(__("Choose Item"), () => choose_item(frm));
 		frm.fields_dict.consumption.grid.add_custom_button(__("Use Last PLM Consumption"), () => {
 			const go = () =>
@@ -60,6 +70,11 @@ frappe.ui.form.on("Customer Order Import", {
 			return;
 		}
 
+		frm.add_custom_button(__("Validate"), () => validate_import(frm));
+		if (frm.doc.status === "Validated") {
+			frm.add_custom_button(__("Approve"), () => approve(frm));
+			frm.change_custom_button_type(__("Approve"), null, "primary");
+		}
 		frm.add_custom_button(__("Read Again"), () => run(frm, "extract"), __("Actions"));
 		frm.add_custom_button(__("Match Again"), () => run(frm, "match"), __("Actions"));
 		frm.add_custom_button(__("Save Mapping as Template"), () => save_template(frm), __("Actions"));
@@ -213,4 +228,32 @@ function choose_item(frm) {
 		},
 	});
 	d.show();
+}
+
+function validate_import(frm) {
+	const go = () =>
+		frm.call({ method: "validate_import", doc: frm.doc, freeze: true, freeze_message: __("Checking...") }).then((r) => {
+			const res = r.message || {};
+			frm.reload_doc().then(() => {
+				frm.scroll_to_field("checks");
+				frappe.show_alert(
+					res.errors
+						? { message: __("{0} errors to fix, {1} warnings. See the Validation tab.", [res.errors, res.warnings]), indicator: "red" }
+						: { message: __("No errors, {0} warnings. The import can be approved.", [res.warnings]), indicator: "green" },
+					8
+				);
+			});
+		});
+	return frm.is_dirty() ? frm.save().then(go) : go();
+}
+
+function approve(frm) {
+	frappe.confirm(
+		__("Approve this import? Its rows, styles and requirements are locked; Reopen to change them."),
+		() =>
+			frm.call({ method: "approve", doc: frm.doc, freeze: true }).then((r) => {
+				frm.reload_doc();
+				if (r.message) frappe.show_alert({ message: __("Approved."), indicator: "green" });
+			})
+	);
 }

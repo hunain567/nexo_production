@@ -1,0 +1,117 @@
+{
+ "doctype": "DocType",
+ "name": "Customer Order Import BOM",
+ "module": "Nexo Production",
+ "custom": 0,
+ "engine": "InnoDB",
+ "creation": "2026-12-03 21:00:00",
+ "modified": "2026-12-04 00:00:00",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "fields": [
+  {
+   "fieldname": "style_code",
+   "fieldtype": "Data",
+   "label": "Style in File",
+   "in_list_view": 1,
+   "columns": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "operation",
+   "fieldtype": "Link",
+   "label": "Operation",
+   "options": "Operation",
+   "in_list_view": 1,
+   "columns": 2,
+   "read_only": 1
+  },
+  {
+   "fieldname": "operation_type",
+   "fieldtype": "Data",
+   "label": "Type",
+   "in_list_view": 1,
+   "columns": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "stage",
+   "fieldtype": "Data",
+   "label": "Output",
+   "in_list_view": 1,
+   "columns": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "sku_count",
+   "fieldtype": "Int",
+   "label": "SKUs",
+   "in_list_view": 1,
+   "columns": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "existing_skus",
+   "fieldtype": "Int",
+   "label": "Already Made",
+   "in_list_view": 1,
+   "columns": 1,
+   "description": "SKUs that exist from an earlier order of the style and are reused.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_bom",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "total_qty",
+   "fieldtype": "Float",
+   "label": "Total Qty",
+   "precision": "3",
+   "in_list_view": 1,
+   "columns": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "uom",
+   "fieldtype": "Data",
+   "label": "UOM",
+   "in_list_view": 1,
+   "columns": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "example_sku",
+   "fieldtype": "Data",
+   "label": "Example SKU",
+   "read_only": 1
+  },
+  {
+   "fieldname": "inputs_per_unit",
+   "fieldtype": "Small Text",
+   "label": "BOM Inputs per Unit (Example SKU)",
+   "in_list_view": 1,
+   "columns": 2,
+   "read_only": 1
+  }
+ ],
+ "field_order": [
+  "style_code",
+  "operation",
+  "operation_type",
+  "stage",
+  "sku_count",
+  "existing_skus",
+  "column_break_bom",
+  "total_qty",
+  "uom",
+  "example_sku",
+  "inputs_per_unit"
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "istable": 1,
+ "editable_grid": 1,
+ "permissions": []
+}

@@ -5,7 +5,7 @@
  "custom": 0,
  "engine": "InnoDB",
  "creation": "2026-12-03 21:00:00",
- "modified": "2026-12-03 23:30:00",
+ "modified": "2026-12-04 00:00:00",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "autoname": "naming_series:",
@@ -253,6 +253,44 @@
    "read_only": 1
   },
   {
+   "fieldname": "tab_bom",
+   "fieldtype": "Tab Break",
+   "label": "BOM Preview"
+  },
+  {
+   "fieldname": "bom_preview",
+   "fieldtype": "Table",
+   "label": "BOM Preview",
+   "options": "Customer Order Import BOM",
+   "description": "The SKUs and BOMs the PLM will make for each operation of the style's Route. Nothing is made until the import is approved and generated.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "tab_validation",
+   "fieldtype": "Tab Break",
+   "label": "Validation"
+  },
+  {
+   "fieldname": "create_missing_teams",
+   "fieldtype": "Check",
+   "label": "Create Missing Teams",
+   "default": "1",
+   "description": "Teams in the file that are not in the Team list are made when the records are generated."
+  },
+  {
+   "fieldname": "allow_duplicate_po",
+   "fieldtype": "Check",
+   "label": "Allow Same PO Again",
+   "description": "Tick only when a Customer Order for this PO already exists and this file is a separate order."
+  },
+  {
+   "fieldname": "checks",
+   "fieldtype": "Table",
+   "label": "Validation Report",
+   "options": "Customer Order Import Check",
+   "read_only": 1
+  },
+  {
    "fieldname": "tab_unmapped",
    "fieldtype": "Tab Break",
    "label": "Unmapped Values"
@@ -335,6 +373,12 @@
   "consumption",
   "tab_requirements",
   "requirements",
+  "tab_bom",
+  "bom_preview",
+  "tab_validation",
+  "create_missing_teams",
+  "allow_duplicate_po",
+  "checks",
   "tab_unmapped",
   "unmapped",
   "tab_log",

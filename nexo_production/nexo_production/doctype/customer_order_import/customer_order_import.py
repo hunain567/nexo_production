@@ -33,17 +33,137 @@ MAX_UNMAPPED_ROWS = 2000
 TARGET_BY_LABEL = {label: key for key, (label, _syns) in COLUMN_TARGETS.items()}
 LABEL_BY_TARGET = {key: label for key, (label, _syns) in COLUMN_TARGETS.items()}
 
+# An import in these statuses is not edited any more.
+LOCKED_STATUSES = ("Approved", "Generating", "Completed")
+
 # Imports in these statuses are history; a new import of the same file or PO is not a duplicate of them.
 CLOSED_STATUSES = ("Cancelled",)
 
 
 class CustomerOrderImport(Document):
 	def validate(self):
+		self.validate_not_locked()
 		self.validate_file()
 		self.set_material_status()
 		self.total_qty = sum(cint(row.qty) for row in self.items)
 		if self.get("style_rows"):
 			self.set_calculation_warnings(calculate(self))
+
+	def validate_not_locked(self):
+		"""An approved import is what will be made; it is changed only after Reopen."""
+		before = self.get_doc_before_save()
+		if before and before.status in LOCKED_STATUSES and self.status in LOCKED_STATUSES and not self.flags.status_change:
+			frappe.throw(_("This import is {0}. Click Reopen to change it.").format(_(before.status)))
+
+	# ------------------------------------------------------------------ validation and approval
+
+	def run_checks(self):
+		"""Errors stop the approval; warnings are shown but do not."""
+		checks = []
+
+		def add(level, area, message):
+			checks.append({"level": level, "area": area, "message": message[:1000]})
+
+		if not self.customer:
+			add("Error", _("Order"), _("Select the Customer."))
+		if not self.customer_po_number:
+			add("Error", _("Order"), _("Enter the Customer PO Number."))
+		if not self.order_date:
+			add("Error", _("Order"), _("Enter the Order Date."))
+		if not self.items:
+			add("Error", _("Items"), _("No order rows were read from the file."))
+		if self.existing_customer_order and not self.allow_duplicate_po:
+			add(
+				"Error",
+				_("Duplicate"),
+				_("Customer Order {0} already exists for PO {1}. Tick Allow Same PO Again if this is a new order.").format(
+					self.existing_customer_order, self.customer_po_number
+				),
+			)
+		if self.duplicate_of:
+			add("Warning", _("Duplicate"), _("This file or PO was also imported in {0}.").format(self.duplicate_of))
+
+		for label, field, text_field in ((_("Size"), "size", "size_text"), (_("Color"), "color", "color_text")):
+			missing = sorted({row.get(text_field) or _("(empty)") for row in self.items if not row.get(field)})
+			if missing:
+				add("Error", _("Items"), _("{0} not found for: {1}. Link them in the Items tab or create them first.").format(label, ", ".join(missing[:15])))
+		teams = sorted({row.team_text for row in self.items if row.team_text and not row.team})
+		if teams:
+			if self.create_missing_teams:
+				add("Warning", _("Items"), _("{0} new Teams will be made: {1}").format(len(teams), ", ".join(teams[:15]) + (" ..." if len(teams) > 15 else "")))
+			else:
+				add("Error", _("Items"), _("Teams not found: {0}. Link them, or tick Create Missing Teams.").format(", ".join(teams[:15])))
+
+		seen = {}
+		for row in self.items:
+			key = (row.style_code, row.colorway, row.team or row.team_text, row.color, row.size)
+			if key in seen:
+				add("Error", _("Items"), _("Row #{0} repeats Row #{1} ({2} / {3} / {4}).").format(row.idx, seen[key], row.style_code, row.team or row.team_text or "", row.size or ""))
+			seen[key] = row.idx
+			if cint(row.qty) <= 0:
+				add("Error", _("Items"), _("Row #{0}: Qty must be more than 0.").format(row.idx))
+
+		for style_row in self.get("style_rows") or []:
+			if not style_row.style:
+				if not style_row.dress_category:
+					add("Error", _("Styles"), _("Style {0} is new: select its Dress Category.").format(style_row.style_code))
+				if not style_row.copy_from_style:
+					add("Error", _("Styles"), _("Style {0} is new: select Copy From Style for its parts and markers.").format(style_row.style_code))
+			for line in (style_row.missing or "").splitlines():
+				if line and not line.startswith(_("New style")):
+					add("Warning", _("Styles"), _("Style {0}: {1}").format(style_row.style_code, line))
+
+		review = [row for row in self.materials if not row.item]
+		if review:
+			add(
+				"Warning",
+				_("Materials"),
+				_("{0} fabrics and accessories from the file have no Item: {1}").format(
+					len(review), ", ".join(r.excel_description[:40] for r in review[:5])
+				),
+			)
+		self.set("checks", checks)
+		return [c for c in checks if c["level"] == "Error"]
+
+	@frappe.whitelist()
+	def validate_import(self):
+		self.check_permission("write")
+		errors = self.run_checks()
+		if self.status not in LOCKED_STATUSES:
+			self.status = "Matched" if errors else "Validated"
+		self.save()
+		return {"errors": len(errors), "warnings": len(self.checks) - len(errors)}
+
+	@frappe.whitelist()
+	def approve(self):
+		self.check_permission("write")
+		errors = self.run_checks()
+		if errors:
+			self.status = "Matched"
+			self.save()
+			frappe.msgprint(
+				_("Fix these first:") + "<br>" + "<br>".join(frappe.utils.escape_html(e["message"]) for e in errors),
+				title=_("Can't Approve"),
+				indicator="red",
+			)
+			return False
+		self.status = "Approved"
+		self.approved_by = frappe.session.user
+		self.approved_on = frappe.utils.now_datetime()
+		self.flags.status_change = True
+		self.save()
+		return True
+
+	@frappe.whitelist()
+	def reopen(self):
+		self.check_permission("write")
+		if self.status != "Approved":
+			frappe.throw(_("Only an approved import can be reopened."))
+		self.status = "Validated"
+		self.approved_by = None
+		self.approved_on = None
+		self.flags.status_change = True
+		self.save()
 
 	def set_calculation_warnings(self, new):
 		"""Replace the style lines of the warnings with the ones of this calculation."""
@@ -100,6 +220,8 @@ class CustomerOrderImport(Document):
 		"""Read the file: find each sheet's table, suggest the column mapping, pick up the order details
 		written above the table, and extract the rows."""
 		self.check_permission("write")
+		if self.status in LOCKED_STATUSES:
+			frappe.throw(_("This import is {0}. Click Reopen to change it.").format(_(self.status)))
 		if not self.import_file:
 			frappe.throw(_("Attach the Excel file first."))
 		sheets = self.read_sheets()
@@ -160,6 +282,8 @@ class CustomerOrderImport(Document):
 	def extract(self):
 		"""Read the rows again with the header rows and column mapping as corrected by the user."""
 		self.check_permission("write")
+		if self.status in LOCKED_STATUSES:
+			frappe.throw(_("This import is {0}. Click Reopen to change it.").format(_(self.status)))
 		if not self.sheets:
 			frappe.throw(_("Click Analyze File first."))
 		self.extract_rows(self.read_sheets())
@@ -384,6 +508,8 @@ class CustomerOrderImport(Document):
 	def match(self):
 		"""Match the rows and materials again, e.g. after new Items, Teams or aliases were added."""
 		self.check_permission("write")
+		if self.status in LOCKED_STATUSES:
+			frappe.throw(_("This import is {0}. Click Reopen to change it.").format(_(self.status)))
 		if not self.items and not self.materials:
 			frappe.throw(_("Click Analyze File first."))
 		self.extract_rows(self.read_sheets())
