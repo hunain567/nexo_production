@@ -37,6 +37,16 @@ frappe.ui.form.on("Customer Order Import", {
 			return;
 		}
 		frm.fields_dict.materials.grid.add_custom_button(__("Choose Item"), () => choose_item(frm));
+		frm.fields_dict.materials.grid.add_custom_button(__("Accept Top Suggestions"), () =>
+			frappe.confirm(__("Use the best suggested Item for every fabric and accessory that has none? You can still change them."), () => {
+				const go = () =>
+					frm.call({ method: "accept_suggestions", doc: frm.doc, freeze: true }).then((r) => {
+						frappe.show_alert({ message: __("{0} Items set.", [r.message || 0]), indicator: "green" });
+						frm.reload_doc();
+					});
+				return frm.is_dirty() ? frm.save().then(go) : go();
+			})
+		);
 		frm.fields_dict.consumption.grid.add_custom_button(__("Use Last PLM Consumption"), () => {
 			const go = () =>
 				frappe
@@ -76,6 +86,10 @@ frappe.ui.form.on("Customer Order Import", {
 		frm.add_custom_button(__("Read Again"), () => run(frm, "extract"), __("Actions"));
 		frm.add_custom_button(__("Match Again"), () => run(frm, "match"), __("Actions"));
 		frm.add_custom_button(__("Save Mapping as Template"), () => save_template(frm), __("Actions"));
+		frm.add_custom_button(__("Cancel Import"), () =>
+			frappe.confirm(__("Cancel this import? It is kept in the history but can't be used any more."), () =>
+				frm.call({ method: "cancel_import", doc: frm.doc, freeze: true }).then(() => frm.reload_doc())
+			), __("Actions"));
 		frm.add_custom_button(__("Remember My Matches"), () => {
 			const go = () => frm.call({ method: "remember_matches", doc: frm.doc }).then(() => frm.reload_doc());
 			return frm.is_dirty() ? frm.save().then(go) : go();

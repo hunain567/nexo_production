@@ -109,8 +109,17 @@ class CustomerOrderImport(Document):
 					add("Error", _("Styles"), _("Style {0} is new: select its Dress Category.").format(style_row.style_code))
 				if not style_row.copy_from_style:
 					add("Error", _("Styles"), _("Style {0} is new: select Copy From Style for its parts and markers.").format(style_row.style_code))
+			if style_row.source and style_row.source.startswith(_("Suggested:")):
+				add(
+					"Warning",
+					_("Styles"),
+					_("Style {0}: parts, markers and consumption are taken from {1}, the closest existing style. Check them before approving.").format(
+						style_row.style_code, style_row.copy_from_style
+					),
+				)
 			for line in (style_row.missing or "").splitlines():
-				if line and not line.startswith(_("New style")):
+				# A new style without Copy From Style is already an error above.
+				if line and not line.startswith(_("New style")) and not (not style_row.style and line.startswith(_("No parts"))):
 					add("Warning", _("Styles"), _("Style {0}: {1}").format(style_row.style_code, line))
 
 		review = [row for row in self.materials if not row.item]
@@ -153,6 +162,32 @@ class CustomerOrderImport(Document):
 		self.flags.status_change = True
 		self.save()
 		return True
+
+	@frappe.whitelist()
+	def cancel_import(self):
+		"""Close an import that will not be used, e.g. a test or a file sent twice. Nothing is deleted."""
+		self.check_permission("write")
+		if self.customer_order:
+			frappe.throw(_("Customer Order {0} is made from this import; it can't be cancelled.").format(self.customer_order))
+		self.status = "Cancelled"
+		self.flags.status_change = True
+		self.save()
+
+	@frappe.whitelist()
+	def accept_suggestions(self):
+		"""Use the best suggested Item for every fabric and accessory that has none. The user asks for this;
+		the chosen Items are marked Confirmed and can still be changed."""
+		self.check_permission("write")
+		count = 0
+		for row in self.materials:
+			suggestions = json.loads(row.suggestions or "[]")
+			if not row.item and suggestions:
+				row.item = suggestions[0]["item_code"]
+				row.match_status = "Confirmed"
+				row.confidence = suggestions[0]["score"]
+				count += 1
+		self.save()
+		return count
 
 	@frappe.whitelist()
 	def reopen(self):
@@ -702,6 +737,60 @@ class CustomerOrderImport(Document):
 			"warnings": [w for w in (self.warnings or "").split("\n") if w],
 			"missing": sum(1 for row in self.get("style_rows") or [] if row.missing),
 		}
+
+
+@frappe.whitelist()
+def prepare_for_approval(po):
+	"""Admin helper, run from bench: bring the latest open import of a PO to the point of approval.
+	Older imports of the same PO that made no Customer Order are cancelled (not deleted), the file is read
+	and matched again, the best suggestion is used for fabrics and accessories without an Item, and the
+	import is validated. Nothing is approved or generated; the result is returned for review."""
+	open_imports = frappe.get_all(
+		"Customer Order Import",
+		filters={"customer_po_number": po, "status": ["not in", ["Cancelled", "Order Created", "Completed"]]},
+		fields=["name", "customer_order"],
+		order_by="creation desc",
+	)
+	if not open_imports:
+		frappe.throw(_("No open import for PO {0}.").format(po))
+	latest = open_imports[0].name
+	cancelled = []
+	for row in open_imports[1:]:
+		if not row.customer_order:
+			frappe.get_doc("Customer Order Import", row.name).cancel_import()
+			cancelled.append(row.name)
+
+	doc = frappe.get_doc("Customer Order Import", latest)
+	if is_locked(doc):
+		frappe.throw(_("{0} is {1}; nothing to prepare.").format(latest, doc.status))
+	doc.match()
+	accepted = doc.accept_suggestions()
+	result = doc.validate_import()
+	frappe.db.commit()
+	return {
+		"import": latest,
+		"status": doc.status,
+		"cancelled": cancelled,
+		"items": len(doc.items),
+		"qty": doc.total_qty,
+		"styles": [
+			{
+				"style": r.style_code,
+				"status": r.style_status,
+				"copy_from_style": r.copy_from_style,
+				"dress_category": r.dress_category,
+				"source": r.source,
+				"planned_qty": r.planned_qty,
+				"cost_per_piece": r.cost_per_piece,
+			}
+			for r in doc.style_rows
+		],
+		"consumption": [{"style": c.style_code, "marker": c.marker, "fabric": c.fabric, "consumption": c.consumption, "uom": c.uom} for c in doc.consumption],
+		"materials": [{"file": m.excel_description, "item": m.item, "status": m.match_status, "score": m.confidence} for m in doc.materials],
+		"suggestions_used": accepted,
+		"errors": [c.message for c in doc.checks if c.level == "Error"],
+		"warnings": [c.message for c in doc.checks if c.level == "Warning"],
+	}
 
 
 def is_locked(doc):

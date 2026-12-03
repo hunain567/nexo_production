@@ -59,7 +59,14 @@ def prepare_styles(imp):
 			flt(frappe.db.get_value("PLM", last_plm, "extra_percent")) if last_plm else default_extra
 		)
 		copy_from = old.copy_from_style if old else None
+		suggested = None
+		if not copy_from and not production_source(entry["style"])[0]:
+			# A new style, or one without parts: suggest the closest style that has them.
+			suggested = suggest_copy_from(imp.customer, code, entry["description"])
+			copy_from = suggested[0] if suggested else None
 		source, label = production_source(entry["style"], copy_from)
+		if suggested and source:
+			label = _("Suggested: Style {0} ({1}% alike), check it").format(suggested[0], suggested[1])
 		imp.append(
 			"style_rows",
 			{
@@ -68,7 +75,8 @@ def prepare_styles(imp):
 				"style_status": "Existing" if entry["style"] else "New",
 				"product_description": (entry["description"] or "")[:140],
 				"dress_category": (old.dress_category if old else None)
-				or (frappe.db.get_value("Style", entry["style"], "dress_category") if entry["style"] else None),
+				or (frappe.db.get_value("Style", entry["style"], "dress_category") if entry["style"] else None)
+				or (frappe.db.get_value("Style", copy_from, "dress_category") if copy_from else None),
 				"copy_from_style": copy_from,
 				"source": label,
 				"previous_plm": last_plm,
@@ -109,6 +117,29 @@ def prepare_styles(imp):
 				row["consumption"] = file_consumption
 				row["source"] = _("File")
 			imp.append("consumption", row)
+
+
+def suggest_copy_from(customer, style_code, description):
+	"""(style, score) of the existing style closest to a new one: its name and description against the
+	file's description, a bonus for the same customer. Only styles with parts are suggested."""
+	from .extractor import normalize
+	from .matcher import token_score
+
+	with_parts = set(frappe.get_all("PLM Part", filters={"parenttype": "Style"}, pluck="parent", distinct=True))
+	if not with_parts:
+		return None
+	wanted = normalize(" ".join(filter(None, [style_code, description])))
+	best = None
+	for style in frappe.get_all(
+		"Style", filters={"disabled": 0, "name": ["in", list(with_parts)]}, fields=["name", "style_name", "customer", "dress_category"]
+	):
+		text = normalize(" ".join(filter(None, [style.name, style.style_name])))
+		score = token_score(wanted, text) * 0.8 if wanted and text else 0
+		if customer and style.customer == customer:
+			score += 20
+		if not best or score > best[1]:
+			best = (style.name, int(min(score, 100)))
+	return best if best and best[1] >= 40 else None
 
 
 def file_fabric_consumption(imp, style_code):
