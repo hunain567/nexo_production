@@ -29,6 +29,20 @@ frappe.ui.form.on("Customer Order Import", {
 	refresh(frm) {
 		show_warnings(frm);
 		frm.fields_dict.materials.grid.add_custom_button(__("Choose Item"), () => choose_item(frm));
+		frm.fields_dict.consumption.grid.add_custom_button(__("Use Last PLM Consumption"), () => {
+			const go = () =>
+				frappe
+					.call({
+						method: "nexo_production.nexo_production.doctype.customer_order_import.calculations.use_previous_consumption",
+						args: { name: frm.doc.name },
+						freeze: true,
+					})
+					.then((r) => {
+						frappe.show_alert({ message: __("{0} markers filled from the last PLM.", [r.message || 0]), indicator: "green" });
+						frm.reload_doc();
+					});
+			return frm.is_dirty() ? frm.save().then(go) : go();
+		});
 		if (frm.is_new() || !frm.doc.import_file) return;
 		if (["Generating", "Completed", "Cancelled"].includes(frm.doc.status)) return;
 
@@ -109,6 +123,7 @@ function show_summary(s) {
 		__("{0} fabrics and accessories found.", [s.materials]),
 		__("{0} values could not be mapped; see the Unmapped Values tab.", [s.unmapped]),
 	];
+	if (s.missing) lines.push(__("{0} styles need more information; see the Styles tab.", [s.missing]));
 	frappe.msgprint({
 		title: __("File Read"),
 		message: lines.join("<br>") + (s.warnings && s.warnings.length ? "<br><br>" + __("Check the warnings on the Details tab.") : ""),

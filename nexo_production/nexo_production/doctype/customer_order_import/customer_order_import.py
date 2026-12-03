@@ -8,6 +8,7 @@ from frappe.model.document import Document
 from frappe.utils import cint, flt, getdate
 
 from .excel_reader import ExcelReadError, read_workbook
+from .calculations import calculate, prepare_styles
 from .matcher import DEFAULT_THRESHOLD, match_material, match_name
 from .extractor import (
 	COLUMN_TARGETS,
@@ -41,6 +42,14 @@ class CustomerOrderImport(Document):
 		self.validate_file()
 		self.set_material_status()
 		self.total_qty = sum(cint(row.qty) for row in self.items)
+		if self.get("style_rows"):
+			self.set_calculation_warnings(calculate(self))
+
+	def set_calculation_warnings(self, new):
+		"""Replace the style lines of the warnings with the ones of this calculation."""
+		prefixes = tuple(_("Style {0}: ").format(row.style_code) for row in self.style_rows)
+		kept = [w for w in (self.warnings or "").split("\n") if w and not w.startswith(prefixes)]
+		self.warnings = "\n".join(dict.fromkeys(kept + new))
 
 	def set_material_status(self):
 		"""An item picked or changed by the user is Confirmed; a cleared one goes back to the suggestions."""
@@ -344,6 +353,7 @@ class CustomerOrderImport(Document):
 			self.append("unmapped", row)
 
 		warnings += self.match_records()
+		prepare_styles(self)
 		warnings += self.duplicate_warnings()
 		if not items:
 			warnings.append(_("No order rows were read. Check the Header Row and Column Mapping in the Sheets tab."))
@@ -564,6 +574,7 @@ class CustomerOrderImport(Document):
 			"materials": len(self.materials),
 			"unmapped": len(self.unmapped),
 			"warnings": [w for w in (self.warnings or "").split("\n") if w],
+			"missing": sum(1 for row in self.get("style_rows") or [] if row.missing),
 		}
 
 

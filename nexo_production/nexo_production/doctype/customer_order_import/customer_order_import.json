@@ -5,7 +5,7 @@
  "custom": 0,
  "engine": "InnoDB",
  "creation": "2026-12-03 21:00:00",
- "modified": "2026-12-03 21:00:00",
+ "modified": "2026-12-03 23:30:00",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "autoname": "naming_series:",
@@ -218,6 +218,41 @@
    "options": "Customer Order Import Material"
   },
   {
+   "fieldname": "tab_styles",
+   "fieldtype": "Tab Break",
+   "label": "Styles"
+  },
+  {
+   "fieldname": "style_rows",
+   "fieldtype": "Table",
+   "label": "Styles",
+   "options": "Customer Order Import Style"
+  },
+  {
+   "fieldname": "section_break_consumption",
+   "fieldtype": "Section Break",
+   "label": "Consumption",
+   "description": "Consumption per piece of each marker, from the Style. Change it here if this order is different; the requirements are worked out again on Save."
+  },
+  {
+   "fieldname": "consumption",
+   "fieldtype": "Table",
+   "label": "Consumption",
+   "options": "Customer Order Import Consumption"
+  },
+  {
+   "fieldname": "tab_requirements",
+   "fieldtype": "Tab Break",
+   "label": "Requirements"
+  },
+  {
+   "fieldname": "requirements",
+   "fieldtype": "Table",
+   "label": "Requirements",
+   "options": "Customer Order Import Requirement",
+   "read_only": 1
+  },
+  {
    "fieldname": "tab_unmapped",
    "fieldtype": "Tab Break",
    "label": "Unmapped Values"
@@ -294,6 +329,12 @@
   "items",
   "tab_materials",
   "materials",
+  "tab_styles",
+  "style_rows",
+  "section_break_consumption",
+  "consumption",
+  "tab_requirements",
+  "requirements",
   "tab_unmapped",
   "unmapped",
   "tab_log",

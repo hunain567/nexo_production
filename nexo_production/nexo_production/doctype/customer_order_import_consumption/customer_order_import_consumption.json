@@ -1,0 +1,112 @@
+{
+ "doctype": "DocType",
+ "name": "Customer Order Import Consumption",
+ "module": "Nexo Production",
+ "custom": 0,
+ "engine": "InnoDB",
+ "creation": "2026-12-03 21:00:00",
+ "modified": "2026-12-03 23:30:00",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "fields": [
+  {
+   "fieldname": "style_code",
+   "fieldtype": "Data",
+   "label": "Style in File",
+   "in_list_view": 1,
+   "columns": 2,
+   "read_only": 1
+  },
+  {
+   "fieldname": "marker",
+   "fieldtype": "Data",
+   "label": "Marker",
+   "in_list_view": 1,
+   "columns": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "parts",
+   "fieldtype": "Data",
+   "label": "Parts",
+   "read_only": 1
+  },
+  {
+   "fieldname": "fabric",
+   "fieldtype": "Link",
+   "label": "Fabric",
+   "options": "Item",
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "fabric_name",
+   "fieldtype": "Data",
+   "label": "Fabric Name",
+   "fetch_from": "fabric.item_name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "consumption",
+   "fieldtype": "Float",
+   "label": "Consumption per Piece",
+   "precision": "4",
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "uom",
+   "fieldtype": "Link",
+   "label": "UOM",
+   "options": "UOM",
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "column_break_previous",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "source",
+   "fieldtype": "Data",
+   "label": "Consumption From",
+   "in_list_view": 1,
+   "columns": 2,
+   "read_only": 1
+  },
+  {
+   "fieldname": "previous_consumption",
+   "fieldtype": "Float",
+   "label": "Last PLM Consumption",
+   "precision": "4",
+   "read_only": 1,
+   "description": "For reference only: what the style's last PLM used."
+  },
+  {
+   "fieldname": "previous_plm",
+   "fieldtype": "Link",
+   "label": "Last PLM",
+   "options": "PLM",
+   "read_only": 1
+  }
+ ],
+ "field_order": [
+  "style_code",
+  "marker",
+  "parts",
+  "fabric",
+  "fabric_name",
+  "consumption",
+  "uom",
+  "column_break_previous",
+  "source",
+  "previous_consumption",
+  "previous_plm"
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "istable": 1,
+ "editable_grid": 1,
+ "permissions": []
+}

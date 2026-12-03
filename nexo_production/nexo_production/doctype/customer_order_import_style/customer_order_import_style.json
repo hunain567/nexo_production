@@ -1,0 +1,174 @@
+{
+ "doctype": "DocType",
+ "name": "Customer Order Import Style",
+ "module": "Nexo Production",
+ "custom": 0,
+ "engine": "InnoDB",
+ "creation": "2026-12-03 21:00:00",
+ "modified": "2026-12-03 23:30:00",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "fields": [
+  {
+   "fieldname": "style_code",
+   "fieldtype": "Data",
+   "label": "Style in File",
+   "in_list_view": 1,
+   "columns": 2,
+   "read_only": 1
+  },
+  {
+   "fieldname": "style",
+   "fieldtype": "Link",
+   "label": "Style",
+   "options": "Style",
+   "in_list_view": 1,
+   "columns": 2,
+   "read_only": 1
+  },
+  {
+   "fieldname": "style_status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Existing\nNew",
+   "in_list_view": 1,
+   "columns": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "product_description",
+   "fieldtype": "Data",
+   "label": "Product Description",
+   "read_only": 1
+  },
+  {
+   "fieldname": "dress_category",
+   "fieldtype": "Link",
+   "label": "Dress Category",
+   "options": "Dress Category",
+   "description": "Needed to make a new Style."
+  },
+  {
+   "fieldname": "copy_from_style",
+   "fieldtype": "Link",
+   "label": "Copy From Style",
+   "options": "Style",
+   "description": "For a new style, or a style without parts: its parts, markers, accessories and route are used."
+  },
+  {
+   "fieldname": "column_break_style",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "source",
+   "fieldtype": "Data",
+   "label": "Production Data From",
+   "read_only": 1
+  },
+  {
+   "fieldname": "previous_plm",
+   "fieldtype": "Link",
+   "label": "Last PLM of Style",
+   "options": "PLM",
+   "read_only": 1
+  },
+  {
+   "fieldname": "extra_percent",
+   "fieldtype": "Percent",
+   "label": "Extra %",
+   "in_list_view": 1,
+   "columns": 1,
+   "description": "Extra pieces planned over the order qty, as on the PLM."
+  },
+  {
+   "fieldname": "total_qty",
+   "fieldtype": "Int",
+   "label": "Order Qty",
+   "in_list_view": 1,
+   "columns": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "planned_qty",
+   "fieldtype": "Int",
+   "label": "Planned Qty",
+   "in_list_view": 1,
+   "columns": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_cost",
+   "fieldtype": "Section Break",
+   "label": "Cost"
+  },
+  {
+   "fieldname": "fabric_cost",
+   "fieldtype": "Currency",
+   "label": "Fabric Cost",
+   "read_only": 1
+  },
+  {
+   "fieldname": "accessory_cost",
+   "fieldtype": "Currency",
+   "label": "Accessory Cost",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_cost",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "packing_cost",
+   "fieldtype": "Currency",
+   "label": "Packing Cost",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cost_per_piece",
+   "fieldtype": "Currency",
+   "label": "Material Cost per Piece",
+   "in_list_view": 1,
+   "columns": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_missing",
+   "fieldtype": "Section Break",
+   "label": "Missing Information"
+  },
+  {
+   "fieldname": "missing",
+   "fieldtype": "Small Text",
+   "label": "Missing Information",
+   "read_only": 1
+  }
+ ],
+ "field_order": [
+  "style_code",
+  "style",
+  "style_status",
+  "product_description",
+  "dress_category",
+  "copy_from_style",
+  "column_break_style",
+  "source",
+  "previous_plm",
+  "extra_percent",
+  "total_qty",
+  "planned_qty",
+  "section_break_cost",
+  "fabric_cost",
+  "accessory_cost",
+  "column_break_cost",
+  "packing_cost",
+  "cost_per_piece",
+  "section_break_missing",
+  "missing"
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "istable": 1,
+ "editable_grid": 1,
+ "permissions": []
+}
