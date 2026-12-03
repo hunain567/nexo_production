@@ -303,7 +303,7 @@
    "fieldname": "keep_style_codes",
    "fieldtype": "Check",
    "label": "Keep Full Style Codes",
-   "description": "Leave unticked to read codes like NCAAP2193GEO and NCAAP2193UKY, whose last letters are the team or color, as one style (NCAAP2193). Tick to keep each code as its own style."
+   "description": "Leave unticked to read codes like NCAAP2193GEO, HNFLOX-LI or LI-HNFLOX, which carry the team or color, as one style (NCAAP2193, HNFLOX). Tick to keep each code as its own style."
   },
   {
    "fieldname": "allow_duplicate_po",

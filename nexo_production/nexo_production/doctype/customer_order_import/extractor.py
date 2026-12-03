@@ -810,13 +810,35 @@ def is_abbreviation(short, text):
 	return all(ch in rest for ch in short[1:])
 
 
+def variant_bases(code, value):
+	"""Every style the code could be once the part naming the team or color is taken off its start or
+	end: for LI-HNFLOX (LIONS) that is HNFLOX, for HNFLOXSST-CF (CHIEFS) HNFLOXSST.
+	Returns {style: True when cut at a dash or space}."""
+	bases = {}
+	for length in range(2, min(len(code) - 2, 20) + 1):
+		for part, base, joint in (
+			(code[-length:], code[:-length], code[-length - 1 : -length]),
+			(code[:length], code[length:], code[length : length + 1]),
+		):
+			# A cut at a dash or space is surer than one inside a word: LIONS JERSEY is JERSEY, not S JERSEY.
+			clean = joint in STYLE_ENDING_SEPARATORS or part[-1:] in STYLE_ENDING_SEPARATORS or part[:1] in STYLE_ENDING_SEPARATORS
+			base = base.strip(STYLE_ENDING_SEPARATORS)
+			if len(re.sub(r"[^A-Za-z0-9]", "", base)) < 3:
+				continue
+			if not re.fullmatch(r"[A-Za-z][A-Za-z ]*[A-Za-z]", part.strip(STYLE_ENDING_SEPARATORS) or "-"):
+				continue
+			if is_abbreviation(part, value):
+				bases[base] = bases.get(base, False) or clean
+	return bases
+
+
 def split_style_endings(items):
-	"""Some buyers write one style with the team (or color) at its end: NCAAP2193GEO for Georgia,
-	NCAAP2193UKY for Kentucky. Such codes are one style, NCAAP2193, with the team as its variant.
-	Found when 2 or more codes share a base (with a digit in it) and differ only by a 2-5 letter
-	ending that is the same for a team (or color) and different between them, and most endings are a
-	short form of that team or color.
-	Returns {full code: base style}."""
+	"""Some buyers write one style with the team (or color) in its code: NCAAP2193GEO for Georgia,
+	HNFLOXSST-CF for Chiefs, LI-HNFLOX for Lions. Such codes are one style with the team as its variant.
+	The style is the part that is left in 2 or more codes once each code's own team (or color) short
+	form is taken off its start or end, with a different team for each code. A code of the same style
+	whose ending is not a short form (UKY for Kentucky) joins when it is that style plus 2-5 letters.
+	Returns {full code: style}."""
 	rows_by_code = {}
 	for item in items:
 		if item.get("style_code"):
@@ -824,34 +846,40 @@ def split_style_endings(items):
 	if len(rows_by_code) < 2:
 		return {}
 
-	result = {}
-	for length in (3, 2, 4, 5):
-		groups = {}
-		for code in rows_by_code:
-			if code in result or len(code) <= length + 3:
-				continue
-			ending = code[-length:]
-			base = code[:-length].rstrip(STYLE_ENDING_SEPARATORS)
-			if not ending.isalpha() or not re.search(r"\d", base):
-				continue
-			groups.setdefault(base, []).append((code, ending.upper()))
-		for base, codes in groups.items():
-			if len(codes) < 2:
-				continue
-			for field in ("team_text", "color_text", "colorway"):
-				# Each code must stand for one value of the field, and each value for one code.
-				value_of = {}
-				for code, _ending in codes:
-					values = {normalize(r.get(field)) for r in rows_by_code[code] if r.get(field)}
-					if len(values) != 1:
-						break
-					value_of[code] = (values.pop(), next(r.get(field) for r in rows_by_code[code] if r.get(field)))
-				else:
-					if len({v[0] for v in value_of.values()}) != len(codes):
-						continue
-					short_forms = sum(1 for code, ending in codes if is_abbreviation(ending, value_of[code][1]))
-					if short_forms >= max(2, 0.6 * len(codes)):
-						for code, _ending in codes:
-							result[code] = base
-						break
-	return result
+	best = {}
+	for field in ("team_text", "color_text", "colorway"):
+		value_of = {}
+		for code, rows in rows_by_code.items():
+			values = {normalize(r.get(field)): r.get(field) for r in rows if r.get(field)}
+			if len(values) == 1:
+				value_of[code] = next(iter(values.values()))
+		result = {}
+		left = dict(value_of)
+		while len(left) >= 2:
+			candidates, clean_cuts = {}, {}
+			for code, value in left.items():
+				for base, clean in variant_bases(code, value).items():
+					candidates.setdefault(base, set()).add(code)
+					clean_cuts[base] = clean_cuts.get(base, 0) + clean
+			# The style shared by the most codes; then the one cut cleanly; then the longer one.
+			fits = [(len(codes), clean_cuts[base], len(base), base, codes) for base, codes in candidates.items() if len(codes) >= 2]
+			fits = [f for f in fits if len({normalize(left[c]) for c in f[4]}) == len(f[4])]
+			if not fits:
+				break
+			*_score, base, codes = max(fits)
+			codes = set(codes)
+			pattern = re.compile(
+				r"^(?:" + re.escape(base) + r"[" + re.escape(STYLE_ENDING_SEPARATORS) + r"]*[A-Za-z]{2,5}|[A-Za-z]{2,5}["
+				+ re.escape(STYLE_ENDING_SEPARATORS) + r"]*" + re.escape(base) + r")$"
+			)
+			taken = {normalize(left[c]) for c in codes}
+			for code, value in left.items():
+				if code not in codes and pattern.match(code) and normalize(value) not in taken:
+					codes.add(code)
+					taken.add(normalize(value))
+			for code in codes:
+				result[code] = base
+				left.pop(code)
+		if len(result) > len(best):
+			best = result
+	return best
