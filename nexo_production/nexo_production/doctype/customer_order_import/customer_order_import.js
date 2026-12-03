@@ -504,3 +504,13 @@ function render_summary(frm) {
 			</table>
 		</div>`);
 }
+
+frappe.ui.form.on("Customer Order Import Mapping", {
+	target(frm, cdt, cdn) {
+		// A column set by hand is learned for the customer's next file when the Customer Order is made.
+		frappe.model.set_value(cdt, cdn, "source", "Manual");
+	},
+	size(frm, cdt, cdn) {
+		frappe.model.set_value(cdt, cdn, "source", "Manual");
+	},
+});

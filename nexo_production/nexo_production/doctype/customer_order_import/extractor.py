@@ -45,7 +45,7 @@ COLUMN_TARGETS = {
 # Values written once for the whole order, found as "label: value" pairs above the table.
 DOCUMENT_FIELDS = {
 	"customer": ["customer", "customer name", "buyer", "buyer name", "client", "client name", "bill to", "sold to", "account"],
-	"customer_po_number": ["po", "po no", "p o", "p o no", "p o number", "p o #", "po #", "po number", "po #", "purchase order", "purchase order no", "purchase order number", "customer po", "order no", "order number", "work order no", "work order number", "wo no", "wo number"],
+	"customer_po_number": ["po", "po no", "p o", "p o no", "p o number", "p o #", "po #", "po number", "po #", "purchase order", "purchase order no", "purchase order number", "customer po", "order no", "order number", "work order no", "work order number", "wo no", "wo number", "order ref", "order reference", "order #", "po ref", "ref", "ref no", "reference", "reference no", "buyer po", "contract no", "contract number"],
 	"order_date": ["order date", "po date", "date of order", "wo date", "date", "dated"],
 	"ship_date": ["ship date", "shipment date", "delivery date", "delivery", "ex factory", "ex factory date", "etd", "x fty", "x fty date", "in dc", "cancel date"],
 }
@@ -104,6 +104,9 @@ def guess_target(header, size_names):
 		return None, 0
 	if key in size_names:
 		return "size_qty", 100
+	if MONEY_WORDS & set(key.split()):
+		# Price, rate, amount: money, never part of the order quantities.
+		return "ignore", 95
 
 	best, score = None, 0
 	for target, (_label, synonyms) in COLUMN_TARGETS.items():
@@ -125,14 +128,120 @@ def size_names(master_sizes):
 	return {normalize(s) for s in list(master_sizes or []) + DEFAULT_SIZES if normalize(s)}
 
 
+MONEY_WORDS = {"price", "rate", "amount", "cost", "fob", "value", "usd", "pkr", "eur", "gbp"}
+
+# Short headers that sit over numbers but are never sizes.
+NOT_SIZE_WORDS = {
+	"total", "qty", "quantity", "pcs", "pc", "price", "rate", "amount", "value", "cost", "fob", "usd", "pkr", "eur",
+	"ctn", "ctns", "carton", "cartons", "box", "kg", "kgs", "wt", "weight", "no", "sr", "s no", "sr no", "#", "sl",
+	"moq", "gsm", "dzn", "doz", "pack", "ratio", "min", "max", "bal", "page", "year",
+}
+SIZE_TOKEN = re.compile(r"^[a-z0-9]{1,4}( [a-z0-9]{1,4})?$")
+BLOCK_SCAN_ROWS = 30
+
+
+def whole_number(value):
+	"""The value as a whole number >= 0, else None."""
+	if isinstance(value, bool):
+		return None
+	number = to_number(value)
+	if number is None or number < 0 or abs(number - round(number)) > 1e-9:
+		return None
+	return int(round(number))
+
+
+def size_like_header(value, sizes):
+	"""Could this header be a size? Known sizes, and short unknown ones like '2XT', '32W', '7/8' or '28'."""
+	if value is None:
+		return False
+	number = whole_number(value) if not isinstance(value, str) else None
+	if number is not None:
+		return 0 < number <= 60
+	key = normalize(value)
+	if not key:
+		return False
+	if key in sizes:
+		return True
+	if key in NOT_SIZE_WORDS or key in TOTAL_WORDS or not SIZE_TOKEN.match(key):
+		return False
+	target, confidence = guess_target(value, sizes)
+	return not target or confidence < 90
+
+
+def size_block(rows, r, sizes):
+	"""Size columns of a header row found from the table itself, not from a list of size names:
+	short headers over columns that hold only whole numbers, side by side. The block is 'proven' when
+	another column holds each row's sum of these columns (the TOTAL column).
+	Returns (columns, total column or None, proven)."""
+	header = rows[r]
+	start = r + 1 + (1 if sub_header(rows, r) else 0)
+	data = []
+	for row in rows[start : start + BLOCK_SCAN_ROWS]:
+		if is_total_row(row):
+			break  # notes under the total row are not part of the table
+		data.append(row)
+	numeric = {}
+	for c, value in enumerate(header):
+		nums = texts = 0
+		for row in data:
+			v = row[c] if c < len(row) else None
+			if v is None or (isinstance(v, str) and not v.strip()):
+				continue
+			if whole_number(v) is None:
+				texts += 1
+			else:
+				nums += 1
+		if nums and not texts:
+			numeric[c] = value
+
+	candidates = [c for c, value in numeric.items() if size_like_header(value, sizes)]
+	# The longest run of neighbouring columns (a merged size over 'PO Qty | Shipped' leaves a gap of one).
+	runs, run = [], []
+	for c in candidates:
+		if run and c - run[-1] > 2:
+			runs.append(run)
+			run = []
+		run.append(c)
+	if run:
+		runs.append(run)
+	block = max(runs, key=len, default=[])
+	if len(block) < 2:
+		return [], None, False
+	if all(not isinstance(header[c], str) for c in block):
+		# Number headers (28 30 32) must rise, or a row of quantities would look like a header.
+		values = [whole_number(header[c]) for c in block]
+		if any(b <= a for a, b in zip(values, values[1:])):
+			return [], None, False
+
+	total, proven = None, False
+	for t in numeric:
+		if t in block:
+			continue
+		checked = equal = 0
+		for row in data:
+			parts = [whole_number(row[c]) for c in block if c < len(row) and row[c] is not None]
+			parts = [p for p in parts if p is not None]
+			if not parts or t >= len(row) or whole_number(row[t]) is None:
+				continue
+			checked += 1
+			equal += whole_number(row[t]) == sum(parts)
+		if checked and equal >= max(1, 0.6 * checked):
+			total, proven = t, True
+			break
+	return block, total, proven
+
+
 def find_header_row(rows, sizes):
 	"""Index of the row that looks most like the table header, or None."""
 	best, best_score = None, 0
 	for r, row in enumerate(rows[:HEADER_SCAN_ROWS]):
 		targets = [guess_target(v, sizes)[0] for v in row if isinstance(v, str)]
 		found = {t for t in targets if t}
-		size_cols = targets.count("size_qty")
-		score = len(found - {"size_qty"}) + (2 if size_cols >= 2 else 0)
+		block, _total, proven = size_block(rows, r, sizes)
+		if block and not proven and all(not isinstance(row[c], str) for c in block) and not (found - {"size_qty"}):
+			block = []  # a row of numbers with nothing else is data, not a header
+		size_cols = max(targets.count("size_qty"), len(block))
+		score = len(found - {"size_qty"}) + (2 if size_cols >= 2 else 0) + (3 if proven else 0)
 		# An order table has quantities; a fabric or trims list has fabrics or accessories.
 		useful = "qty" in found or size_cols >= 2 or "size" in found or "fabric" in found or "accessory" in found
 		if score >= 2 and useful and score > best_score:
@@ -140,7 +249,7 @@ def find_header_row(rows, sizes):
 	return best
 
 
-def detect_columns(sheet, header_row, sizes, saved=None):
+def detect_columns(sheet, header_row, sizes, saved=None, known=None):
 	"""Suggested mapping of every column under the header row.
 	saved: {"letters": {column letter: (target, size)}, "headers": {normalized header: (target, size)}}
 	from the customer's template; a saved column letter wins over a saved header, and both over the guess."""
@@ -151,7 +260,8 @@ def detect_columns(sheet, header_row, sizes, saved=None):
 	header = rows[header_row] if header_row is not None and header_row < len(rows) else []
 	width = max((len(r) for r in rows), default=0)
 	sub = sub_header(rows, header_row)
-	has_sizes = any(guess_target(v, sizes)[0] == "size_qty" for v in header if isinstance(v, str))
+	block, total_col, proven = size_block(rows, header_row, sizes) if header_row is not None and header_row < len(rows) else ([], None, False)
+	has_sizes = bool(block) or any(guess_target(v, sizes)[0] == "size_qty" for v in header if isinstance(v, str))
 	columns = []
 	for c in range(width):
 		text = header[c] if c < len(header) else None
@@ -167,6 +277,13 @@ def detect_columns(sheet, header_row, sizes, saved=None):
 			(target, size), confidence, source = by_header[key], 100, "Template"
 		else:
 			target, confidence = guess_target(text, sizes)
+			if c in block and (not target or confidence < 90):
+				# Found from the numbers under it; surer when a TOTAL column adds up to it.
+				target, confidence = "size_qty", 95 if proven else 80
+			elif c == total_col:
+				target, confidence = "ignore", 100
+			elif not target and known:
+				target, confidence = known_values_target(samples, known)
 			source = "Detected" if target else ""
 			below = sub.get(c)
 			if below in NOT_ORDER_WORDS:
@@ -176,7 +293,8 @@ def detect_columns(sheet, header_row, sizes, saved=None):
 				# A total column next to size columns repeats their sum.
 				target, confidence, source = "ignore", 100, "Detected"
 		if target == "size_qty" and not size and text is not None:
-			size = str(text).strip()
+			number = whole_number(text) if not isinstance(text, str) else None
+			size = str(number) if number is not None else str(text).strip()
 		columns.append(
 			{
 				"column": letter,
@@ -190,6 +308,20 @@ def detect_columns(sheet, header_row, sizes, saved=None):
 			}
 		)
 	return columns
+
+
+def known_values_target(samples, known):
+	"""A column with an unclear header named from its values: if most of them are Styles (or Colors,
+	Teams...) already in the system, that is what the column holds. known: {target: set of normalized names}."""
+	texts = [normalize(v) for v in samples if isinstance(v, str) and normalize(v)]
+	if len(texts) < 2:
+		return None, 0
+	best, share = None, 0
+	for target, names in known.items():
+		hits = sum(1 for t in texts if t in names) / len(texts)
+		if hits > share:
+			best, share = target, hits
+	return (best, int(60 + 30 * share)) if share >= 0.5 else (None, 0)
 
 
 def sub_header(rows, header_row):
@@ -408,11 +540,27 @@ def extract_sheet(sheet, header_row, columns, defaults=None):
 	if not size_cols and "qty" not in single and not accessory_cols and "fabric" not in single:
 		warnings.append(f"Sheet {name}: no Qty, size, fabric or accessory column is mapped, so nothing is read from it.")
 
+	# The file's own TOTAL column and TOTAL row are used to check what was read.
+	total_cols = [col["col_index"] for col in by_target.get("ignore", []) if "total" in normalize(col.get("header")).split()]
+	total_col = total_cols[0] if size_cols and total_cols else None
+	row_mismatches = []
+	read_all = read_since_total = 0
+
 	carried = {}
 	seen_materials = set()
 	running = {}
 	for r in range(header_row + 1, len(rows)):
 		row = rows[r]
+		if is_total_row(row) and (size_cols or "qty" in single):
+			stated = to_number(row[total_col]) if total_col is not None and total_col < len(row) else None
+			if stated is None:
+				stated = to_number(row[single["qty"]]) if "qty" in single and single["qty"] < len(row) else None
+			if stated is not None and stated not in (read_since_total, read_all):
+				warnings.append(
+					f"Sheet {name} row {r + 1}: the file's total is {fmt_number(stated)} but "
+					f"{fmt_number(read_since_total)} was read. Check the rows above it."
+				)
+			read_since_total = 0
 		if all(v is None for v in row) or is_total_row(row):
 			running = {}
 			continue
@@ -454,17 +602,26 @@ def extract_sheet(sheet, header_row, columns, defaults=None):
 		for col, value in size_values:
 			running[col["col_index"]] = running.get(col["col_index"], 0) + (to_number(value) or 0)
 		if size_cols:
+			row_qty = 0
 			for col, value in size_values:
 				qty = to_number(value)
 				if value is not None and qty is None:
 					unmapped.append(value_row(name, r, col, value, "Size qty is not a number"))
 				if qty:
+					row_qty += qty
 					items.append({**base, "size_text": col["size"], "qty": qty, "source": cell_ref(r, col["col_index"])})
+			stated = to_number(row[total_col]) if total_col is not None and total_col < len(row) else None
+			if stated is not None and row_qty and stated != row_qty:
+				row_mismatches.append(f"row {r + 1}: sizes {fmt_number(row_qty)}, total {fmt_number(stated)}")
+			read_all += row_qty
+			read_since_total += row_qty
 		elif "qty" in single:
 			qty = to_number(values.get("qty"))
 			if values.get("qty") is not None and qty is None:
 				unmapped.append(value_row(name, r, {"col_index": single["qty"], "header": "Qty"}, values.get("qty"), "Qty is not a number"))
 			if qty:
+				read_all += qty
+				read_since_total += qty
 				items.append(
 					{**base, "size_text": none_or_str(values.get("size")), "qty": qty, "source": cell_ref(r, single["qty"])}
 				)
@@ -515,7 +672,14 @@ def extract_sheet(sheet, header_row, columns, defaults=None):
 			# A merged cell spills its text into the next columns; it is read once.
 			if value is not None and not (isinstance(value, str) and c > 0 and row[c - 1] == value):
 				unmapped.append(value_row(name, r, col, value, "Column not mapped"))
+	if row_mismatches:
+		shown = "; ".join(row_mismatches[:5]) + (f" and {len(row_mismatches) - 5} more" if len(row_mismatches) > 5 else "")
+		warnings.append(f"Sheet {name}: the size quantities do not add up to the TOTAL column ({shown}). Check those rows in the file.")
 	return items, materials, unmapped, warnings
+
+
+def fmt_number(value):
+	return str(int(value)) if float(value).is_integer() else str(value)
 
 
 def material_source(sheet, r, single, fabric_source):

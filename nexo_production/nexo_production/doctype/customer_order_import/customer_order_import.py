@@ -326,7 +326,7 @@ class CustomerOrderImport(Document):
 
 		header_rows = {sheet["name"]: find_header_row(sheet["rows"], sizes) for sheet in sheets}
 		self.set_document_fields(sheets, header_rows)
-		template = self.get_template()
+		template = self.get_template() or self.template_by_headers(sheets, header_rows)
 		if template and cint(template.header_row) > 0:
 			header_rows = {sheet["name"]: cint(template.header_row) - 1 for sheet in sheets}
 		skip = template_skip_sheets(template)
@@ -334,6 +334,7 @@ class CustomerOrderImport(Document):
 		self.set("sheets", [])
 		self.set("mappings", [])
 		saved = self.saved_mapping(template)
+		known = known_values(self.customer)
 		for sheet in sheets:
 			header = header_rows[sheet["name"]]
 			include = 1
@@ -354,7 +355,7 @@ class CustomerOrderImport(Document):
 			if header is None or header >= len(sheet["rows"]):
 				continue
 			sheet_saved = merge_saved(saved.get(""), saved.get(sheet["name"]))
-			for col in detect_columns(sheet, header, sizes, sheet_saved):
+			for col in detect_columns(sheet, header, sizes, sheet_saved, known):
 				self.append(
 					"mappings",
 					{
@@ -444,6 +445,86 @@ class CustomerOrderImport(Document):
 		self.db_set("template", template.name)
 		frappe.msgprint(_("Column mapping saved in template {0}.").format(template.name), indicator="green", alert=True)
 		return template.name
+
+	def learn(self):
+		"""Called when the Customer Order is made: keep what the user taught on this import, so the next
+		file of this layout is read without help. Never stops the order; a failure is only logged.
+		- the Styles, Teams, Colors, Sizes, Items and Customer the user matched by hand, as aliases;
+		- the meaning of every column (as confirmed by making the order) and the sheets the user left
+		  out, in the customer's template (made if there is none). The saved headers also let a later
+		  file with no customer name in it be recognised by its layout."""
+		frappe.db.savepoint("customer_order_import_learn")
+		try:
+			self.save_matches()
+			if self.customer_text and self.customer and normalize(self.customer_text) != normalize(self.customer):
+				save_alias("Customer", self.customer_text, self.customer)
+			included = {row.sheet_name for row in self.sheets if row.include}
+			counts = {}
+			for row in self.mappings:
+				key = (row.sheet_name, normalize(row.header))
+				counts[key] = counts.get(key, 0) + 1
+			# A header used twice on a sheet (e.g. 'S' over 'PO Qty | Shipped') is left to detection.
+			taught = [
+				row
+				for row in self.mappings
+				if row.target and row.sheet_name in included and counts[(row.sheet_name, normalize(row.header))] == 1
+			]
+			skipped = [row.sheet_name for row in self.sheets if not row.include and not is_summary_sheet(row.sheet_name)]
+			if not self.customer or not (taught or skipped):
+				return
+			template = self.get_template()
+			if not template:
+				template = frappe.new_doc("Customer Order Import Template")
+				template.template_name = self.customer_name or self.customer
+				if frappe.db.exists("Customer Order Import Template", template.template_name):
+					template.template_name = f"{template.template_name} ({self.customer})"
+				template.customer = self.customer
+			if skipped:
+				old = [l for l in (template.skip_sheets or "").splitlines() if l.strip()]
+				template.skip_sheets = "\n".join(old + [s for s in skipped if s not in old])
+			existing = {normalize(r.header): r for r in template.columns if not r.column_letter and not r.sheet_name}
+			for row in taught:
+				key = normalize(row.header)
+				if not key:
+					continue
+				values = {"header": row.header, "target": row.target, "size": row.size}
+				if key in existing:
+					existing[key].update(values)
+				else:
+					template.append("columns", values)
+			template.flags.ignore_permissions = True
+			template.save()
+			self.db_set("template", template.name)
+		except Exception:
+			frappe.db.rollback(save_point="customer_order_import_learn")
+			frappe.log_error(title=f"Customer Order Import {self.name}: learning failed")
+
+	def template_by_headers(self, sheets, header_rows):
+		"""A file with no customer found: the template whose saved headers are (nearly all) in this file's
+		header rows, if one clearly fits best. Its customer is then used."""
+		headers = set()
+		for sheet in sheets:
+			r = header_rows.get(sheet["name"])
+			if r is not None and r < len(sheet["rows"]):
+				headers |= {normalize(v) for v in sheet["rows"][r] if normalize(v)}
+		if not headers:
+			return None
+		fits = []
+		for name in frappe.get_all("Customer Order Import Template", filters={"disabled": 0}, pluck="name"):
+			template = frappe.get_doc("Customer Order Import Template", name)
+			saved = {normalize(r.header) for r in template.columns if not r.column_letter and normalize(r.header)}
+			if len(saved) >= 3:
+				share = len(saved & headers) / len(saved)
+				if share >= 0.8:
+					fits.append((share, template))
+		fits.sort(key=lambda f: f[0], reverse=True)
+		if not fits or (len(fits) > 1 and fits[1][0] == fits[0][0]):
+			return None
+		template = fits[0][1]
+		self.template = template.name
+		if not self.customer and template.customer:
+			self.customer = template.customer
+		return template
 
 	# ------------------------------------------------------------------ helpers
 
@@ -698,6 +779,11 @@ class CustomerOrderImport(Document):
 	def remember_matches(self):
 		"""Save the matches the user chose as aliases, so the same text in the next file is matched at once."""
 		self.check_permission("write")
+		made = self.save_matches()
+		frappe.msgprint(_("{0} matches saved for the next files.").format(made), indicator="green", alert=True)
+		return made
+
+	def save_matches(self):
 		made = 0
 		for row in self.materials:
 			if row.item and row.match_status == "Confirmed":
@@ -707,7 +793,6 @@ class CustomerOrderImport(Document):
 				text, link = row.get(text_field), row.get(field)
 				if text and link and normalize(text) != normalize(link):
 					made += save_alias(doctype, text, link, self.customer)
-		frappe.msgprint(_("{0} matches saved for the next files.").format(made), indicator="green", alert=True)
 		return made
 
 	def set_materials(self, materials):
@@ -909,6 +994,19 @@ def merge_saved(general, specific):
 	return out
 
 
+def known_values(customer=None):
+	"""{column target: normalized names} of what is already in the system, used to name a column from
+	its values when its header is unclear."""
+	aliases = load_aliases(customer)
+	out = {}
+	for target, doctype in (("style_code", "Style"), ("color", "Color"), ("team", "Team")):
+		names = set(active_names(doctype))
+		if doctype == "Team" and frappe.get_meta("Team").has_field("team_name"):
+			names |= set(frappe.get_all("Team", pluck="team_name"))
+		out[target] = {normalize(n) for n in names if normalize(n)} | set(aliases.get(doctype, {}))
+	return out
+
+
 def active_names(doctype):
 	filters = {"disabled": 0} if frappe.get_meta(doctype).has_field("disabled") else {}
 	return frappe.get_all(doctype, filters=filters, pluck="name")
@@ -991,6 +1089,9 @@ def find_customer(text):
 	if name:
 		return name
 	key = normalize(text)
+	learned = load_aliases().get("Customer", {}).get(key)
+	if learned and frappe.db.exists("Customer", learned):
+		return learned
 	customers = frappe.get_all("Customer", filters={"disabled": 0}, fields=["name", "customer_name"])
 	for row in customers:
 		if normalize(row.customer_name) == key or normalize(row.name) == key:

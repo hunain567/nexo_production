@@ -58,6 +58,7 @@ def generate(name):
 		frappe.throw(_("Fix these first:") + "<br>" + "<br>".join(frappe.utils.escape_html(e["message"]) for e in errors))
 
 	run_step(imp, _("Customer Order"), make_order)
+	imp.learn()
 	link = f'<a href="/app/customer-order/{imp.customer_order}">{imp.customer_order}</a>'
 	frappe.msgprint(
 		_("Customer Order {0} made as Draft. Check and confirm it, then click Create PLMs here.").format(link)
