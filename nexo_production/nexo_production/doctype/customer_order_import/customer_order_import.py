@@ -13,8 +13,12 @@ from .extractor import (
 	extract_sheet,
 	find_document_fields,
 	find_header_row,
+	find_sheet_fields,
+	is_summary_sheet,
 	leftover_cells,
 	normalize,
+	repeated_rows,
+	sheet_defaults,
 	size_names,
 )
 
@@ -80,12 +84,23 @@ class CustomerOrderImport(Document):
 			frappe.throw(_("The file has no visible worksheets."))
 		sizes = size_names(frappe.get_all("Size", pluck="name"))
 
+		header_rows = {sheet["name"]: find_header_row(sheet["rows"], sizes) for sheet in sheets}
+		self.set_document_fields(sheets, header_rows)
+		template = self.get_template()
+		if template and cint(template.header_row) > 0:
+			header_rows = {sheet["name"]: cint(template.header_row) - 1 for sheet in sheets}
+		skip = template_skip_sheets(template)
+
 		self.set("sheets", [])
 		self.set("mappings", [])
-		header_rows = {}
+		saved = self.saved_mapping(template)
 		for sheet in sheets:
-			header = find_header_row(sheet["rows"], sizes)
-			header_rows[sheet["name"]] = header
+			header = header_rows[sheet["name"]]
+			include = 1
+			if normalize(sheet["name"]) in skip:
+				include = 0
+			elif is_summary_sheet(sheet["name"]) and len(sheets) > 1:
+				include = 0
 			self.append(
 				"sheets",
 				{
@@ -93,17 +108,13 @@ class CustomerOrderImport(Document):
 					"header_row": (header + 1) if header is not None else 0,
 					"total_rows": len(sheet["rows"]),
 					"merged_cells": sheet["merged"],
-					"include": 1,
+					"include": include,
 				},
 			)
-
-		self.set_document_fields(sheets, header_rows)
-		saved = self.saved_mapping()
-		for sheet in sheets:
-			header = header_rows[sheet["name"]]
-			if header is None:
+			if header is None or header >= len(sheet["rows"]):
 				continue
-			for col in detect_columns(sheet, header, sizes, saved.get(sheet["name"]) or saved.get("")):
+			sheet_saved = merge_saved(saved.get(""), saved.get(sheet["name"]))
+			for col in detect_columns(sheet, header, sizes, sheet_saved):
 				self.append(
 					"mappings",
 					{
@@ -135,33 +146,58 @@ class CustomerOrderImport(Document):
 
 	@frappe.whitelist()
 	def save_as_template(self, template_name=None):
-		"""Keep this file's column mapping for the customer, so the next file is mapped without help."""
+		"""Keep this file's header rows and column mapping for the customer, so the next file is read
+		without help. A column is saved by its header; where two columns share a header (e.g. 'PO Qty' and
+		'Shipped' under one merged size) or there is none, it is saved by its column letter."""
 		self.check_permission("write")
 		if not self.mappings:
 			frappe.throw(_("There is no column mapping to save."))
-		if self.template:
-			template = frappe.get_doc("Customer Order Import Template", self.template)
-		else:
+		template = self.get_template()
+		if not template:
 			name = (template_name or "").strip() or self.customer_name or self.customer
 			if not name:
 				frappe.throw(_("Enter a template name or select the Customer first."))
-			if frappe.db.exists("Customer Order Import Template", name):
-				template = frappe.get_doc("Customer Order Import Template", name)
-			else:
-				template = frappe.new_doc("Customer Order Import Template")
-				template.template_name = name
-				template.customer = self.customer
+			template = frappe.new_doc("Customer Order Import Template")
+			template.template_name = name
+			template.customer = self.customer
 
-		existing = {(row.sheet_name or "", normalize(row.header)): row for row in template.columns}
+		header_rows = {cint(row.header_row) for row in self.sheets if row.include and cint(row.header_row) > 0}
+		if len(header_rows) == 1:
+			template.header_row = header_rows.pop()
+		skipped = [row.sheet_name for row in self.sheets if not row.include]
+		if skipped:
+			template.skip_sheets = "\n".join(skipped)
+
+		# A layout repeated on every sheet is saved once, for all sheets.
+		per_sheet = {}
 		for row in self.mappings:
-			if not row.header or not row.target:
+			per_sheet.setdefault(row.sheet_name, []).append((row.column_letter, row.header, row.target, row.size))
+		layouts = {tuple(rows) for rows in per_sheet.values()}
+		same_layout = len(layouts) == 1
+
+		existing = {(r.sheet_name or "", r.column_letter or "", normalize(r.header)): r for r in template.columns}
+		for sheet_name, rows in per_sheet.items():
+			if same_layout and sheet_name != next(iter(per_sheet)):
 				continue
-			key = (row.sheet_name or "", normalize(row.header))
-			values = {"sheet_name": row.sheet_name, "header": row.header, "target": row.target, "size": row.size}
-			if key in existing:
-				existing[key].update(values)
-			else:
-				template.append("columns", values)
+			counts = {}
+			for _letter, header, _t, _s in rows:
+				counts[normalize(header)] = counts.get(normalize(header), 0) + 1
+			for letter, header, target, size in rows:
+				if not target:
+					continue
+				by_letter = not normalize(header) or counts[normalize(header)] > 1
+				values = {
+					"sheet_name": None if same_layout else sheet_name,
+					"column_letter": letter if by_letter else None,
+					"header": header or letter,
+					"target": target,
+					"size": size,
+				}
+				key = (values["sheet_name"] or "", values["column_letter"] or "", normalize(values["header"]))
+				if key in existing:
+					existing[key].update(values)
+				else:
+					template.append("columns", values)
 		template.save()
 		self.db_set("template", template.name)
 		frappe.msgprint(_("Column mapping saved in template {0}.").format(template.name), indicator="green", alert=True)
@@ -169,26 +205,26 @@ class CustomerOrderImport(Document):
 
 	# ------------------------------------------------------------------ helpers
 
-	def saved_mapping(self):
-		"""{sheet name or "": {normalized header: target key}} from the template."""
-		template = self.template
-		if not template and self.customer:
-			template = frappe.db.get_value(
+	def get_template(self):
+		"""The chosen template, else the customer's."""
+		if not self.template and self.customer:
+			self.template = frappe.db.get_value(
 				"Customer Order Import Template", {"customer": self.customer, "disabled": 0}, "name", order_by="modified desc"
 			)
-			if template:
-				self.template = template
-		if not template:
-			return {}
+		return frappe.get_doc("Customer Order Import Template", self.template) if self.template else None
+
+	def saved_mapping(self, template):
+		"""{sheet name or "": {"letters": {letter: (target, size)}, "headers": {header: (target, size)}}}."""
 		out = {}
-		for row in frappe.get_all(
-			"Customer Order Import Template Column",
-			filters={"parent": template, "parenttype": "Customer Order Import Template"},
-			fields=["sheet_name", "header", "target", "size"],
-		):
+		for row in template.columns if template else []:
 			target = TARGET_BY_LABEL.get(row.target)
-			if target:
-				out.setdefault(row.sheet_name or "", {})[normalize(row.header)] = target
+			if not target:
+				continue
+			entry = out.setdefault(row.sheet_name or "", {"letters": {}, "headers": {}})
+			if row.column_letter:
+				entry["letters"][row.column_letter.strip().upper()] = (target, row.size or "")
+			elif row.header:
+				entry["headers"][normalize(row.header)] = (target, row.size or "")
 		return out
 
 	def set_document_fields(self, sheets, header_rows):
@@ -226,6 +262,7 @@ class CustomerOrderImport(Document):
 				warnings.append(_("Sheet {0} is no longer in the file.").format(sheet_row.sheet_name))
 				continue
 			if not sheet_row.include:
+				warnings.append(_("Sheet {0} is not read: Read is unticked in the Sheets tab.").format(sheet_row.sheet_name))
 				continue
 			header = cint(sheet_row.header_row) - 1
 			if header >= len(sheet["rows"]):
@@ -257,18 +294,33 @@ class CustomerOrderImport(Document):
 			if not columns:
 				warnings.append(_("Sheet {0}: no column mapping. Click Analyze File again.").format(sheet["name"]))
 				continue
-			s_items, s_materials, s_unmapped, s_warnings = extract_sheet(sheet, header, columns)
+			sheet_fields, sheet_used = find_sheet_fields(sheet, header)
+			s_items, s_materials, s_unmapped, s_warnings = extract_sheet(
+				sheet, header, columns, sheet_defaults(sheet_fields)
+			)
 			items += s_items
 			materials += s_materials
 			unmapped += s_unmapped
 			warnings += s_warnings
 
-			_fields, used = find_document_fields(sheet, header)
+			doc_fields, used = find_document_fields(sheet, header)
+			unmapped += self.differing_values(sheet["name"], doc_fields)
+			used |= sheet_used
 			used |= {(header, c) for c in range(len(sheet["rows"][header]))}
 			unmapped += leftover_cells(sheet, header, used, _("Text above the table"))
 
+		for cells in repeated_rows(items).values():
+			warnings.append(
+				_("The same style, team, color and size is in {0} places ({1}). Untick Read for a sheet that repeats others, e.g. a total sheet.").format(
+					len(cells), ", ".join(cells[:4]) + (" ..." if len(cells) > 4 else "")
+				)
+			)
+			if len(warnings) > 50:
+				break
+
 		warnings += self.set_items(items, lookups)
 		self.set_materials(materials)
+		unmapped = collapse_repeats(unmapped)
 		if len(unmapped) > MAX_UNMAPPED_ROWS:
 			warnings.append(
 				_("{0} unmapped values found; only the first {1} are listed.").format(len(unmapped), MAX_UNMAPPED_ROWS)
@@ -285,6 +337,7 @@ class CustomerOrderImport(Document):
 
 	def set_items(self, items, lookups):
 		warnings = []
+		default_color = frappe.db.get_value("Customer Order Import Template", self.template, "default_color") if self.template else None
 		self.set("items", [])
 		for row in items:
 			self.append(
@@ -294,7 +347,8 @@ class CustomerOrderImport(Document):
 					"qty": cint(row["qty"]),
 					"style": lookups["Style"].get((row.get("style_code") or "").lower()),
 					"team": lookups["Team"].get((row.get("team_text") or "").lower()),
-					"color": lookups["Color"].get((row.get("color_text") or "").lower()),
+					"color": lookups["Color"].get((row.get("color_text") or "").lower())
+					or (default_color if not row.get("color_text") else None),
 					"size": lookups["Size"].get((row.get("size_text") or "").lower()),
 				},
 			)
@@ -314,8 +368,14 @@ class CustomerOrderImport(Document):
 			if m.item
 		}
 		self.set("materials", [])
+		seen = set()
 		for row in materials:
 			key = (row["material_type"], row.get("style_code") or "", normalize(row["excel_description"]))
+			# The same fabric written on every sheet of the order is one material.
+			same = key + (row.get("gsm"), normalize(row.get("width")), normalize(row.get("composition")), normalize(row.get("color_text")) if row["material_type"] == "Accessory" else "")
+			if same in seen:
+				continue
+			seen.add(same)
 			item, status, confidence = chosen.get(key, (None, None, None))
 			self.append(
 				"materials",
@@ -327,6 +387,37 @@ class CustomerOrderImport(Document):
 					"confidence": confidence,
 				},
 			)
+
+	def differing_values(self, sheet_name, fields):
+		"""A sheet whose own PO, customer or date differs from the order's (e.g. sub-PO 40309-3) is listed,
+		so the value is not lost."""
+		out = []
+		labels = {
+			"customer": _("Customer"),
+			"customer_po_number": _("Customer PO Number"),
+			"order_date": _("Order Date"),
+			"ship_date": _("Ship Date"),
+		}
+		for field, (value, cell) in fields.items():
+			current = self.customer_text if field == "customer" else self.get(field)
+			if current is None or str(value).strip() == str(current).strip():
+				continue
+			if field in ("order_date", "ship_date"):
+				try:
+					if getdate(value) == getdate(current):
+						continue
+				except Exception:
+					pass
+			out.append(
+				{
+					"sheet": sheet_name,
+					"cell": cell,
+					"header": labels[field],
+					"cell_value": str(value)[:140],
+					"reason": _("Differs from the order's {0} ({1})").format(labels[field], current),
+				}
+			)
+		return out
 
 	def duplicate_warnings(self):
 		"""Same file or same customer PO imported before, or already made as a Customer Order."""
@@ -372,6 +463,35 @@ class CustomerOrderImport(Document):
 			"unmapped": len(self.unmapped),
 			"warnings": [w for w in (self.warnings or "").split("\n") if w],
 		}
+
+
+def collapse_repeats(rows):
+	"""The same text in the same cell of many sheets (a company heading, a printed note) is listed once."""
+	groups = {}
+	for row in rows:
+		groups.setdefault((row["cell"], row["cell_value"], row["reason"]), []).append(row)
+	out = []
+	for same in groups.values():
+		row = dict(same[0])
+		if len(same) > 1:
+			row["sheet"] = _("{0} and {1} more").format(row["sheet"], len(same) - 1)[:140]
+		out.append(row)
+	return out
+
+
+def template_skip_sheets(template):
+	if not template or not template.skip_sheets:
+		return set()
+	return {normalize(line) for line in template.skip_sheets.splitlines() if line.strip()}
+
+
+def merge_saved(general, specific):
+	"""Template columns for every sheet, overridden by the ones for this sheet."""
+	out = {"letters": {}, "headers": {}}
+	for part in (general, specific):
+		for key in ("letters", "headers"):
+			out[key].update((part or {}).get(key) or {})
+	return out
 
 
 def column_index(letters):

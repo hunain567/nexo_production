@@ -5,7 +5,7 @@
  "custom": 0,
  "engine": "InnoDB",
  "creation": "2026-12-03 21:00:00",
- "modified": "2026-12-03 21:00:00",
+ "modified": "2026-12-03 22:00:00",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "autoname": "field:template_name",
@@ -34,6 +34,29 @@
    "label": "Disabled"
   },
   {
+   "fieldname": "column_break_template",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "header_row",
+   "fieldtype": "Int",
+   "label": "Header Row",
+   "description": "Row of the table header on every sheet. 0 means it is found automatically."
+  },
+  {
+   "fieldname": "default_color",
+   "fieldtype": "Link",
+   "label": "Default Color",
+   "options": "Color",
+   "description": "Used for rows whose file gives no color."
+  },
+  {
+   "fieldname": "skip_sheets",
+   "fieldtype": "Small Text",
+   "label": "Sheets to Skip",
+   "description": "One sheet name per line, e.g. a total sheet that repeats the other sheets."
+  },
+  {
    "fieldname": "section_break_columns",
    "fieldtype": "Section Break",
    "label": "Columns"
@@ -49,6 +72,10 @@
   "template_name",
   "customer",
   "disabled",
+  "column_break_template",
+  "header_row",
+  "default_color",
+  "skip_sheets",
   "section_break_columns",
   "columns"
  ],

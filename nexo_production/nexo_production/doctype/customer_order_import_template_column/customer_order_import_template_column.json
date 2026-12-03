@@ -5,7 +5,7 @@
  "custom": 0,
  "engine": "InnoDB",
  "creation": "2026-12-03 21:00:00",
- "modified": "2026-12-03 21:00:00",
+ "modified": "2026-12-03 22:00:00",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "fields": [
@@ -15,7 +15,15 @@
    "label": "Sheet",
    "in_list_view": 1,
    "columns": 2,
-   "description": "Leave empty to use this header on every sheet."
+   "description": "Leave empty to use this column on every sheet."
+  },
+  {
+   "fieldname": "column_letter",
+   "fieldtype": "Data",
+   "label": "Column",
+   "in_list_view": 1,
+   "columns": 1,
+   "description": "Excel column letter, e.g. E. Use it when two columns have the same header; otherwise leave empty and the header is matched."
   },
   {
    "fieldname": "header",
@@ -23,7 +31,7 @@
    "label": "Header in File",
    "reqd": 1,
    "in_list_view": 1,
-   "columns": 3
+   "columns": 2
   },
   {
    "fieldname": "target",
@@ -44,6 +52,7 @@
  ],
  "field_order": [
   "sheet_name",
+  "column_letter",
   "header",
   "target",
   "size"
