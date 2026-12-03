@@ -476,6 +476,12 @@ class CustomerOrderImport(Document):
 			fields, _used = find_document_fields(sheet, header_rows.get(sheet["name"]))
 			for field, (value, cell) in fields.items():
 				found.setdefault(field, (value, f"{sheet['name']}!{cell}"))
+		if len(found) < 4:
+			# Some files keep customer or delivery beside the table, e.g. 'CUSTOMER | CASUAL MALE' at its right.
+			for sheet in sheets:
+				fields, _used = find_document_fields(sheet, len(sheet["rows"]))
+				for field, (value, cell) in fields.items():
+					found.setdefault(field, (value, f"{sheet['name']}!{cell}"))
 
 		if "customer" in found:
 			self.customer_text = found["customer"][0][:140]

@@ -44,17 +44,17 @@ COLUMN_TARGETS = {
 
 # Values written once for the whole order, found as "label: value" pairs above the table.
 DOCUMENT_FIELDS = {
-	"customer": ["customer", "customer name", "buyer", "buyer name", "client", "client name", "bill to", "sold to"],
+	"customer": ["customer", "customer name", "buyer", "buyer name", "client", "client name", "bill to", "sold to", "account"],
 	"customer_po_number": ["po", "po no", "p o", "p o no", "p o number", "p o #", "po #", "po number", "po #", "purchase order", "purchase order no", "purchase order number", "customer po", "order no", "order number", "work order no", "work order number", "wo no", "wo number"],
 	"order_date": ["order date", "po date", "date of order", "wo date", "date", "dated"],
-	"ship_date": ["ship date", "shipment date", "delivery date", "ex factory", "ex factory date", "etd", "x fty", "x fty date"],
+	"ship_date": ["ship date", "shipment date", "delivery date", "delivery", "ex factory", "ex factory date", "etd", "x fty", "x fty date", "in dc", "cancel date"],
 }
 
 # Style and fabric written once above the table, applied to every row of that sheet.
 SHEET_FIELDS = {
 	"garment_style": ["garment style", "style", "style no", "style number", "style code", "article", "article no", "model"],
-	"product_description": ["description", "product", "product description", "garment", "garment type", "item description"],
-	"fabric": ["fabric", "fabric type", "body fabric", "main fabric", "main body fabric", "fabric quality", "quality"],
+	"product_description": ["description", "product", "product description", "style description", "garment", "garment type", "item description"],
+	"fabric": ["fabric", "fabric type", "body fabric", "main fabric", "main body fabric", "fabric quality", "quality", "fabrication"],
 	"gsm": ["gsm", "fabric gsm", "weight", "fabric weight"],
 	"width": ["width", "fabric width", "cuttable width"],
 	"composition": ["composition", "fabric composition", "content", "fabric content"],
@@ -70,6 +70,9 @@ DEFAULT_SIZES = [
 	"xs s", "s m", "m l", "l xl", "xl xxl", "xl 2xl", "2xl 3xl", "xxl xxxl",
 	"2y", "4y", "6y", "8y", "10y", "12y", "14y", "16y", "2t", "3t", "4t", "5t", "6t",
 	"as", "am", "al", "axl", "axs",
+	# Big and tall: 2X = 2XL, 2XT / 2XLT = 2XL tall.
+	"1x", "2x", "3x", "4x", "5x", "6x", "7x", "lt", "xlt", "1xt", "2xt", "3xt", "4xt", "5xt", "6xt", "2xlt", "3xlt", "4xlt", "5xlt",
+	"7xl", "8xl", "ms", "mm", "ml", "mxl", "ws", "wm", "wl", "wxl",
 ]
 
 # Second header line under the sizes: only the ordered quantity is read, never shipped or balance.
@@ -202,7 +205,12 @@ def sub_header(rows, header_row):
 def find_document_fields(sheet, before_row=None):
 	"""Order details written above the table, e.g. 'PO No: 4501' or 'Buyer' with the value in a cell
 	to its right or below it. Returns {field: (value, cell)} and the set of cells used."""
-	return find_labels(sheet, before_row, DOCUMENT_FIELDS)
+	found, used = find_labels(sheet, before_row, DOCUMENT_FIELDS)
+	if "customer_po_number" not in found:
+		po = po_in_text(sheet, before_row)
+		if po:
+			found["customer_po_number"] = po
+	return found, used
 
 
 def find_sheet_fields(sheet, before_row=None):
@@ -227,7 +235,7 @@ def find_labels(sheet, before_row, fields):
 				label, inline = value.split(":", 1)
 				inline = clean_inline(inline)
 			key = normalize(label)
-			field = next((f for f, syns in fields.items() if key in syns), None)
+			field = label_field(key, fields)
 			if not field:
 				continue
 			if field in found:
@@ -236,14 +244,42 @@ def find_labels(sheet, before_row, fields):
 					used.add((r, c))
 				continue
 			cell = (r, c)
-			if inline is not None and is_label(inline):
+			check = is_date_like if field in DATE_FIELDS else None
+			if inline is not None and (is_label(inline) or (check and not check(inline))):
 				inline = None
 			if inline is None:
-				inline, cell = value_beside(rows, r, c, value)
+				inline, cell = value_beside(rows, r, c, value, check)
 			if inline is not None:
 				found[field] = (str(inline).strip(), cell_ref(*cell))
 				used.update({(r, c), cell})
 	return found, used
+
+
+def label_field(key, fields):
+	"""The field a label names; a small typo ('DELVIERY') is accepted for labels of 6 letters or more."""
+	field = next((f for f, syns in fields.items() if key in syns), None)
+	if field or len(key) < 6:
+		return field
+	for f, syns in fields.items():
+		for syn in syns:
+			if len(syn) >= 6 and abs(len(syn) - len(key)) <= 2 and similarity(key, syn) >= 85:
+				return f
+	return None
+
+
+PO_IN_TEXT = re.compile(r"(?:^|[\s(])P\.?\s?O\.?\s*(?:#|NO\.?|NUMBER|NUM)\s*[:.\-]?\s*([A-Z0-9][A-Z0-9\-/]{2,})", re.I)
+
+
+def po_in_text(sheet, before_row=None):
+	"""A PO written inside a cell with other words, e.g. 'CM PO# 2139018'. Returns (value, cell) or None."""
+	rows = sheet["rows"]
+	for r in range(min(before_row if before_row is not None else len(rows), len(rows))):
+		for c, value in enumerate(rows[r]):
+			if isinstance(value, str):
+				match = PO_IN_TEXT.search(value)
+				if match:
+					return match.group(1), cell_ref(r, c)
+	return None
 
 
 def clean_inline(text):
@@ -252,8 +288,9 @@ def clean_inline(text):
 	return text if re.search(r"[A-Za-z0-9]", text) else None
 
 
-def value_beside(rows, r, c, label):
-	"""First filled cell to the right of a label (stopping at the next label), else the cell below it."""
+def value_beside(rows, r, c, label, check=None):
+	"""First filled cell to the right of a label (stopping at the next label), else the cell below it.
+	check: a test the value must pass, e.g. a date; cells that fail it are passed over."""
 	row = rows[r]
 	for cc in range(c + 1, min(c + 1 + LABEL_SCAN_CELLS, len(row))):
 		value = row[cc]
@@ -261,12 +298,27 @@ def value_beside(rows, r, c, label):
 			continue
 		if is_label(value) or not clean_inline(str(value)):
 			break
+		if check and not check(value):
+			continue
 		return value, (r, cc)
 	if r + 1 < len(rows) and c < len(rows[r + 1]):
 		value = rows[r + 1][c]
-		if value not in (None, label) and not is_label(value) and clean_inline(str(value)):
+		if value not in (None, label) and not is_label(value) and clean_inline(str(value)) and (not check or check(value)):
 			return value, (r + 1, c)
 	return None, (r, c)
+
+
+DATE_FIELDS = ("order_date", "ship_date")
+DATE_PATTERNS = (
+	re.compile(r"^\d{4}-\d{1,2}-\d{1,2}"),
+	re.compile(r"\b\d{1,2}[-/ .][A-Za-z]{3,9}[-/ .,]+\d{2,4}\b"),
+	re.compile(r"\b[A-Za-z]{3,9}[-/ .]\d{1,2}[-/ .,]+\d{2,4}\b"),
+	re.compile(r"\b\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}\b"),
+)
+
+
+def is_date_like(value):
+	return any(p.search(str(value)) for p in DATE_PATTERNS)
 
 
 def is_label(value):
@@ -460,8 +512,8 @@ def extract_sheet(sheet, header_row, columns, defaults=None):
 		for col in unmapped_cols:
 			c = col["col_index"]
 			value = row[c] if c < len(row) else None
-			# A merged cell spills its value into the next columns; it is read once.
-			if value is not None and not (c > 0 and row[c - 1] == value):
+			# A merged cell spills its text into the next columns; it is read once.
+			if value is not None and not (isinstance(value, str) and c > 0 and row[c - 1] == value):
 				unmapped.append(value_row(name, r, col, value, "Column not mapped"))
 	return items, materials, unmapped, warnings
 
@@ -566,8 +618,10 @@ def leftover_cells(sheet, until_row, used, reason):
 		for c, value in enumerate(rows[r]):
 			if value is None or (r, c) in used:
 				continue
-			# A merged cell repeats its value across and down; list it once.
-			if (c > 0 and rows[r][c - 1] == value) or (r > 0 and c < len(rows[r - 1]) and rows[r - 1][c] == value):
+			# A merged cell repeats its text across and down; list it once. Numbers are always listed.
+			if isinstance(value, str) and (
+				(c > 0 and rows[r][c - 1] == value) or (r > 0 and c < len(rows[r - 1]) and rows[r - 1][c] == value)
+			):
 				continue
 			out.append({"sheet": sheet["name"], "cell": cell_ref(r, c), "header": "", "cell_value": str(value)[:140], "reason": reason})
 	return out
