@@ -32,8 +32,15 @@
    "label": "Part Color",
    "options": "Color",
    "in_list_view": 1,
-   "read_only": 1,
-   "columns": 2
+   "read_only": 1
+  },
+  {
+   "fieldname": "garment_color",
+   "fieldtype": "Link",
+   "label": "Garment Color",
+   "options": "Color",
+   "in_list_view": 1,
+   "read_only": 1
   },
   {
    "fieldname": "required_qty",
@@ -58,6 +65,7 @@
   "fabric",
   "fabric_name",
   "part_color",
+  "garment_color",
   "required_qty",
   "uom"
  ],

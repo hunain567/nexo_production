@@ -158,7 +158,16 @@ class CustomerOrder(Document):
 			for sku in plm.finished_rows():
 				qty = order_qty.get((sku.color, sku.team, sku.size))
 				if qty:
-					items.append({"item_code": sku.item, "qty": qty, "rate": flt(row.rate), "delivery_date": self.ship_date})
+					fg = finished_item(plm, sku)
+					items.append(
+						{
+							"item_code": fg,
+							"qty": qty,
+							"rate": flt(row.rate),
+							"delivery_date": self.ship_date,
+							"warehouse": item_warehouse(fg),
+						}
+					)
 
 		so = frappe.get_doc(
 			{
@@ -213,10 +222,12 @@ class CustomerOrder(Document):
 			}
 		)
 		pp.get_items()
-		planned = {sku.item: flt(sku.qty) for plm in plms.values() for sku in plm.finished_rows()}
+		planned = {finished_item(plm, sku): flt(sku.qty) for plm in plms.values() for sku in plm.finished_rows()}
 		for row in pp.po_items:
 			if row.item_code in planned:
 				row.planned_qty = planned[row.item_code]
+			# Always explode the item's current BOM, not the one saved on the Sales Order row.
+			row.bom_no = frappe.db.get_value("Item", row.item_code, "default_bom") or row.bom_no
 		# One Work Order per SKU, not one per parent step.
 		pp.combine_sub_items = 1
 		pp.get_sub_assembly_items()
@@ -271,6 +282,8 @@ class CustomerOrder(Document):
 				)
 			)
 		)
+		for po in pos:
+			frappe.db.set_value("Purchase Order", po, "customer_order", self.name)
 		msg = _("{0} Work Orders made and submitted.").format(len(new))
 		if pos:
 			msg += "<br>" + _(
@@ -316,3 +329,261 @@ def item_changes(old_rows, new_rows):
 		else:
 			changes.append(_("{0}: {1} -> {2}").format(label(key), before, after))
 	return changes, styles
+
+
+@frappe.whitelist()
+def production_status(customer_order):
+	"""Where each style of the order is now: per operation how much is done (bundle scans from Cutting on,
+	Work Orders for the fabric steps before it), and the pieces sitting at each operation right now."""
+	from nexo_production.production import plm_route
+
+	co = frappe.get_doc("Customer Order", customer_order)
+	co.check_permission("read")
+
+	scanned = {}
+	for r in frappe.db.sql(
+		"""select b.style, bo.operation, sum(bo.qty) as qty, min(bo.scanned_on) as first_on, max(bo.scanned_on) as last_on
+		from `tabBundle Operation` bo join `tabBundle` b on b.name = bo.parent
+		where b.customer_order = %s and b.status != 'Cancelled'
+		group by b.style, bo.operation""",
+		customer_order,
+		as_dict=True,
+	):
+		scanned[(r.style, r.operation)] = r
+
+	waiting = {}
+	for r in frappe.db.sql(
+		"""select style, next_operation, sum(qty) as qty from `tabBundle`
+		where customer_order = %s and status not in ('Cancelled', 'Completed') and ifnull(next_operation, '') != ''
+		group by style, next_operation""",
+		customer_order,
+		as_dict=True,
+	):
+		waiting[(r.style, r.next_operation)] = flt(r.qty)
+
+	fabric = {}
+	for r in frappe.db.sql(
+		"""select i.style, wo.production_operation as operation, sum(wo.qty) as qty, sum(wo.produced_qty) as produced,
+			max(wo.stock_uom) as uom
+		from `tabWork Order` wo join `tabItem` i on i.name = wo.production_item
+		where wo.customer_order = %s and wo.docstatus = 1
+		group by i.style, wo.production_operation""",
+		customer_order,
+		as_dict=True,
+	):
+		fabric[(r.style, r.operation)] = r
+
+	styles = []
+	totals = {"ordered": 0, "cut": 0, "finished": 0}
+	for row in co.styles:
+		qty = flt(row.total_qty)
+		plm = frappe.get_doc("PLM", row.plm) if row.plm and frappe.db.exists("PLM", row.plm) else None
+		route = plm_route(plm) if plm else default_route()
+		ops = []
+		for op in route:
+			if op.stage == "fabric":
+				w = fabric_progress(customer_order, plm, op.operation) if plm else fabric.get((row.style, op.operation))
+				planned, done = (flt(w.qty), flt(w.produced)) if w else (0, 0)
+				first_on, last_on = (w.get("first_on"), w.get("last_on")) if w else (None, None)
+				ops.append(
+					{
+						"operation": op.operation,
+						"stage": op.stage,
+						"type": op.operation_type,
+						"done": round(done, 2),
+						"of": round(planned, 2),
+						"uom": (w.uom if w else None) or "kg",
+						"pct": min(round(done * 100 / planned), 100) if planned else 0,
+						"first_on": str(getdate(first_on)) if first_on else None,
+						"last_on": str(getdate(last_on)) if last_on else None,
+					}
+				)
+			else:
+				sc = scanned.get((row.style, op.operation))
+				done = flt(sc.qty) if sc else 0
+				ops.append(
+					{
+						"operation": op.operation,
+						"stage": op.stage,
+						"type": op.operation_type,
+						"done": done,
+						"of": qty,
+						"uom": "pcs",
+						"pct": min(round(done * 100 / qty), 100) if qty else 0,
+						"waiting": waiting.get((row.style, op.operation), 0),
+						"first_on": str(getdate(sc.first_on)) if sc else None,
+						"last_on": str(getdate(sc.last_on)) if sc else None,
+					}
+				)
+		garment_ops = [o for o in ops if o["stage"] != "fabric"]
+		cut = garment_ops[0]["done"] if garment_ops else 0
+		for o in ops:
+			# a fabric step with no Work Order or PO found: cutting can't start before it, so it is at least as far
+			if o["stage"] == "fabric" and not o["of"] and cut:
+				o.update(pct=min(round(cut * 100 / qty), 100) if qty else 0, inferred=1)
+		finished = garment_ops[-1]["done"] if garment_ops else 0
+		styles.append(
+			{
+				"style": row.style,
+				"style_name": frappe.db.get_value("Style", row.style, "style_name"),
+				"plm": row.plm,
+				"qty": qty,
+				"cut": cut,
+				"finished": finished,
+				"not_cut": max(qty - cut, 0),
+				"pct": min(round(finished * 100 / qty), 100) if qty else 0,
+				"operations": ops,
+				"last_operation": garment_ops[-1]["operation"] if garment_ops else None,
+			}
+		)
+		totals["ordered"] += qty
+		totals["cut"] += cut
+		totals["finished"] += finished
+	totals["in_process"] = max(totals["cut"] - totals["finished"], 0)
+	totals["pct"] = min(round(totals["finished"] * 100 / totals["ordered"]), 100) if totals["ordered"] else 0
+	return {"totals": totals, "styles": styles}
+
+
+def default_route():
+	"""For a style without a PLM yet: the operations from Cutting on of the first Route that has Cutting."""
+	for route in frappe.get_all("Route", pluck="name", order_by="creation asc"):
+		ops = frappe.get_all(
+			"Route Operation", filters={"parent": route, "parenttype": "Route"}, fields=["operation", "operation_type"], order_by="idx asc"
+		)
+		cut = next((i for i, r in enumerate(ops) if "cut" in (r.operation or "").lower()), None)
+		if cut is None:
+			continue
+		stitch = next((i for i, r in enumerate(ops) if i > cut and "stitch" in r.operation.lower()), cut + 1)
+		return [
+			frappe._dict(operation=r.operation, operation_type=r.operation_type, stage="part" if i < stitch else "garment")
+			for i, r in enumerate(ops)
+			if i >= cut
+		]
+	return []
+
+
+def fabric_progress(customer_order, plm, operation):
+	"""Planned and done qty of a fabric step: its SKUs' Work Orders (in house) and subcontracting Purchase Orders
+	(received qty) of this order."""
+	items = list({r.item for r in plm.skus if r.operation == operation and r.item})
+	if not items:
+		return None
+	wo = frappe.db.sql(
+		"""select sum(qty), sum(produced_qty), max(stock_uom) from `tabWork Order`
+		where customer_order = %s and docstatus = 1 and production_item in %s""",
+		(customer_order, items),
+	)[0]
+	# outsourced: the subcontracting Purchase Order carries the SKU as fg_item; what came back is on the
+	# Subcontracting Order made from it
+	po_qty = flt(
+		frappe.db.sql(
+			"""select sum(poi.fg_item_qty) from `tabPurchase Order Item` poi join `tabPurchase Order` po on po.name = poi.parent
+			where po.docstatus = 1 and poi.fg_item in %s and po.customer_order = %s""",
+			(items, customer_order),
+		)[0][0]
+	)
+	sco = frappe.db.sql(
+		"""select sum(sci.qty), sum(sci.received_qty), max(sci.stock_uom)
+		from `tabSubcontracting Order Item` sci
+		join `tabSubcontracting Order` sco on sco.name = sci.parent
+		join `tabPurchase Order` po on po.name = sco.purchase_order
+		where sco.docstatus = 1 and sci.item_code in %s and po.customer_order = %s""",
+		(items, customer_order),
+	)[0]
+	qty = flt(wo[0]) + max(po_qty, flt(sco[0]))
+	if not qty:
+		return None
+	# when it was booked: Manufacture entries of those Work Orders, Subcontracting Receipts of those orders
+	dates = frappe.db.sql(
+		"""select min(d), max(d) from (
+			select se.posting_date as d from `tabStock Entry` se join `tabWork Order` wo on wo.name = se.work_order
+			where se.docstatus = 1 and se.purpose = 'Manufacture' and wo.customer_order = %(co)s and wo.production_item in %(items)s
+			union all
+			select scr.posting_date as d from `tabSubcontracting Receipt Item` sri
+			join `tabSubcontracting Receipt` scr on scr.name = sri.parent
+			join `tabSubcontracting Order` sco on sco.name = sri.subcontracting_order
+			join `tabPurchase Order` po on po.name = sco.purchase_order
+			where scr.docstatus = 1 and sri.item_code in %(items)s and po.customer_order = %(co)s
+		) x""",
+		{"co": customer_order, "items": items},
+	)[0]
+	return frappe._dict(
+		qty=qty, produced=flt(wo[1]) + flt(sco[1]), uom=wo[2] or sco[2], first_on=dates[0], last_on=dates[1]
+	)
+
+
+def finished_item(plm, sku):
+    """The Finished Item the customer buys for a packed SKU (1 packed pc -> 1 finished pc).
+    Made once and reused."""
+    key = "FG-" + sku.item
+    existing = frappe.db.get_value("Item", {"sku_key": key})
+    if existing:
+        ensure_finished_bom(plm, sku, existing)
+        return existing
+
+    code = sku.item.split("-", 1)[1] if "-" in sku.item else key
+    if frappe.db.exists("Item", code):
+        code = key
+    name = "-".join(p for p in [plm.style_name or plm.style, sku.color, sku.team, sku.size] if p)
+
+    item = frappe.get_doc(
+        {
+            "doctype": "Item",
+            "item_code": code[:140],
+            "item_name": name[:140],
+            "item_group": "Finished Goods",
+            "stock_uom": sku.uom,
+            "is_stock_item": 1,
+            "include_item_in_manufacturing": 1,
+            "sku_key": key,
+            "production_operation": sku.operation,
+            "style": plm.style,
+            "garment_color": sku.color,
+            "team": sku.team,
+            "size": sku.size,
+        }
+    )
+    item.insert()
+    bom = frappe.get_doc(
+        {
+            "doctype": "BOM",
+            "item": item.name,
+            "company": default_company(),
+            "quantity": 1,
+            "is_active": 1,
+            "is_default": 1,
+            "rm_cost_as_per": "Valuation Rate",
+            "plm": plm.name,
+            "style": plm.style,
+            "items": [{"item_code": sku.item, "qty": 1, "uom": sku.uom}],
+        }
+    )
+    bom.insert()
+    bom.submit()
+    return item.name
+
+
+def ensure_finished_bom(plm, sku, item):
+    """New BOM version for the Finished Item when the packed SKU got a newer BOM."""
+    default = frappe.db.get_value("Item", item, "default_bom")
+    packed_bom = frappe.db.get_value("Item", sku.item, "default_bom")
+    if default:
+        rows = frappe.get_all("BOM Item", filters={"parent": default}, fields=["item_code", "bom_no"])
+        if all(r.item_code != sku.item or not packed_bom or r.bom_no == packed_bom for r in rows):
+            return
+    bom = frappe.get_doc(
+        {
+            "doctype": "BOM",
+            "item": item,
+            "company": default_company(),
+            "quantity": 1,
+            "is_active": 1,
+            "is_default": 1,
+            "rm_cost_as_per": "Valuation Rate",
+            "plm": plm.name,
+            "style": plm.style,
+            "items": [{"item_code": sku.item, "qty": 1, "uom": sku.uom, "bom_no": packed_bom}],
+        }
+    )
+    bom.insert()
+    bom.submit()

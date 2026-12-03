@@ -42,7 +42,9 @@ def raw_material_warehouse():
 def item_warehouse(item_code):
 	"""Where an item waits for the next step: its operation's store if it is a SKU, else the raw material store."""
 	operation = frappe.db.get_value("Item", item_code, "production_operation")
-	return operation_warehouse(operation) if operation else raw_material_warehouse()
+	if operation:
+		return operation_warehouse(operation)
+	return item_default_warehouse(item_code) or raw_material_warehouse()
 
 
 def unlink_from_customer_order(doc, method=None):
@@ -61,17 +63,20 @@ def set_work_order_stores(production_plan, submit=True):
 	put output in the own operation's store, no separate material transfer, then submit them
 	so nobody has to submit them one by one. Safe to run again."""
 	customer_order = frappe.db.get_value("Production Plan", production_plan, "customer_order")
-	raw_store = raw_material_warehouse()
+	raw_store = frappe.db.get_single_value("Stock Settings", "default_warehouse")
 	names = frappe.get_all("Work Order", filters={"production_plan": production_plan, "docstatus": 0}, pluck="name")
 	for name in names:
 		wo = frappe.get_doc("Work Order", name)
 		wo.customer_order = customer_order
 		wo.production_operation = frappe.db.get_value("Item", wo.production_item, "production_operation")
 		wo.skip_transfer = 1
-		wo.source_warehouse = raw_store
+		wo.source_warehouse = raw_store if raw_store and frappe.db.exists("Warehouse", raw_store) else None
 		wo.fg_warehouse = item_warehouse(wo.production_item)
 		for row in wo.required_items:
 			row.source_warehouse = item_warehouse(row.item_code)
+			# Items counted in whole units (Nos) cannot need a fraction, e.g. 0.9999 from rounding.
+			if frappe.get_cached_value("UOM", row.stock_uom, "must_be_whole_number"):
+				row.required_qty = __import__("math").ceil(round(frappe.utils.flt(row.required_qty), 6))
 		wo.save()
 		if submit:
 			wo.submit()
@@ -223,6 +228,7 @@ def book_work_order(work_order, qty, posting_date=None, **links):
 		se.set_posting_time = 1
 		se.posting_date = posting_date
 	se.update(links)
+	se.customer_order = frappe.db.get_value("Work Order", work_order, "customer_order")
 	se.insert()
 	se.submit()
 	return se.name
@@ -354,3 +360,112 @@ def rebuild_work_orders(customer_order):
 		order_by="production_item",
 	):
 		print(f"   {wo.production_item:<40} {wo.qty:>10.2f}  {wo.name}")
+
+
+def item_default_warehouse(item_code, company=None):
+	"""The item's own default store (Item > Item Defaults), else its Item Group's, if that store exists."""
+	company = company or default_company()
+	warehouse = frappe.db.get_value(
+		"Item Default", {"parent": item_code, "parenttype": "Item", "company": company}, "default_warehouse"
+	)
+	if not warehouse:
+		group = frappe.db.get_value("Item", item_code, "item_group")
+		warehouse = frappe.db.get_value(
+			"Item Default", {"parent": group, "parenttype": "Item Group", "company": company}, "default_warehouse"
+		)
+	return warehouse if warehouse and frappe.db.exists("Warehouse", warehouse) else None
+
+
+def allow_zero_rate_in_production(doc, method=None):
+	"""Production entries whose material came in without a rate: book them at zero cost instead of stopping.
+	Rows that get a real rate are left as they are."""
+	if not doc.get("work_order"):
+		return
+	for row in doc.items:
+		if not frappe.utils.flt(row.basic_rate) and not row.allow_zero_valuation_rate:
+			row.allow_zero_valuation_rate = 1
+
+
+BACKGROUND_SUBMIT = ("Cutting Entry", "Master Production Tool")
+
+
+@frappe.whitelist()
+def submit_in_background(doctype, name):
+	"""Submit a production booking in the background: it makes many Stock Entries and would time out."""
+	if doctype not in BACKGROUND_SUBMIT:
+		frappe.throw(_("Background submit is not allowed for {0}.").format(doctype))
+	doc = frappe.get_doc(doctype, name)
+	doc.check_permission("submit")
+	if doc.docstatus != 0:
+		frappe.throw(_("{0} is already submitted.").format(name))
+	key = "bg_submit:{0}:{1}".format(doctype, name)
+	if frappe.cache().get_value(key):
+		frappe.throw(_("{0} is already being submitted. Please wait.").format(name))
+	frappe.cache().set_value(key, 1, expires_in_sec=3600)
+	frappe.enqueue(
+		"nexo_production.production.run_background_submit",
+		queue="long",
+		timeout=3600,
+		enqueue_after_commit=True,
+		doctype=doctype,
+		name=name,
+	)
+	return _("Submitting in the background. You can keep working; this page refreshes when it is done.")
+
+
+def run_background_submit(doctype, name):
+	key = "bg_submit:{0}:{1}".format(doctype, name)
+	try:
+		doc = frappe.get_doc(doctype, name)
+		doc.submit()
+		frappe.db.commit()
+		frappe.publish_realtime(
+			"nexo_bg_submit",
+			{"doctype": doctype, "name": name, "ok": 1, "message": _("{0} submitted.").format(name)},
+			user=frappe.session.user,
+		)
+	except Exception as e:
+		frappe.db.rollback()
+		frappe.log_error(title="Background submit failed: " + name)
+		frappe.publish_realtime(
+			"nexo_bg_submit",
+			{"doctype": doctype, "name": name, "ok": 0,
+			 "message": _("{0} could not be submitted: {1}").format(name, frappe.utils.strip_html(str(e)))},
+			user=frappe.session.user,
+		)
+	finally:
+		frappe.cache().delete_value(key)
+
+
+def set_style_markers(doc, method=None):
+	"""Style: build Markers from Parts, as the PLM does, keeping the consumption already entered."""
+	if not doc.get("parts"):
+		return
+	existing = {m.marker: m for m in doc.get("markers") or []}
+	markers = {}
+	for p in doc.parts:
+		if not p.marker:
+			continue
+		m = markers.setdefault(p.marker, {"fabric": p.fabric, "parts": []})
+		if p.fabric != m["fabric"]:
+			frappe.throw(
+				_("Marker {0} has parts in two fabrics ({1}, {2}). One marker is cut from one fabric.").format(
+					p.marker, m["fabric"], p.fabric
+				)
+			)
+		m["parts"].append(p.part_name)
+
+	doc.set("markers", [])
+	for marker, m in markers.items():
+		old = existing.get(marker)
+		doc.append(
+			"markers",
+			{
+				"marker": marker,
+				"fabric": m["fabric"],
+				"fabric_name": frappe.db.get_value("Item", m["fabric"], "item_name"),
+				"parts": ", ".join(m["parts"]),
+				"consumption": frappe.utils.flt(old.consumption) if old else 0,
+				"uom": (old.uom if old else None) or frappe.db.get_value("Item", m["fabric"], "stock_uom"),
+			},
+		)

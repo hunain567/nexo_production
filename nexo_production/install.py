@@ -4,6 +4,7 @@ from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
 def after_migrate():
 	create_sku_fields()
+	link_customer_orders()
 
 
 def create_sku_fields():
@@ -45,6 +46,10 @@ def create_sku_fields():
 				dict(fieldname="master_production_tool", label="Master Production Tool", fieldtype="Link", options="Master Production Tool", insert_after="work_order", read_only=1, no_copy=1),
 				dict(fieldname="cutting_entry", label="Cutting Entry", fieldtype="Link", options="Cutting Entry", insert_after="master_production_tool", read_only=1, no_copy=1),
 				dict(fieldname="bundle", label="Bundle", fieldtype="Link", options="Bundle", insert_after="cutting_entry", read_only=1, no_copy=1, search_index=1),
+				dict(fieldname="customer_order", label="Customer Order", fieldtype="Link", options="Customer Order", insert_after="bundle", read_only=1, no_copy=1, search_index=1),
+			],
+			"Purchase Order": [
+				dict(fieldname="customer_order", label="Customer Order", fieldtype="Link", options="Customer Order", insert_after="supplier", read_only=1, no_copy=1, in_standard_filter=1),
 			],
 			"Work Order": [
 				dict(fieldname="customer_order", label="Customer Order", fieldtype="Link", options="Customer Order", insert_after="sales_order", read_only=1, in_standard_filter=1),
@@ -72,6 +77,25 @@ def create_sku_fields():
 		},
 		update=True,
 	)
+
+
+def link_customer_orders():
+	"""Stock Entries and subcontracting Purchase Orders made before these fields existed: take the Customer Order
+	from their Work Order / Production Plan, so they show under the order's Connections."""
+	frappe.db.sql(
+		"""update `tabStock Entry` se join `tabWork Order` wo on wo.name = se.work_order
+		set se.customer_order = wo.customer_order
+		where ifnull(se.customer_order, '') = '' and ifnull(wo.customer_order, '') != ''"""
+	)
+	frappe.db.sql(
+		"""update `tabPurchase Order` po
+		join (select poi.parent, max(pp.customer_order) as customer_order
+			from `tabPurchase Order Item` poi join `tabProduction Plan` pp on pp.name = poi.production_plan
+			where ifnull(pp.customer_order, '') != '' group by poi.parent) x on x.parent = po.name
+		set po.customer_order = x.customer_order
+		where ifnull(po.customer_order, '') = ''"""
+	)
+	frappe.db.commit()
 
 
 def switch_sku_uom_to_pcs():

@@ -228,6 +228,19 @@
    "description": "Fabric color of each marker in each garment color. It starts as the garment color; change it where a marker is cut in a contrast color, e.g. white sleeves on a black body."
   },
   {
+   "fieldname": "section_part_colors",
+   "fieldtype": "Section Break",
+   "label": "Part Wise Consumption"
+  },
+  {
+   "fieldname": "part_colors",
+   "fieldtype": "Table",
+   "label": "Part Wise Consumption",
+   "options": "PLM Part Color",
+   "read_only": 1,
+   "description": "Filled on save from Parts, Markers and Marker Colors."
+  },
+  {
    "fieldname": "section_fabric",
    "fieldtype": "Section Break",
    "label": "Fabric Required"
@@ -269,6 +282,22 @@
    "label": "Packing Items",
    "options": "PLM Packing Item",
    "description": "Required Qty = Planned Qty of the matching sizes / Pieces per Pack, rounded up."
+  },
+  {
+   "fieldname": "section_artwork",
+   "fieldtype": "Tab Break",
+   "label": "Artwork"
+  },
+  {
+   "fieldname": "artwork_matrix",
+   "fieldtype": "HTML",
+   "label": "Artwork Matrix"
+  },
+  {
+   "fieldname": "artworks",
+   "fieldtype": "Table",
+   "label": "Artwork",
+   "options": "PLM Artwork"
   },
   {
    "fieldname": "section_operations",
@@ -379,6 +408,18 @@
    "label": "Material Cost / Piece",
    "read_only": 1,
    "description": "Total Material Cost / Total Order Qty"
+  },
+  {
+   "fieldname": "finished_items_tab",
+   "fieldtype": "Tab Break",
+   "label": "Finished Items"
+  },
+  {
+   "fieldname": "finished_items",
+   "fieldtype": "Table",
+   "label": "Finished Items",
+   "options": "PLM Finished Item",
+   "read_only": 1
   }
  ],
  "field_order": [
@@ -416,6 +457,8 @@
   "markers",
   "section_colors",
   "marker_colors",
+  "section_part_colors",
+  "part_colors",
   "section_fabric",
   "fabric_total",
   "fabric_required",
@@ -423,6 +466,9 @@
   "accessories",
   "section_packing",
   "packing_items",
+  "section_artwork",
+  "artwork_matrix",
+  "artworks",
   "section_operations",
   "route",
   "operations",
@@ -441,7 +487,9 @@
   "packing_cost",
   "column_break_cost",
   "total_material_cost",
-  "cost_per_piece"
+  "cost_per_piece",
+  "finished_items_tab",
+  "finished_items"
  ],
  "sort_field": "modified",
  "sort_order": "DESC",

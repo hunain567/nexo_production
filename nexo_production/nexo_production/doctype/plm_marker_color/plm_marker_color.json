@@ -16,7 +16,22 @@
    "options": "Color",
    "in_list_view": 1,
    "read_only": 1,
-   "columns": 3
+   "columns": 2
+  },
+  {
+   "fieldname": "team",
+   "fieldtype": "Link",
+   "label": "Team",
+   "options": "Team",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "colorway",
+   "fieldtype": "Data",
+   "label": "Colorway",
+   "read_only": 1
   },
   {
    "fieldname": "marker",
@@ -42,14 +57,25 @@
    "options": "Color",
    "reqd": 1,
    "in_list_view": 1,
-   "columns": 3
+   "columns": 2
+  },
+  {
+   "fieldname": "combination",
+   "fieldtype": "Data",
+   "label": "Combination",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 1
   }
  ],
  "field_order": [
   "garment_color",
+  "team",
+  "colorway",
   "marker",
   "fabric",
-  "fabric_color"
+  "fabric_color",
+  "combination"
  ],
  "sort_field": "modified",
  "sort_order": "DESC",

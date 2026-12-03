@@ -6,11 +6,16 @@ app_email = "it@sprysports.net"
 app_license = "MIT"
 required_apps = ["erpnext"]
 
+app_include_css = ["/assets/nexo_production/css/theme.css"]
+app_include_js = ["/assets/nexo_production/js/paste_upload.js", "/assets/nexo_production/js/background_submit.js"]
+
 after_migrate = ["nexo_production.install.after_migrate"]
 
-jinja = {"methods": ["nexo_production.production.code128_svg"]}
+jinja = {"methods": ["nexo_production.production.code128_svg", "nexo_production.print_utils.plm_order_sheet"]}
 
 doc_events = {
+	"Style": {"validate": "nexo_production.production.set_style_markers"},
+	"Stock Entry": {"validate": "nexo_production.production.allow_zero_rate_in_production"},
 	"Sales Order": {
 		"on_cancel": "nexo_production.production.unlink_from_customer_order",
 		"on_trash": "nexo_production.production.unlink_from_customer_order",
@@ -20,3 +25,5 @@ doc_events = {
 		"on_trash": "nexo_production.production.unlink_from_customer_order",
 	},
 }
+
+doctype_js = {"Production Plan": "public/js/production_plan.js", "Sales Order": "public/js/sales_order.js"}

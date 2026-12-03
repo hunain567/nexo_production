@@ -5,10 +5,15 @@
  "custom": 0,
  "engine": "InnoDB",
  "creation": "2026-10-15 00:00:00",
- "modified": "2026-10-15 10:50:00",
+ "modified": "2026-10-16 10:00:00",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "fields": [
+  {
+   "fieldname": "tab_details",
+   "fieldtype": "Tab Break",
+   "label": "Details"
+  },
   {
    "fieldname": "naming_series",
    "fieldtype": "Select",
@@ -245,9 +250,21 @@
    "label": "Revision History",
    "options": "Customer Order Revision",
    "read_only": 1
+  },
+  {
+   "fieldname": "connections_tab",
+   "fieldtype": "Tab Break",
+   "label": "Connections",
+   "show_dashboard": 1
+  },
+  {
+   "fieldname": "production_status",
+   "fieldtype": "HTML",
+   "label": "Production Status"
   }
  ],
  "field_order": [
+  "tab_details",
   "naming_series",
   "customer_po_number",
   "customer",
@@ -285,7 +302,9 @@
   "section_more",
   "comments",
   "status_log",
-  "revisions"
+  "revisions",
+  "connections_tab",
+  "production_status"
  ],
  "sort_field": "modified",
  "sort_order": "DESC",

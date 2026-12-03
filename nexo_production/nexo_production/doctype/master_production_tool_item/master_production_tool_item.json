@@ -19,6 +19,22 @@
    "columns": 1
   },
   {
+   "fieldname": "finished_item",
+   "fieldtype": "Link",
+   "label": "Finished Item",
+   "options": "Item",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "size",
+   "fieldtype": "Link",
+   "label": "Size",
+   "options": "Size",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
    "fieldname": "item",
    "fieldtype": "Link",
    "label": "SKU",
@@ -129,6 +145,8 @@
  ],
  "field_order": [
   "style",
+  "finished_item",
+  "size",
   "item",
   "item_name",
   "color",

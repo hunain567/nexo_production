@@ -49,6 +49,7 @@ class PLM(Document):
 		self.set_fabric_required()
 		self.set_accessory_qty()
 		self.set_packing_qty()
+		self.fill_missing_artwork()
 		if self.route and not self.operations:
 			self.load_route_operations()
 		self.set_calculations()
@@ -127,6 +128,7 @@ class PLM(Document):
 		self.validate_parts()
 		self.set_markers()
 		self.set_marker_colors()
+		self.set_part_colors()
 
 	def set_markers(self):
 		existing = {row.marker: row for row in self.markers}
@@ -150,44 +152,200 @@ class PLM(Document):
 			)
 
 	def set_marker_colors(self):
-		"""One row per garment color and marker. A new row starts with the garment color; edits are kept."""
-		existing = {(row.garment_color, row.marker): row.fabric_color for row in self.marker_colors}
-		garment_colors = list(dict.fromkeys(row.color for row in self.quantities))
+		"""One row per garment color, team and marker. A new row takes the color this team had for the marker
+		in the style's last PLM, else the style default, else the garment color. Colors entered are kept."""
+		existing = {(r.garment_color, r.team or "", r.marker): r.fabric_color for r in self.marker_colors}
+		previous = self.previous_marker_colors()
+		combos = list(dict.fromkeys((q.color, q.team or "", q.colorway or "") for q in self.quantities))
 
 		self.set("marker_colors", [])
-		for color in garment_colors:
+		for color, team, colorway in combos:
 			for m in self.markers:
+				fabric_color = (
+					existing.get((color, team, m.marker))
+					or previous.get((color, team, m.marker))
+					or existing.get((color, "", m.marker))
+					or color
+				)
 				self.append(
 					"marker_colors",
 					{
 						"garment_color": color,
+						"team": team or None,
+						"colorway": colorway or None,
 						"marker": m.marker,
 						"fabric": m.fabric,
-						"fabric_color": existing.get((color, m.marker)) or color,
+						"fabric_color": fabric_color,
+					},
+				)
+		self.set_color_combinations()
+
+	def previous_marker_colors(self):
+		"""Team colors used for this style in earlier PLMs, newest first, so a reorder needs no new entry."""
+		if not self.style:
+			return {}
+		rows = frappe.db.sql(
+			"""select mc.garment_color, mc.team, mc.marker, mc.fabric_color
+			from `tabPLM Marker Color` mc join `tabPLM` p on p.name = mc.parent
+			where mc.parenttype = 'PLM' and p.style = %s and p.name != %s and ifnull(mc.team, '') != ''
+			order by p.creation desc""",
+			(self.style, self.name or ""),
+			as_dict=True,
+		)
+		previous = {}
+		for r in rows:
+			previous.setdefault((r.garment_color, r.team, r.marker), r.fabric_color)
+		return previous
+
+	def set_color_combinations(self):
+		"""Same letter (A, B, C...) for teams whose parts have the same colors."""
+		groups = {}
+		for r in self.marker_colors:
+			groups.setdefault((r.garment_color, r.team or ""), []).append((r.marker, r.fabric_color or ""))
+		letters, combo_of = {}, {}
+		for key, colors in groups.items():
+			signature = (key[0], tuple(sorted(colors)))
+			letters.setdefault(signature, combination_letter(len(letters)))
+			combo_of[key] = letters[signature]
+		for r in self.marker_colors:
+			r.combination = combo_of[(r.garment_color, r.team or "")]
+
+	def marker_color_map(self):
+		return {(r.garment_color, r.team or "", r.marker): r.fabric_color for r in self.marker_colors}
+
+	def set_part_colors(self):
+		"""One row per part and team: the part's share of its marker and the team's color for that marker."""
+		colors = self.marker_color_map()
+		markers = {m.marker: m for m in self.markers}
+		parts_per_marker = {}
+		for part in self.parts:
+			parts_per_marker[part.marker] = parts_per_marker.get(part.marker, 0) + 1
+		combos = list(dict.fromkeys((q.color, q.team or "") for q in self.quantities))
+
+		self.set("part_colors", [])
+		for part in self.parts:
+			m = markers.get(part.marker)
+			per_piece = flt(m.consumption) / parts_per_marker[part.marker] if m else 0
+			for color, team in combos:
+				self.append(
+					"part_colors",
+					{
+						"part_name": part.part_name,
+						"fabric": part.fabric,
+						"consumption": per_piece,
+						"marker": part.marker,
+						"garment_color": color,
+						"part_color": color_of(colors, color, team, part.marker) or color,
+						"team": team or None,
+						"uom": m.uom if m else None,
 					},
 				)
 
+	def order_teams(self):
+		return list(dict.fromkeys(q.team for q in self.quantities if q.team))
+
+	@frappe.whitelist()
+	def add_artwork(self, artwork_type, parts=None, teams=None, artwork=None, placement=None):
+		"""One row per team and part. Without a chosen artwork each team gets its own artwork of the type,
+		else the common one. No parts means the whole garment. A row for the same team, part and type is replaced."""
+		parts = frappe.parse_json(parts) if parts else []
+		teams = frappe.parse_json(teams) if teams else []
+		teams = teams or self.order_teams() or [None]
+		for team in teams:
+			for part in parts or [None]:
+				chosen = artwork or find_artwork(artwork_type, team)
+				row = next(
+					(
+						r
+						for r in self.get("artworks") or []
+						if (r.team or None) == team and (r.part or None) == part and r.artwork_type == artwork_type
+					),
+					None,
+				) or self.append("artworks", {})
+				row.update(
+					{
+						"team": team,
+						"part": part,
+						"artwork_type": artwork_type,
+						"artwork": chosen,
+						"placement": placement or row.get("placement"),
+					}
+				)
+		self.fill_missing_artwork()
+
+	@frappe.whitelist()
+	def load_previous_artwork(self):
+		"""Placements of this style's last PLM, for this order's teams, so a reorder needs no new entry."""
+		if self.get("artworks") or not self.style:
+			return
+		previous = frappe.db.sql(
+			"""select p.name from `tabPLM` p
+			where p.style = %s and p.name != %s
+			and exists (select 1 from `tabPLM Artwork` a where a.parent = p.name and a.parenttype = 'PLM')
+			order by p.creation desc limit 1""",
+			(self.style, self.name or ""),
+		)
+		if not previous:
+			return
+		groups = {}
+		for r in frappe.get_all(
+			"PLM Artwork",
+			filters={"parent": previous[0][0], "parenttype": "PLM"},
+			fields=["team", "part", "artwork_type", "artwork", "placement"],
+			order_by="idx",
+		):
+			fixed = r.artwork if r.artwork and not frappe.db.get_value("Artwork", r.artwork, "team") else None
+			groups.setdefault((r.part or None, r.artwork_type, fixed, r.placement), set()).add(r.team or None)
+		current = self.order_teams()
+		for (part, artwork_type, fixed, placement), teams in groups.items():
+			use = None
+			if fixed and None not in teams:
+				use = [t for t in current if t in teams]
+				if not use:
+					continue
+			self.add_artwork(artwork_type, [part] if part else None, use, fixed, placement)
+
+	def fill_missing_artwork(self):
+		"""Pick up artwork uploaded after the row was added, and keep image and process in step."""
+		for r in self.get("artworks") or []:
+			if not r.artwork and r.artwork_type:
+				r.artwork = find_artwork(r.artwork_type, r.team)
+			if r.artwork:
+				r.image, r.artwork_process = frappe.db.get_value("Artwork", r.artwork, ["image", "artwork_process"])
+			else:
+				r.image = r.artwork_process = None
+
 	def set_fabric_required(self):
-		planned_by_color = {}
+		"""Fabric per part color and garment color, and the total per fabric."""
+		planned = {}
 		for row in self.quantities:
-			planned_by_color[row.color] = planned_by_color.get(row.color, 0) + row.planned_qty
-		fabric_color = {(row.garment_color, row.marker): row.fabric_color for row in self.marker_colors}
+			key = (row.color, row.team or "")
+			planned[key] = planned.get(key, 0) + row.planned_qty
+		colors = self.marker_color_map()
 
 		totals = {}
-		for color, qty in planned_by_color.items():
+		for (color, team), qty in planned.items():
 			for m in self.markers:
-				key = (m.fabric, m.fabric_name, fabric_color[(color, m.marker)], m.uom)
+				part_color = color_of(colors, color, team, m.marker) or color
+				key = (m.fabric, m.fabric_name, part_color, color, m.uom)
 				totals[key] = totals.get(key, 0) + qty * flt(m.consumption)
 
 		self.set("fabric_required", [])
-		for (fabric, fabric_name, color, uom), qty in totals.items():
+		for (fabric, fabric_name, part_color, garment_color, uom), qty in totals.items():
 			self.append(
 				"fabric_required",
-				{"fabric": fabric, "fabric_name": fabric_name, "part_color": color, "uom": uom, "required_qty": qty},
+				{
+					"fabric": fabric,
+					"fabric_name": fabric_name,
+					"part_color": part_color,
+					"garment_color": garment_color,
+					"uom": uom,
+					"required_qty": qty,
+				},
 			)
 
 		fabric_totals = {}
-		for (fabric, fabric_name, color, uom), qty in totals.items():
+		for (fabric, fabric_name, _part_color, _garment_color, uom), qty in totals.items():
 			key = (fabric, fabric_name, uom)
 			fabric_totals[key] = fabric_totals.get(key, 0) + qty
 
@@ -221,13 +379,11 @@ class PLM(Document):
 		rows = frappe.get_all(
 			"Route Operation",
 			filters={"parent": self.route, "parenttype": "Route"},
-			fields=["operation", "operation_type", "supplier"],
+			fields=["operation", "operation_type"],
 			order_by="idx",
 		)
 		for row in rows:
-			self.append(
-				"operations", {"operation": row.operation, "operation_type": row.operation_type, "supplier": row.supplier}
-			)
+			self.append("operations", {"operation": row.operation, "operation_type": row.operation_type})
 
 	def part_yield(self, part):
 		"""Combined yield of one part: cutting yield x the yield of each process it goes through. 0 means 100%."""
@@ -343,8 +499,30 @@ class PLM(Document):
 						"warehouse": warehouse,
 					},
 				)
+		self.sync_finished_items()
 		self.save()
 		frappe.msgprint(_("{0} SKUs ready.").format(len(self.skus)), indicator="green", alert=True)
+
+	def sync_finished_items(self):
+		"""The items the customer buys (one per packed SKU), listed in the Finished Items tab."""
+		from nexo_production.nexo_production.doctype.customer_order.customer_order import finished_item
+
+		self.set("finished_items", [])
+		for sku in self.finished_rows():
+			item = finished_item(self, sku)
+			self.append(
+				"finished_items",
+				{
+					"item": item,
+					"item_name": frappe.db.get_value("Item", item, "item_name"),
+					"color": sku.color,
+					"team": sku.team,
+					"size": sku.size,
+					"qty": sku.qty,
+					"source_item": sku.item,
+					"bom": frappe.db.get_value("BOM", {"item": item, "docstatus": 1, "is_active": 1}),
+				},
+			)
 
 	def sku_stages(self):
 		"""What each operation outputs: "fabric" before Cutting, "part" (cut panels) from Cutting until
@@ -362,13 +540,28 @@ class PLM(Document):
 		fabric -> processed fabric -> cut panels -> stitched garment (+ accessories) -> ... -> packed (+ packing)."""
 		if not self.skus:
 			frappe.throw(_("Click Create SKUs first."))
-		made = 0
-		for row, qty, materials in self.bom_plan():
-			if not row.bom or not frappe.db.exists("BOM", {"name": row.bom, "docstatus": 1, "is_active": 1}):
-				row.bom = self.make_bom(row, qty, materials)
-				made += 1
+		# Forget BOMs that were cancelled or switched off, so they are made again.
+		for row in self.skus:
+			if row.bom and not frappe.db.exists("BOM", {"name": row.bom, "docstatus": 1, "is_active": 1}):
+				row.bom = None
+		before = {row.item: row.bom for row in self.skus}
+		# Makes missing BOMs and a new version of every BOM whose input changed (e.g. a process added to a part).
+		issues = self.update_boms()
 		self.save()
-		frappe.msgprint(_("{0} BOMs made, {1} already there.").format(made, len(self.skus) - made), indicator="green", alert=True)
+		changed = [row.item for row in self.skus if row.bom != before.get(row.item)]
+		if issues:
+			frappe.msgprint(
+				_("{0} BOMs made or updated. These could not be changed:").format(len(changed))
+				+ "<br>" + "<br>".join(issues),
+				title=_("BOMs"),
+				indicator="orange",
+			)
+		else:
+			frappe.msgprint(
+				_("{0} BOMs made or updated, {1} unchanged.").format(len(changed), len(self.skus) - len(changed)),
+				indicator="green",
+				alert=True,
+			)
 
 	def update_boms(self, old_boms=()):
 		"""New BOM version for every SKU whose material per piece changed, then retire the old versions.
@@ -382,7 +575,7 @@ class PLM(Document):
 				row.bom = self.make_bom(row, qty, materials)
 				continue
 			items = self.bom_items(materials)
-			if not (bom_differs(row.bom, qty, items) or any(i["item_code"] in changed_items for i in items)):
+			if not (bom_differs(row.bom, qty, items) or any(i["item_code"] in changed_items for i in items) or stale_child_boms(row.bom)):
 				continue
 			if open_work_orders(row.bom):
 				issues.append(_("{0}: Work Order running on {1}, BOM kept").format(row.item, row.bom))
@@ -421,7 +614,7 @@ class PLM(Document):
 		parts_per_marker = {}
 		for part in self.parts:
 			parts_per_marker[part.marker] = parts_per_marker.get(part.marker, 0) + 1
-		fabric_color = {(mc.garment_color, mc.marker): mc.fabric_color for mc in self.marker_colors}
+		fabric_color = self.marker_color_map()
 
 		last_fabric, last_panel, last_garment = {}, {}, {}
 		for op in self.operations:
@@ -451,7 +644,7 @@ class PLM(Document):
 						materials = self.first_garment_materials(row, qty, last_fabric, last_panel, markers, fabric_color)
 					last_garment[key] = row.item
 					for pack in packing_op.get(op.operation, []):
-						if not pack.size or pack.size == row.size:
+						if (not pack.size or pack.size == row.size) and (pack.pieces_per_pack or 1) <= 1:
 							materials.append((pack.item, math.ceil(qty / pack.pieces_per_pack)))
 				yield row, qty, materials
 
@@ -462,7 +655,7 @@ class PLM(Document):
 		materials = [(item, qty) for (part, *rest), item in last_panel.items() if tuple(rest) == key]
 		if not materials:
 			for m in markers.values():
-				fc = fabric_color.get((row.color, m.marker))
+				fc = color_of(fabric_color, row.color, row.team, m.marker)
 				materials.append((last_fabric.get((m.fabric, fc, row.color)) or m.fabric, flt(m.consumption) * qty))
 		for acc in self.accessories:
 			if (not acc.size or acc.size == row.size) and (not acc.team or acc.team == row.team):
@@ -555,23 +748,29 @@ class PLM(Document):
 			frappe.throw(_("Enter consumption for marker {0} before creating SKUs.").format(", ".join(missing)))
 
 	def fabric_sku_rows(self, op):
-		"""Fabric before cutting: one row per fabric, fabric color and garment color, for the fabrics this operation applies to."""
+		"""Fabric before cutting: one row per fabric, fabric color and garment color, for the fabrics this
+		operation applies to. Teams that share a fabric color share the row."""
 		checks = process_checks(op.operation)
 		fabrics = {p.fabric for p in self.parts if not checks or any(p.get(c) for c in checks)}
 
-		planned_by_color = {}
+		planned = {}
 		colorway = {}
 		for row in self.quantities:
-			planned_by_color[row.color] = planned_by_color.get(row.color, 0) + row.planned_qty
+			key = (row.color, row.team or "")
+			planned[key] = planned.get(key, 0) + row.planned_qty
 			colorway.setdefault(row.color, row.colorway)
 		markers = {m.marker: m for m in self.markers}
 		yields = {r.fabric: flt(r.yield_percent) or 100 for r in self.fabric_calculation}
 
 		rows = {}
 		for mc in self.marker_colors:
-			if mc.fabric not in fabrics:
+			m = markers.get(mc.marker)
+			if mc.fabric not in fabrics or not m:
 				continue
-			m = markers[mc.marker]
+			if mc.team:
+				pieces = planned.get((mc.garment_color, mc.team), 0)
+			else:
+				pieces = sum(q for (color, _team), q in planned.items() if color == mc.garment_color)
 			row = rows.setdefault(
 				(mc.fabric, mc.fabric_color, mc.garment_color),
 				{
@@ -584,13 +783,13 @@ class PLM(Document):
 					"qty": 0,
 				},
 			)
-			row["qty"] += planned_by_color.get(mc.garment_color, 0) * flt(m.consumption) * 100 / yields.get(mc.fabric, 100)
+			row["qty"] += pieces * flt(m.consumption) * 100 / yields.get(mc.fabric, 100)
 		return list(rows.values())
 
 	def part_sku_rows(self, op):
-		"""Cut panels: one row per part, garment color, team and size.
+		"""Cut panels: one row per part, garment color, team and size, in the team's color of the part.
 		A panel process like Embroidery only takes the parts that have it ticked."""
-		fabric_color = {(mc.garment_color, mc.marker): mc.fabric_color for mc in self.marker_colors}
+		colors = self.marker_color_map()
 		checks = process_checks(op.operation)
 		rows = []
 		for part in self.parts:
@@ -602,7 +801,7 @@ class PLM(Document):
 						**row,
 						"part": part.part_name,
 						"fabric": part.fabric,
-						"fabric_color": fabric_color.get((row["color"], part.marker)),
+						"fabric_color": color_of(colors, row["color"], row["team"], part.marker),
 					}
 				)
 		return rows
@@ -725,3 +924,120 @@ def set_plm_status(plm, status):
 	frappe.db.set_value(
 		"Customer Order Style", {"parent": plm.customer_order, "style": plm.style}, "plm_status", status[:140]
 	)
+
+
+def stale_child_boms(bom):
+	"""True when a row of the BOM still points at an older BOM than its item's default one."""
+	for r in frappe.get_all("BOM Item", filters={"parent": bom, "parenttype": "BOM"}, fields=["item_code", "bom_no"]):
+		default = frappe.db.get_value("Item", r.item_code, "default_bom")
+		if default and r.bom_no and r.bom_no != default:
+			return True
+	return False
+
+
+def color_of(colors, color, team, marker):
+	"""Fabric color of a marker for a garment color and team; a row without team serves every team."""
+	return colors.get((color, team or "", marker)) or colors.get((color, "", marker))
+
+
+def combination_letter(n):
+	"""0 -> A, 25 -> Z, 26 -> AA."""
+	text = ""
+	n += 1
+	while n:
+		n, r = divmod(n - 1, 26)
+		text = chr(65 + r) + text
+	return text
+
+
+def find_artwork(artwork_type, team=None):
+	"""The team's own artwork of this type, else the one for every team."""
+	if team:
+		own = frappe.db.get_value(
+			"Artwork", {"artwork_type": artwork_type, "team": team, "disabled": 0}, "name", order_by="modified desc"
+		)
+		if own:
+			return own
+	return frappe.db.get_value(
+		"Artwork", {"artwork_type": artwork_type, "team": ["is", "not set"], "disabled": 0}, "name", order_by="modified desc"
+	)
+
+
+@frappe.whitelist()
+def start_plm_job(plm, action):
+	"""Make SKUs and BOMs in the background, so the page does not freeze on big orders."""
+	if action not in ("create_skus", "create_boms"):
+		frappe.throw(_("Unknown action."))
+	frappe.get_doc("PLM", plm).check_permission("write")
+	key = "plm_job:" + plm
+	if frappe.cache().get_value(key):
+		frappe.throw(_("SKUs and BOMs are already being made for {0}. Please wait.").format(plm))
+	frappe.cache().set_value(key, action, expires_in_sec=3600)
+	frappe.enqueue(
+		"nexo_production.nexo_production.doctype.plm.plm.run_plm_job",
+		queue="long",
+		timeout=3600,
+		enqueue_after_commit=True,
+		plm=plm,
+		action=action,
+	)
+	return _("Started in the background. You can keep working; this page refreshes when it is done.")
+
+
+def run_plm_job(plm, action):
+	key = "plm_job:" + plm
+	try:
+		doc = frappe.get_doc("PLM", plm)
+		estimate = max(len(doc.skus), 1)
+		frappe.publish_progress(2, title=_("Making SKUs and BOMs"), doctype="PLM", docname=plm)
+		if action == "create_skus":
+			count_progress(doc, "get_or_make_sku", 2, 30, estimate, _("Making SKUs"))
+			doc.create_skus()
+			doc.reload()
+		count_progress(doc, "make_bom", 32, 66, max(len(doc.skus), 1), _("Making BOMs"))
+		doc.create_boms()
+		frappe.db.commit()
+		frappe.publish_progress(100, title=_("Done"), doctype="PLM", docname=plm)
+		frappe.publish_realtime(
+			"plm_job",
+			{"plm": plm, "ok": 1, "message": job_messages() or _("{0}: SKUs and BOMs are ready.").format(plm)},
+			user=frappe.session.user,
+		)
+	except Exception as e:
+		frappe.db.rollback()
+		frappe.log_error(title="PLM job failed: " + plm)
+		frappe.publish_realtime(
+			"plm_job",
+			{"plm": plm, "ok": 0, "message": _("{0} failed: {1}").format(plm, frappe.utils.strip_html(str(e)))},
+			user=frappe.session.user,
+		)
+	finally:
+		frappe.cache().delete_value(key)
+
+
+def count_progress(doc, method, start, span, estimate, title):
+	"""Wrap a PLM method so every tenth call reports progress."""
+	original = getattr(doc, method)
+	calls = [0]
+
+	def wrapper(*args, **kwargs):
+		calls[0] += 1
+		if calls[0] % 10 == 1:
+			percent = min(start + span * calls[0] / estimate, start + span)
+			frappe.publish_progress(percent, title=title, doctype="PLM", docname=doc.name)
+		return original(*args, **kwargs)
+
+	setattr(doc, method, wrapper)
+
+
+def job_messages():
+	"""Messages the job printed (e.g. BOMs that could not change), as plain text."""
+	out = []
+	for m in frappe.local.message_log or []:
+		try:
+			text = m.get("message") if isinstance(m, dict) else frappe.parse_json(m).get("message")
+		except Exception:
+			text = None
+		if text:
+			out.append(frappe.utils.strip_html(text))
+	return "<br>".join(out)

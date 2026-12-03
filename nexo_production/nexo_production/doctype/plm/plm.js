@@ -30,11 +30,11 @@ frappe.ui.form.on("PLM", {
 		render_bom_list(frm);
 		if (!frm.is_new()) {
 			frm.add_custom_button(__("Create SKUs"), () =>
-				frm.call({ method: "create_skus", doc: frm.doc, freeze: true }).then(() => frm.reload_doc())
+				run_plm_job(frm, "create_skus")
 			);
 			if ((frm.doc.skus || []).length) {
 				frm.add_custom_button(__("Create BOMs"), () =>
-					frm.call({ method: "create_boms", doc: frm.doc, freeze: true }).then(() => frm.reload_doc())
+					run_plm_job(frm, "create_boms")
 				);
 			}
 			check_order_revision(frm);
@@ -183,5 +183,483 @@ function check_order_revision(frm) {
 				frm.reload_doc();
 			})
 		);
+	});
+}
+
+
+// Get Style Data: copy route, parts, markers, marker colors, accessories and packing from the Style.
+frappe.ui.form.on("PLM", {
+	refresh(frm) {
+		if (frm.doc.docstatus === 0 && frm.doc.style) {
+			frm.add_custom_button(__("Get Style Data"), () => get_style_data(frm));
+		}
+	},
+});
+
+function get_style_data(frm) {
+	frappe
+		.call({
+			method: "nexo_production.nexo_production.doctype.plm.style_loader.get_style_data",
+			args: { style: frm.doc.style },
+			freeze: true,
+			freeze_message: __("Loading Style data..."),
+		})
+		.then((r) => {
+			const data = r.message || {};
+			["parts", "markers", "marker_colors", "accessories", "packing_items"].forEach((table) => {
+				frm.clear_table(table);
+				(data[table] || []).forEach((row) => frm.add_child(table, row));
+				frm.refresh_field(table);
+			});
+			if (data.route) {
+				frm.set_value("route", data.route);
+			}
+			frappe.show_alert({ message: __("Style data loaded"), indicator: "green" });
+		});
+}
+
+
+// Edit Colors: one grid of team x marker, so each team's part colors are set in one place.
+frappe.ui.form.on("PLM", {
+	refresh(frm) {
+		const field = frm.fields_dict.marker_colors;
+		if (field && field.grid && !field.grid.edit_colors_button) {
+			field.grid.edit_colors_button = field.grid.add_custom_button(__("Edit Colors"), () =>
+				edit_marker_colors(frm)
+			);
+		}
+	},
+});
+
+function edit_marker_colors(frm) {
+	const rows = frm.doc.marker_colors || [];
+	if (!rows.length) {
+		frappe.msgprint(__("Add Parts and click Load Markers first."));
+		return;
+	}
+	const esc = frappe.utils.escape_html;
+	const markers = [...new Set(rows.map((r) => r.marker))];
+	const fabric = {};
+	const cell = {};
+	const combos = [];
+	rows.forEach((r) => {
+		fabric[r.marker] = r.fabric;
+		const key = r.garment_color + "|" + (r.team || "");
+		if (!combos.some((c) => c.key === key)) combos.push({ key, row: r });
+		cell[key + "|" + r.marker] = r;
+	});
+
+	frappe.db.get_list("Color", { fields: ["name"], limit: 1000 }).then((list) => {
+		const valid = new Set(list.map((c) => c.name));
+		let html = `<datalist id="plm-colors">${list.map((c) => `<option value="${esc(c.name)}">`).join("")}</datalist>
+			<div style="overflow:auto;max-height:62vh"><table class="table table-bordered table-sm" style="margin:0">
+			<thead style="position:sticky;top:0;background:var(--bg-color);z-index:1"><tr>
+			<th>${__("Garment Color")}</th><th>${__("Team")}</th><th>${__("Colorway")}</th>`;
+		markers.forEach((m, i) => {
+			html += `<th style="min-width:180px">${esc(m)}<div class="text-muted small">${esc(fabric[m] || "")}</div>
+				<div style="display:flex;gap:4px;margin-top:4px">
+				<input class="form-control input-xs mc-all" data-i="${i}" list="plm-colors" placeholder="${__("All teams")}">
+				<button class="btn btn-xs btn-default mc-apply" data-i="${i}">${__("Apply")}</button></div></th>`;
+		});
+		html += "</tr></thead><tbody>";
+		combos.forEach((c) => {
+			html += `<tr><td>${esc(c.row.garment_color)}</td><td><b>${esc(c.row.team || "")}</b></td>
+				<td>${esc(c.row.colorway || "")}</td>`;
+			markers.forEach((m, i) => {
+				const r = cell[c.key + "|" + m];
+				html += `<td>${
+					r
+						? `<input class="form-control input-sm mc-cell" list="plm-colors" data-i="${i}" data-row="${esc(r.name)}" value="${esc(r.fabric_color || "")}">`
+						: ""
+				}</td>`;
+			});
+			html += "</tr>";
+		});
+		html += "</tbody></table></div>";
+
+		const d = new frappe.ui.Dialog({
+			title: __("Edit Colors"),
+			size: "extra-large",
+			fields: [{ fieldtype: "HTML", fieldname: "body", options: html }],
+			primary_action_label: __("Update"),
+			primary_action() {
+				const bad = new Set();
+				const changes = [];
+				d.$wrapper.find(".mc-cell").each((_i, el) => {
+					const value = (el.value || "").trim();
+					if (!valid.has(value)) {
+						bad.add(value || __("blank"));
+						return;
+					}
+					const row = rows.find((r) => r.name === el.dataset.row);
+					if (row && row.fabric_color !== value) changes.push([row, value]);
+				});
+				if (bad.size) {
+					frappe.msgprint(__("Color not found: {0}. Create it in Color first.", [[...bad].join(", ")]));
+					return;
+				}
+				d.hide();
+				if (!changes.length) return;
+				Promise.all(changes.map(([r, v]) => frappe.model.set_value(r.doctype, r.name, "fabric_color", v))).then(
+					() => frm.save()
+				);
+			},
+		});
+		d.show();
+		d.$wrapper.find(".modal-dialog").css({ "max-width": "1300px", width: "95%" });
+		d.$wrapper.find(".mc-apply").on("click", function () {
+			const i = this.dataset.i;
+			const value = d.$wrapper.find(`.mc-all[data-i="${i}"]`).val();
+			if (value) d.$wrapper.find(`.mc-cell[data-i="${i}"]`).val(value);
+		});
+	});
+}
+
+
+// Part Wise Consumption is filled on save; rows are not added by hand.
+frappe.ui.form.on("PLM", {
+	refresh(frm) {
+		frm.set_df_property("part_colors", "cannot_add_rows", true);
+		frm.set_df_property("part_colors", "cannot_delete_rows", true);
+	},
+});
+
+
+// Artwork tab: Add Artwork by selection, and a Team x Part grid with the images.
+const ARTWORK_TYPES = "Chest Logo\nWordmark\nSleeve Logo\nBack Logo\nNumber\nName\nHologram\nLabel\nHang Tag\nOther";
+
+frappe.ui.form.on("PLM", {
+	refresh(frm) {
+		render_artwork(frm);
+		const field = frm.fields_dict.artworks;
+		if (field && field.grid && !field.grid.add_artwork_button) {
+			field.grid.add_artwork_button = field.grid.add_custom_button(__("Add Artwork"), () => add_artwork_dialog(frm));
+		}
+	},
+	artworks_remove(frm) {
+		render_artwork(frm);
+	},
+});
+
+frappe.ui.form.on("PLM Artwork", {
+	artwork(frm) {
+		setTimeout(() => render_artwork(frm), 500);
+	},
+});
+
+function add_artwork_dialog(frm) {
+	if (frm.doc.docstatus !== 0) return;
+	const parts = (frm.doc.parts || []).map((p) => p.part_name).filter(Boolean);
+	const teams = [...new Set((frm.doc.quantities || []).map((q) => q.team).filter(Boolean))];
+	let d;
+	const fields = [
+		{ fieldtype: "Select", fieldname: "artwork_type", label: __("Artwork Type"), options: ARTWORK_TYPES, reqd: 1 },
+		{
+			fieldtype: "Link",
+			fieldname: "artwork",
+			label: __("Same Artwork for All Teams"),
+			options: "Artwork",
+			description: __("Leave empty to take each team's own artwork of this type."),
+			get_query: () => {
+				const filters = { disabled: 0 };
+				if (d.get_value("artwork_type")) filters.artwork_type = d.get_value("artwork_type");
+				return { filters };
+			},
+		},
+		{ fieldtype: "Section Break", label: __("Parts") },
+		{
+			fieldtype: "MultiCheck",
+			fieldname: "parts",
+			columns: 3,
+			description: __("Leave all unticked for the whole garment, e.g. a hologram or label."),
+			options: parts.map((p) => ({ label: p, value: p })),
+		},
+	];
+	if (teams.length) {
+		fields.push(
+			{ fieldtype: "Section Break", label: __("Teams") },
+			{ fieldtype: "MultiCheck", fieldname: "teams", columns: 3, options: teams.map((t) => ({ label: t, value: t, checked: 1 })) }
+		);
+	}
+	fields.push(
+		{ fieldtype: "Section Break" },
+		{ fieldtype: "Data", fieldname: "placement", label: __("Placement"), description: __("Optional, e.g. CF Chest") }
+	);
+	d = new frappe.ui.Dialog({
+		title: __("Add Artwork"),
+		fields,
+		primary_action_label: __("Add"),
+		primary_action(values) {
+			if (teams.length && !(values.teams || []).length) {
+				frappe.msgprint(__("Tick at least one team."));
+				return;
+			}
+			frm.call("add_artwork", {
+				artwork_type: values.artwork_type,
+				artwork: values.artwork || null,
+				parts: values.parts || [],
+				teams: values.teams || [],
+				placement: values.placement || null,
+			}).then(() => {
+				d.hide();
+				frm.refresh_fields();
+				frm.dirty();
+				render_artwork(frm);
+			});
+		},
+	});
+	d.show();
+}
+
+function render_artwork(frm) {
+	const field = frm.fields_dict.artwork_matrix;
+	if (!field) return;
+	const esc = frappe.utils.escape_html;
+	const rows = frm.doc.artworks || [];
+	if (!rows.length) {
+		field.$wrapper.html(
+			`<div class="text-muted small">${__("Click Add Artwork under the table to place logos, holograms or labels.")}</div>`
+		);
+		return;
+	}
+	const col = (r) => (r.part || "") + "|" + (r.artwork_type || "");
+	const cols = [];
+	const cell = {};
+	rows.forEach((r) => {
+		if (!cols.includes(col(r))) cols.push(col(r));
+		cell[(r.team || "") + "#" + col(r)] = r;
+	});
+	const teams = [...new Set(rows.map((r) => r.team || ""))];
+
+	let html = `<div style="overflow-x:auto;margin-bottom:12px"><table class="table table-bordered table-sm" style="margin:0">
+		<thead><tr><th>${__("Team")}</th>`;
+	cols.forEach((c) => {
+		const [part, type] = c.split("|");
+		html += `<th class="text-center">${esc(type)}<div class="small text-muted">${esc(part || __("Garment"))}</div></th>`;
+	});
+	html += "</tr></thead><tbody>";
+	teams.forEach((team) => {
+		html += `<tr><td style="vertical-align:middle"><b>${esc(team || __("All Teams"))}</b></td>`;
+		cols.forEach((c) => {
+			const r = cell[team + "#" + c];
+			if (!r) {
+				html += `<td class="text-center text-muted" style="vertical-align:middle">-</td>`;
+			} else if (r.artwork) {
+				const img = r.image ? `<img src="${esc(r.image)}" style="max-height:60px;max-width:130px;display:block;margin:0 auto 4px">` : "";
+				html += `<td class="text-center plm-art-cell" data-row="${esc(r.name)}" style="cursor:pointer" title="${__("Click to change or remove")}">${img}<div class="small">${esc(r.artwork_process || "")}${
+					r.placement ? " · " + esc(r.placement) : ""
+				}</div></td>`;
+			} else {
+				html += `<td class="text-center" style="vertical-align:middle;color:var(--red-600)">${__("Not found")}<br>
+					<button class="btn btn-xs btn-default plm-new-art" data-team="${esc(team)}" data-type="${esc(r.artwork_type || "")}">${__(
+					"Add"
+				)}</button></td>`;
+			}
+		});
+		html += "</tr>";
+	});
+	html += "</tbody></table></div>";
+	field.$wrapper.html(html);
+	field.$wrapper.find(".plm-art-cell").on("click", function () {
+		const row = (frm.doc.artworks || []).find((x) => x.name === this.dataset.row);
+		if (row && frm.doc.docstatus === 0) artwork_cell_dialog(frm, row);
+	});
+	field.$wrapper.find(".plm-new-art").on("click", function () {
+		quick_artwork_dialog(frm, this.dataset.team || "", this.dataset.type);
+	});
+}
+
+
+// Add a missing artwork from the PLM in a pop-up, without leaving the page.
+function quick_artwork_dialog(frm, team, artwork_type) {
+	const teams = [...new Set((frm.doc.quantities || []).map((q) => q.team).filter(Boolean))];
+	const common = ["Hologram", "Label", "Hang Tag"].includes(artwork_type);
+	const fields = [
+		{ fieldtype: "Data", fieldname: "artwork_type", label: __("Artwork Type"), default: artwork_type, read_only: 1 },
+		{
+			fieldtype: "Select",
+			fieldname: "artwork_process",
+			label: __("Process"),
+			options: "\nEmbroidery\nApplique Embroidery\nHeat Transfer\nPrinting\nSticker\nSewn Label\nOther",
+		},
+		{ fieldtype: "Data", fieldname: "size", label: __("Size"), description: __("e.g. 8 x 4 cm") },
+		{ fieldtype: "Column Break" },
+		{
+			fieldtype: "Attach Image",
+			fieldname: "image",
+			label: __("Image"),
+			reqd: 1,
+			description: __("Copy a screenshot or a picture from Excel and press Ctrl + V."),
+		},
+	];
+	if (teams.length) {
+		fields.push(
+			{ fieldtype: "Section Break", label: __("Use for Teams") },
+			{
+				fieldtype: "MultiCheck",
+				fieldname: "teams",
+				columns: 3,
+				description: __("One team: the artwork is that team's own. More teams: one common artwork for all of them."),
+				options: teams.map((t) => ({ label: t, value: t, checked: common || t === team ? 1 : 0 })),
+			}
+		);
+	}
+	const d = new frappe.ui.Dialog({
+		title: __("Add Artwork"),
+		fields,
+		primary_action_label: __("Save"),
+		primary_action(values) {
+			const chosen = teams.length ? values.teams || [] : [];
+			if (teams.length && !chosen.length) {
+				frappe.msgprint(__("Tick at least one team."));
+				return;
+			}
+			frappe.db
+				.insert({
+					doctype: "Artwork",
+					team: chosen.length === 1 ? chosen[0] : null,
+					artwork_type: values.artwork_type,
+					artwork_process: values.artwork_process || null,
+					size: values.size || null,
+					image: values.image,
+				})
+				.then((doc) => {
+					(frm.doc.artworks || []).forEach((r) => {
+						if (r.artwork_type !== doc.artwork_type) return;
+						const take = teams.length ? chosen.includes(r.team) : !r.artwork;
+						if (!take) return;
+						frappe.model.set_value(r.doctype, r.name, "artwork", doc.name);
+						frappe.model.set_value(r.doctype, r.name, "image", doc.image);
+						frappe.model.set_value(r.doctype, r.name, "artwork_process", doc.artwork_process);
+					});
+					d.hide();
+					render_artwork(frm);
+					frappe.show_alert({ message: __("Artwork {0} added", [doc.artwork_name || doc.name]), indicator: "green" });
+					frm.save();
+				});
+		},
+	});
+	d.show();
+	$(document)
+		.off("paste.plm_artwork")
+		.on("paste.plm_artwork", (e) => plm_paste_into_dialog(e, d));
+	d.onhide = () => $(document).off("paste.plm_artwork");
+}
+
+function plm_paste_into_dialog(e, d) {
+	if (e.isDefaultPrevented && e.isDefaultPrevented()) return;
+	const data = (e.originalEvent || e).clipboardData;
+	const image = data && plm_clipboard_image(data);
+	if (!image) return;
+	e.preventDefault();
+	const ext = (image.type.split("/")[1] || "png").replace("jpeg", "jpg").replace("svg+xml", "svg");
+	const name =
+		[d.get_value("team") || "All Teams", d.get_value("artwork_type") || "Artwork", Date.now()]
+			.join("-")
+			.replace(/[^\w-]+/g, "_") +
+		"." +
+		ext;
+	const file = new File([image], name, { type: image.type });
+	if (!plm_upload_area()) d.fields_dict.image.on_attach_click();
+	plm_drop_into_upload_box(file, 0);
+}
+
+function plm_clipboard_image(data) {
+	const file = [...(data.files || [])].find((f) => f.type && f.type.startsWith("image/"));
+	if (file) return file;
+	const item = [...(data.items || [])].find((i) => i.kind === "file" && i.type && i.type.startsWith("image/"));
+	if (item) return item.getAsFile();
+	const html = data.getData("text/html") || "";
+	const match = html.match(/<img[^>]+src=["'](data:image\/[^"']+)["']/i);
+	if (!match) return null;
+	const [head, body] = match[1].split(",");
+	const type = (head.match(/data:([^;]+)/) || [])[1] || "image/png";
+	const bytes = head.includes("base64") ? atob(body) : decodeURIComponent(body);
+	const array = new Uint8Array(bytes.length);
+	for (let i = 0; i < bytes.length; i++) array[i] = bytes.charCodeAt(i);
+	return new Blob([array], { type });
+}
+
+function plm_upload_area() {
+	return $(".modal.show .file-upload-area:visible").get(0);
+}
+
+function plm_drop_into_upload_box(file, tries) {
+	const area = plm_upload_area();
+	if (!area) {
+		if (tries < 20) setTimeout(() => plm_drop_into_upload_box(file, tries + 1), 100);
+		else frappe.msgprint(__("Open the Upload box and press Ctrl + V again."));
+		return;
+	}
+	const transfer = new DataTransfer();
+	transfer.items.add(file);
+	area.dispatchEvent(new DragEvent("drop", { dataTransfer: transfer, bubbles: true, cancelable: true }));
+}
+
+
+// Click on an artwork in the grid: change it, or remove it from this team.
+function artwork_cell_dialog(frm, row) {
+	const esc = frappe.utils.escape_html;
+	const preview = row.image
+		? `<div class="text-center" style="margin-bottom:10px"><img src="${esc(row.image)}" style="max-height:120px;max-width:100%"></div>`
+		: "";
+	const d = new frappe.ui.Dialog({
+		title: [row.team || __("All Teams"), row.artwork_type, row.part || __("Garment")].join(" · "),
+		fields: [
+			{ fieldtype: "HTML", fieldname: "preview", options: preview },
+			{
+				fieldtype: "Link",
+				fieldname: "artwork",
+				label: __("Change to"),
+				options: "Artwork",
+				default: row.artwork,
+				get_query: () => ({ filters: { artwork_type: row.artwork_type, disabled: 0 } }),
+			},
+		],
+		primary_action_label: __("Update"),
+		primary_action(values) {
+			d.hide();
+			if (!values.artwork || values.artwork === row.artwork) return;
+			frappe.model.set_value(row.doctype, row.name, "artwork", values.artwork).then(() => frm.save());
+		},
+		secondary_action_label: __("Remove from this team"),
+		secondary_action() {
+			d.hide();
+			frappe.model.clear_doc(row.doctype, row.name);
+			frm.refresh_field("artworks");
+			render_artwork(frm);
+			frm.save();
+		},
+	});
+	d.show();
+}
+
+
+// Create SKUs / Create BOMs run in the background; the page refreshes when the job is done.
+function run_plm_job(frm, action) {
+	const start = () =>
+		frappe
+			.call({
+				method: "nexo_production.nexo_production.doctype.plm.plm.start_plm_job",
+				args: { plm: frm.doc.name, action },
+			})
+			.then((r) => {
+				frm.dashboard.set_headline_alert(__("SKUs and BOMs are being made in the background..."), "blue");
+				frappe.show_alert({ message: r.message, indicator: "blue" }, 7);
+			});
+	if (frm.is_dirty()) frm.save().then(start);
+	else start();
+}
+
+if (!window.plm_job_listener) {
+	window.plm_job_listener = true;
+	frappe.realtime.on("plm_job", (data) => {
+		frappe.show_alert({ message: data.message, indicator: data.ok ? "green" : "red" }, 10);
+		if (!data.ok) frappe.msgprint({ title: __("SKUs and BOMs"), message: data.message, indicator: "red" });
+		const frm = window.cur_frm;
+		if (frm && frm.doctype === "PLM" && frm.doc.name === data.plm) {
+			frm.dashboard.clear_headline();
+			frm.reload_doc();
+		}
 	});
 }

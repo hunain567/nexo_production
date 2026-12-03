@@ -5,7 +5,7 @@
  "custom": 0,
  "engine": "InnoDB",
  "creation": "2026-10-15 00:00:00",
- "modified": "2026-10-15 05:40:00",
+ "modified": "2026-10-16 10:30:00",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "fields": [
@@ -35,8 +35,8 @@
    "fieldtype": "Link",
    "label": "Dress Category",
    "options": "Dress Category",
-   "in_list_view": 1,
    "reqd": 1,
+   "in_list_view": 1,
    "in_standard_filter": 1
   },
   {
@@ -55,6 +55,13 @@
    "label": "Image"
   },
   {
+   "fieldname": "image_view",
+   "fieldtype": "Image",
+   "label": "Image Preview",
+   "options": "image",
+   "depends_on": "eval:doc.image"
+  },
+  {
    "fieldname": "description",
    "fieldtype": "Text Editor",
    "label": "Description"
@@ -64,6 +71,72 @@
    "fieldtype": "Check",
    "label": "Disabled",
    "default": "0"
+  },
+  {
+   "fieldname": "production_data_tab",
+   "fieldtype": "Tab Break",
+   "label": "Production Data"
+  },
+  {
+   "fieldname": "route",
+   "fieldtype": "Link",
+   "label": "Route",
+   "options": "Route"
+  },
+  {
+   "fieldname": "section_parts",
+   "fieldtype": "Section Break",
+   "label": "Parts"
+  },
+  {
+   "fieldname": "parts",
+   "fieldtype": "Table",
+   "label": "Parts",
+   "options": "PLM Part"
+  },
+  {
+   "fieldname": "section_markers",
+   "fieldtype": "Section Break",
+   "label": "Markers"
+  },
+  {
+   "fieldname": "markers",
+   "fieldtype": "Table",
+   "label": "Markers",
+   "options": "PLM Marker"
+  },
+  {
+   "fieldname": "section_marker_colors",
+   "fieldtype": "Section Break",
+   "label": "Marker Colors"
+  },
+  {
+   "fieldname": "marker_colors",
+   "fieldtype": "Table",
+   "label": "Marker Colors",
+   "options": "PLM Marker Color"
+  },
+  {
+   "fieldname": "accessories_tab",
+   "fieldtype": "Tab Break",
+   "label": "Accessories"
+  },
+  {
+   "fieldname": "accessories",
+   "fieldtype": "Table",
+   "label": "Accessories",
+   "options": "PLM Accessory"
+  },
+  {
+   "fieldname": "packing_tab",
+   "fieldtype": "Tab Break",
+   "label": "Packing"
+  },
+  {
+   "fieldname": "packing_items",
+   "fieldtype": "Table",
+   "label": "Packing Items",
+   "options": "PLM Packing Item"
   }
  ],
  "field_order": [
@@ -74,8 +147,21 @@
   "gender",
   "column_break_1",
   "image",
+  "image_view",
   "description",
-  "disabled"
+  "disabled",
+  "production_data_tab",
+  "route",
+  "section_parts",
+  "parts",
+  "section_markers",
+  "markers",
+  "section_marker_colors",
+  "marker_colors",
+  "accessories_tab",
+  "accessories",
+  "packing_tab",
+  "packing_items"
  ],
  "sort_field": "modified",
  "sort_order": "DESC",
