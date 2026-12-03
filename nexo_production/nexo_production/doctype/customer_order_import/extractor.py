@@ -285,6 +285,16 @@ def first_number(value):
 	return float(match.group()) if match else None
 
 
+def last_number(value):
+	"""140 from '130-140g'; the same as first_number when only one number is given."""
+	if value is None:
+		return None
+	if isinstance(value, (int, float)):
+		return value
+	numbers = re.findall(r"\d+(?:\.\d+)?", str(value).replace(",", ""))
+	return float(numbers[1]) if len(numbers) > 1 else first_number(value)
+
+
 def is_total_row(row):
 	first = next((v for v in row if isinstance(v, str)), "")
 	return normalize(first) in TOTAL_WORDS or normalize(first).startswith("total ")
@@ -380,6 +390,7 @@ def extract_sheet(sheet, header_row, columns, defaults=None):
 				"style_code": base["style_code"],
 				"excel_description": str(fabric),
 				"gsm": first_number(values.get("gsm")),
+				"gsm_to": last_number(values.get("gsm")),
 				"width": none_or_str(values.get("width")),
 				"composition": none_or_str(values.get("composition")),
 				"color_text": base["color_text"],

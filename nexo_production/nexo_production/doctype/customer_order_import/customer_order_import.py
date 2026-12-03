@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 
 import frappe
@@ -7,6 +8,7 @@ from frappe.model.document import Document
 from frappe.utils import cint, flt, getdate
 
 from .excel_reader import ExcelReadError, read_workbook
+from .matcher import DEFAULT_THRESHOLD, match_material, match_name
 from .extractor import (
 	COLUMN_TARGETS,
 	detect_columns,
@@ -37,7 +39,19 @@ CLOSED_STATUSES = ("Cancelled",)
 class CustomerOrderImport(Document):
 	def validate(self):
 		self.validate_file()
+		self.set_material_status()
 		self.total_qty = sum(cint(row.qty) for row in self.items)
+
+	def set_material_status(self):
+		"""An item picked or changed by the user is Confirmed; a cleared one goes back to the suggestions."""
+		before = self.get_doc_before_save()
+		old = {row.name: row.item for row in before.materials} if before else {}
+		for row in self.materials:
+			changed = row.name in old and old[row.name] != row.item
+			if row.item and (changed or row.match_status not in ("Exact", "Alias", "Confirmed")):
+				row.match_status = "Confirmed"
+			elif not row.item and row.match_status in ("Exact", "Alias", "Confirmed"):
+				row.match_status = "Suggested" if json.loads(row.suggestions or "[]") else "Missing"
 
 	def validate_file(self):
 		if not self.import_file:
@@ -129,7 +143,7 @@ class CustomerOrderImport(Document):
 					},
 				)
 		self.extract_rows(sheets)
-		self.status = "Extracted"
+		self.status = "Matched"
 		self.save()
 		return self.summary()
 
@@ -140,7 +154,7 @@ class CustomerOrderImport(Document):
 		if not self.sheets:
 			frappe.throw(_("Click Analyze File first."))
 		self.extract_rows(self.read_sheets())
-		self.status = "Extracted"
+		self.status = "Matched"
 		self.save()
 		return self.summary()
 
@@ -250,7 +264,6 @@ class CustomerOrderImport(Document):
 
 	def extract_rows(self, sheets):
 		by_name = {s["name"]: s for s in sheets}
-		lookups = master_lookups()
 		mappings = {}
 		for row in self.mappings:
 			mappings.setdefault(row.sheet_name, []).append(row)
@@ -318,7 +331,7 @@ class CustomerOrderImport(Document):
 			if len(warnings) > 50:
 				break
 
-		warnings += self.set_items(items, lookups)
+		warnings += self.set_items(items)
 		self.set_materials(materials)
 		unmapped = collapse_repeats(unmapped)
 		if len(unmapped) > MAX_UNMAPPED_ROWS:
@@ -330,28 +343,23 @@ class CustomerOrderImport(Document):
 		for row in unmapped:
 			self.append("unmapped", row)
 
+		warnings += self.match_records()
 		warnings += self.duplicate_warnings()
 		if not items:
 			warnings.append(_("No order rows were read. Check the Header Row and Column Mapping in the Sheets tab."))
 		self.warnings = "\n".join(dict.fromkeys(warnings))
 
-	def set_items(self, items, lookups):
+	def set_items(self, items, lookups=None):
+		"""Order rows of the file. Links the user set on a row before (same sheet, row and size) are kept."""
 		warnings = []
-		default_color = frappe.db.get_value("Customer Order Import Template", self.template, "default_color") if self.template else None
+		kept = {
+			(row.sheet, cint(row.row_no), row.size_text or ""): {f: row.get(f) for f in ("style", "team", "color", "size")}
+			for row in self.items
+		}
 		self.set("items", [])
 		for row in items:
-			self.append(
-				"items",
-				{
-					**row,
-					"qty": cint(row["qty"]),
-					"style": lookups["Style"].get((row.get("style_code") or "").lower()),
-					"team": lookups["Team"].get((row.get("team_text") or "").lower()),
-					"color": lookups["Color"].get((row.get("color_text") or "").lower())
-					or (default_color if not row.get("color_text") else None),
-					"size": lookups["Size"].get((row.get("size_text") or "").lower()),
-				},
-			)
+			links = kept.get((row["sheet"], cint(row["row_no"]), row.get("size_text") or ""), {})
+			self.append("items", {**row, **links, "qty": cint(row["qty"])})
 			if flt(row["qty"]) != cint(row["qty"]):
 				warnings.append(
 					_("Sheet {0}, row {1}: Qty {2} is not a whole number and was cut to {3}.").format(
@@ -359,6 +367,100 @@ class CustomerOrderImport(Document):
 					)
 				)
 		return warnings
+
+	# ------------------------------------------------------------------ matching
+
+	@frappe.whitelist()
+	def match(self):
+		"""Match the rows and materials again, e.g. after new Items, Teams or aliases were added."""
+		self.check_permission("write")
+		if not self.items and not self.materials:
+			frappe.throw(_("Click Analyze File first."))
+		self.extract_rows(self.read_sheets())
+		self.status = "Matched"
+		self.save()
+		return self.summary()
+
+	def match_records(self):
+		"""Link Style, Team, Color and Size of every row, and find the Item of every fabric and accessory.
+		Only exact matches and saved aliases are filled in; close items are kept as suggestions."""
+		aliases = load_aliases(self.customer)
+		names = {doctype: active_names(doctype) for doctype in ("Style", "Team", "Color", "Size")}
+		default_color = (
+			frappe.db.get_value("Customer Order Import Template", self.template, "default_color") if self.template else None
+		)
+		fields = (("style", "style_code", "Style"), ("team", "team_text", "Team"), ("color", "color_text", "Color"), ("size", "size_text", "Size"))
+		names_set = {doctype: set(values) for doctype, values in names.items()}
+		for row in self.items:
+			for field, text_field, doctype in fields:
+				if row.get(field) and row.get(field) in names_set[doctype]:
+					continue
+				row.set(field, match_name(row.get(text_field), names[doctype], aliases.get(doctype))[0])
+			if not row.color and not row.color_text and default_color:
+				row.color = default_color
+
+		threshold = cint(frappe.db.get_single_value("Customer Order Import Settings", "match_threshold")) or DEFAULT_THRESHOLD
+		candidates = {"Fabric": candidate_items("Fabric"), "Accessory": candidate_items("Accessory")}
+		for row in self.materials:
+			if row.item and row.match_status == "Confirmed":
+				continue
+			result = match_material(
+				{
+					"material_type": row.material_type,
+					"excel_description": row.excel_description,
+					"gsm_range": (flt(row.gsm), flt(row.gsm_to) or flt(row.gsm)) if row.gsm else None,
+					"width": row.width,
+					"composition": row.composition,
+				},
+				candidates[row.material_type],
+				aliases.get("Item"),
+				threshold,
+			)
+			row.match_status = result["status"]
+			row.confidence = result["confidence"]
+			row.item = result["item"]
+			row.suggestions = json.dumps(result["suggestions"])
+		return self.match_warnings()
+
+	def match_warnings(self):
+		warnings = []
+		for field, text_field, label in (
+			("style", "style_code", _("Styles")),
+			("team", "team_text", _("Teams")),
+			("color", "color_text", _("Colors")),
+			("size", "size_text", _("Sizes")),
+		):
+			missing = sorted({row.get(text_field) or _("(empty)") for row in self.items if not row.get(field)})
+			if missing:
+				warnings.append(
+					_("{0} not found ({1}): {2}").format(
+						label, len(missing), ", ".join(missing[:10]) + (" ..." if len(missing) > 10 else "")
+					)
+				)
+		review = [row for row in self.materials if row.match_status in ("Suggested", "Ambiguous", "Missing")]
+		if review:
+			warnings.append(
+				_("{0} fabrics and accessories need an Item. Select them in the Materials tab and click Choose Item.").format(
+					len(review)
+				)
+			)
+		return warnings
+
+	@frappe.whitelist()
+	def remember_matches(self):
+		"""Save the matches the user chose as aliases, so the same text in the next file is matched at once."""
+		self.check_permission("write")
+		made = 0
+		for row in self.materials:
+			if row.item and row.match_status == "Confirmed":
+				made += save_alias("Item", row.excel_description, row.item, self.customer)
+		for row in self.items:
+			for field, text_field, doctype in (("style", "style_code", "Style"), ("team", "team_text", "Team"), ("color", "color_text", "Color"), ("size", "size_text", "Size")):
+				text, link = row.get(text_field), row.get(field)
+				if text and link and normalize(text) != normalize(link):
+					made += save_alias(doctype, text, link, self.customer)
+		frappe.msgprint(_("{0} matches saved for the next files.").format(made), indicator="green", alert=True)
+		return made
 
 	def set_materials(self, materials):
 		"""Keep the item already chosen for a material when the file is read again."""
@@ -494,6 +596,72 @@ def merge_saved(general, specific):
 	return out
 
 
+def active_names(doctype):
+	filters = {"disabled": 0} if frappe.get_meta(doctype).has_field("disabled") else {}
+	return frappe.get_all(doctype, filters=filters, pluck="name")
+
+
+def load_aliases(customer=None):
+	"""{alias_for: {normalized text: link}}; an alias for this customer wins over a general one."""
+	out = {}
+	filters = [{"customer": ["is", "not set"]}]
+	if customer:
+		filters.append({"customer": customer})
+	for f in filters:
+		for row in frappe.get_all(
+			"Customer Order Import Alias", filters=f, fields=["alias_for", "normalized_text", "link_name"]
+		):
+			out.setdefault(row.alias_for, {})[row.normalized_text] = row.link_name
+	return out
+
+
+def save_alias(alias_for, text, link, customer=None):
+	key = normalize(text)
+	if not key or frappe.db.exists(
+		"Customer Order Import Alias",
+		{"alias_for": alias_for, "normalized_text": key, "customer": customer or ("is", "not set")},
+	):
+		return 0
+	frappe.get_doc(
+		{"doctype": "Customer Order Import Alias", "alias_for": alias_for, "text_in_file": text[:140], "link_name": link, "customer": customer}
+	).insert()
+	return 1
+
+
+DEFAULT_GROUPS = {"Fabric": ["Fabric"], "Accessory": ["Accessories", "Packing Material"]}
+
+
+@frappe.whitelist()
+def match_item_groups(material_type):
+	"""Item Groups (with their sub-groups) a fabric or accessory is matched in, from Customer Order Import Settings."""
+	field = "fabric_item_groups" if material_type == "Fabric" else "accessory_item_groups"
+	groups = frappe.get_all(
+		"Customer Order Import Item Group",
+		filters={"parent": "Customer Order Import Settings", "parentfield": field},
+		pluck="item_group",
+	) or [g for g in DEFAULT_GROUPS.get(material_type, []) if frappe.db.exists("Item Group", g)]
+	out = []
+	for group in groups:
+		out.append(group)
+		out += frappe.db.get_descendants("Item Group", group) or []
+	return list(dict.fromkeys(out))
+
+
+def candidate_items(material_type):
+	groups = match_item_groups(material_type)
+	if not groups:
+		return []
+	meta = frappe.get_meta("Item")
+	fields = ["name as item_code", "item_name", "description", "stock_uom"]
+	fields += [f for f in ("gsm", "fabric_width", "composition") if meta.has_field(f)]
+	items = frappe.get_all(
+		"Item", filters={"disabled": 0, "has_variants": 0, "item_group": ["in", groups]}, fields=fields
+	)
+	for item in items:
+		item["description"] = frappe.utils.strip_html(item.get("description") or "")[:300]
+	return items
+
+
 def column_index(letters):
 	"""A -> 0, Z -> 25, AA -> 26."""
 	index = 0
@@ -516,18 +684,10 @@ def find_customer(text):
 	return None
 
 
-def master_lookups():
-	"""{doctype: {lower-case name: name}} for the masters an order row links to."""
-	out = {}
-	for doctype in ("Style", "Team", "Color", "Size"):
-		out[doctype] = {name.lower(): name for name in frappe.get_all(doctype, pluck="name")}
-	return out
-
-
 @frappe.whitelist()
 def run_action(name, action):
 	"""Analyze or extract; a large file is read in a background job."""
-	if action not in ("analyze", "extract"):
+	if action not in ("analyze", "extract", "match"):
 		frappe.throw(_("Unknown action."))
 	doc = frappe.get_doc("Customer Order Import", name)
 	doc.check_permission("write")

@@ -5,7 +5,7 @@
  "custom": 0,
  "engine": "InnoDB",
  "creation": "2026-12-03 21:00:00",
- "modified": "2026-12-03 21:00:00",
+ "modified": "2026-12-03 23:00:00",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "fields": [
@@ -50,6 +50,12 @@
    "fieldname": "gsm",
    "fieldtype": "Float",
    "label": "GSM"
+  },
+  {
+   "fieldname": "gsm_to",
+   "fieldtype": "Float",
+   "label": "GSM To",
+   "description": "Upper end when the file gives a range, e.g. 130-140."
   },
   {
    "fieldname": "width",
@@ -131,6 +137,7 @@
   "source",
   "column_break_spec",
   "gsm",
+  "gsm_to",
   "width",
   "composition",
   "consumption",

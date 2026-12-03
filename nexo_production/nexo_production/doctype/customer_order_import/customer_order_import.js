@@ -8,8 +8,27 @@ frappe.ui.form.on("Customer Order Import", {
 		});
 	},
 
+	onload(frm) {
+		// The Item of a fabric or accessory is chosen only from its Item Groups.
+		frm.match_groups = {};
+		["Fabric", "Accessory"].forEach((type) =>
+			frappe
+				.call({
+					method: "nexo_production.nexo_production.doctype.customer_order_import.customer_order_import.match_item_groups",
+					args: { material_type: type },
+				})
+				.then((r) => (frm.match_groups[type] = r.message || []))
+		);
+		frm.set_query("item", "materials", (doc, cdt, cdn) => {
+			const row = locals[cdt][cdn];
+			const groups = (frm.match_groups || {})[row.material_type] || [];
+			return { filters: Object.assign({ disabled: 0, has_variants: 0 }, groups.length ? { item_group: ["in", groups] } : {}) };
+		});
+	},
+
 	refresh(frm) {
 		show_warnings(frm);
+		frm.fields_dict.materials.grid.add_custom_button(__("Choose Item"), () => choose_item(frm));
 		if (frm.is_new() || !frm.doc.import_file) return;
 		if (["Generating", "Completed", "Cancelled"].includes(frm.doc.status)) return;
 
@@ -28,7 +47,12 @@ frappe.ui.form.on("Customer Order Import", {
 		}
 
 		frm.add_custom_button(__("Read Again"), () => run(frm, "extract"), __("Actions"));
+		frm.add_custom_button(__("Match Again"), () => run(frm, "match"), __("Actions"));
 		frm.add_custom_button(__("Save Mapping as Template"), () => save_template(frm), __("Actions"));
+		frm.add_custom_button(__("Remember My Matches"), () => {
+			const go = () => frm.call({ method: "remember_matches", doc: frm.doc }).then(() => frm.reload_doc());
+			return frm.is_dirty() ? frm.save().then(go) : go();
+		}, __("Actions"));
 	},
 
 	after_save(frm) {
@@ -100,4 +124,78 @@ function show_warnings(frm) {
 		__("{0} warnings. See the Warnings section on the Details tab.", [warnings.length]),
 		duplicate ? "red" : "orange"
 	);
+}
+
+const REVIEW = ["Suggested", "Ambiguous", "Missing"];
+
+function choose_item(frm) {
+	// The selected row, else the first one that still needs an Item.
+	const selected = frm.fields_dict.materials.grid.get_selected_children();
+	const row = selected[0] || (frm.doc.materials || []).find((r) => !r.item || REVIEW.includes(r.match_status));
+	if (!row) {
+		frappe.show_alert({ message: __("Every fabric and accessory has an Item."), indicator: "green" });
+		return;
+	}
+	const suggestions = JSON.parse(row.suggestions || "[]");
+	const specs = [
+		row.gsm ? __("GSM {0}", [row.gsm_to && row.gsm_to != row.gsm ? row.gsm + "-" + row.gsm_to : row.gsm]) : "",
+		row.width ? __("Width {0}", [row.width]) : "",
+		row.composition || "",
+		row.color_text ? __("Color {0}", [row.color_text]) : "",
+	].filter(Boolean);
+
+	let options = suggestions
+		.map(
+			(s, i) => `<tr>
+				<td><input type="radio" name="suggestion" value="${frappe.utils.escape_html(s.item_code)}" ${i === 0 ? "checked" : ""}></td>
+				<td><b>${frappe.utils.escape_html(s.item_code)}</b><br><span class="text-muted">${frappe.utils.escape_html(s.item_name || "")}</span></td>
+				<td class="text-right">${s.score}%</td>
+				<td class="text-muted small">${frappe.utils.escape_html((s.reasons || []).join(", "))}</td>
+			</tr>`
+		)
+		.join("");
+	const table = suggestions.length
+		? `<table class="table table-bordered table-sm">
+				<thead><tr><th></th><th>${__("Item")}</th><th class="text-right">${__("Score")}</th><th>${__("Why")}</th></tr></thead>
+				<tbody>${options}</tbody></table>`
+		: `<p class="text-muted">${__("No close Item was found. Search for one below, or ask for the Item to be created first.")}</p>`;
+
+	const d = new frappe.ui.Dialog({
+		title: __("Choose Item for Row #{0}", [row.idx]),
+		size: "large",
+		fields: [
+			{
+				fieldtype: "HTML",
+				options: `<p><b>${frappe.utils.escape_html(row.excel_description || "")}</b></p>
+					<p class="text-muted">${frappe.utils.escape_html(specs.join(" · "))} · ${__("from")} ${frappe.utils.escape_html(row.source || "")}</p>
+					${table}`,
+			},
+			{
+				fieldtype: "Link",
+				fieldname: "other_item",
+				label: __("Other Item"),
+				options: "Item",
+				description: __("Leave empty to use the item ticked above."),
+				get_query: () => {
+					const groups = (frm.match_groups || {})[row.material_type] || [];
+					return { filters: Object.assign({ disabled: 0, has_variants: 0 }, groups.length ? { item_group: ["in", groups] } : {}) };
+				},
+			},
+		],
+		primary_action_label: __("Use Item"),
+		primary_action(values) {
+			const picked = values.other_item || d.$wrapper.find("input[name=suggestion]:checked").val();
+			if (!picked) {
+				frappe.msgprint(__("Tick a suggested item or search for another one."));
+				return;
+			}
+			frappe.model.set_value(row.doctype, row.name, "item", picked);
+			d.hide();
+			frm.save().then(() => {
+				const next = (frm.doc.materials || []).find((r) => !r.item || REVIEW.includes(r.match_status));
+				if (next) frappe.show_alert({ message: __("Next: Row #{0} needs an Item.", [next.idx]), indicator: "orange" });
+			});
+		},
+	});
+	d.show();
 }

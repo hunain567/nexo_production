@@ -1,0 +1,105 @@
+{
+ "doctype": "DocType",
+ "name": "Customer Order Import Settings",
+ "module": "Nexo Production",
+ "custom": 0,
+ "engine": "InnoDB",
+ "creation": "2026-12-03 21:00:00",
+ "modified": "2026-12-03 23:00:00",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "issingle": 1,
+ "fields": [
+  {
+   "fieldname": "section_break_groups",
+   "fieldtype": "Section Break",
+   "label": "Matching",
+   "description": "Fabrics and accessories read from a file are only matched to Items in these Item Groups (and their sub-groups)."
+  },
+  {
+   "fieldname": "fabric_item_groups",
+   "fieldtype": "Table MultiSelect",
+   "label": "Fabric Item Groups",
+   "options": "Customer Order Import Item Group",
+   "description": "Left empty: Fabric."
+  },
+  {
+   "fieldname": "accessory_item_groups",
+   "fieldtype": "Table MultiSelect",
+   "label": "Accessory Item Groups",
+   "options": "Customer Order Import Item Group",
+   "description": "Left empty: Accessories and Packing Material."
+  },
+  {
+   "fieldname": "column_break_threshold",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "match_threshold",
+   "fieldtype": "Int",
+   "label": "Minimum Match Score",
+   "default": "60",
+   "description": "Items scoring below this (0-100) are not suggested."
+  }
+ ],
+ "field_order": [
+  "section_break_groups",
+  "fabric_item_groups",
+  "accessory_item_groups",
+  "column_break_threshold",
+  "match_threshold"
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Sales Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Sales User",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 0,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Manufacturing User",
+   "read": 1,
+   "write": 0,
+   "create": 0,
+   "delete": 0,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 0,
+   "share": 0
+  }
+ ]
+}
