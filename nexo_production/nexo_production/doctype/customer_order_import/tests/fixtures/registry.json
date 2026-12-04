@@ -1,0 +1,88 @@
+{
+  "about": "Customer purchase orders the import must keep reading correctly. test_customer_files.py checks every entry whose file is present. 'source' says whether the file is the customer's own (real) or rebuilt from screenshots and exported values (rebuilt). Expected values are the customer's figures, checked by hand, unless a note says otherwise.",
+  "fixtures": [
+    {
+      "id": "powertek_40309",
+      "customer": "Powertek Performance Gear",
+      "source": "real",
+      "original_filename": "PO_40309.xlsx",
+      "file": "real/powertek_PO_40309.xlsx",
+      "how_made": "Customer file, pictures removed (values, merged cells and sheets kept) with the command in fixtures/README.md.",
+      "header_row": 14,
+      "template_letters": {"A": "colorway", "B": "team", "E": "size_qty:S/M", "G": "size_qty:L/XL", "I": "size_qty:2XL", "other": "ignore"},
+      "summary_sheets": ["Total team"],
+      "expected": {
+        "sheets": 29,
+        "customer_po_number_first_sheet": "40309",
+        "order_rows": 96,
+        "total_qty": 1008,
+        "size_columns": ["S/M", "L/XL", "2XL"],
+        "qty_by_size": {"S/M": 791, "L/XL": 214, "2XL": 3},
+        "repeated_rows": 0
+      },
+      "peculiarities": [
+        "One sheet per team group plus a 'Total team' sheet that repeats them (must be left out).",
+        "Each sheet has its own sub-PO (40309-1, 40309-2 ...) in the same cell.",
+        "Sizes are pairs: S/M and L/XL.",
+        "Read with the customer's template (columns by letter, header on row 14)."
+      ]
+    },
+    {
+      "id": "kappa_AE45323",
+      "customer": "Kappa (KAPPA AUSTRALIA)",
+      "source": "rebuilt",
+      "original_filename": "AE45323.xlsx",
+      "file": "rebuilt/kappa_AE45323.json",
+      "how_made": "Rebuilt from the user's screenshot and the import's exported values. Not the customer's file.",
+      "header_row": 14,
+      "expected": {
+        "customer_po_number": "AE45323",
+        "order_date": "2025-11-08",
+        "customer_text": "KAPPA",
+        "styles": ["341863W-SUB"],
+        "order_rows": 6,
+        "total_qty": 495,
+        "size_columns": ["XS", "S", "M", "L", "XL", "2XL"],
+        "qty_by_size": {"XS": 60, "S": 120, "M": 150, "L": 130, "XL": 30, "2XL": 5},
+        "warnings": []
+      },
+      "peculiarities": [
+        "Each size is a merged header over two columns: PO Qty and Shipped. Only PO Qty is ordered.",
+        "A total row under the table.",
+        "Style parts separated by '//' in the file, read as 341863W-SUB."
+      ]
+    },
+    {
+      "id": "casual_male_E27126A",
+      "customer": "Casual Male (CASUAL MALE++)",
+      "source": "rebuilt",
+      "original_filename": "E27126-A.xlsx",
+      "file": "rebuilt/casual_male_E27126-A.json",
+      "how_made": "Rebuilt from the import's exported JSON (COI-2026-00005). That export left out some quantity cells, so this copy reads 1288 where the customer's file totals 1373.",
+      "header_row": 9,
+      "expected": {
+        "customer_po_number": "2139018",
+        "order_date": "2022-02-24",
+        "ship_date": "2022-07-30",
+        "customer_text": "CASUAL MALE++",
+        "styles_in_file": ["NCAAP2193GEO", "NCAAP2193NOT", "NCAAP2193OHI", "NCAAP2193OKL", "NCAAP2193TEN", "NCAAP2193TEX", "NCAAP2193UKY", "NCAAP2193UNC", "NCAAP2193WIS"],
+        "style_after_team_split": "NCAAP2193",
+        "teams": 9,
+        "size_columns": ["2X", "3X", "4X", "5X", "6X", "2XT", "3XT", "4XT", "5XT"],
+        "file_total": 1373,
+        "total_qty_of_this_copy": 1288,
+        "warning_contains": "the file's total is 1373 but 1288 was read"
+      },
+      "peculiarities": [
+        "Big & Tall sizes (2X-6X, 2XT-5XT).",
+        "PO written inside a cell: 'CM PO# 2139018'.",
+        "Customer and delivery date written beside the table, label spelt 'DELVIERY'.",
+        "The team is the last letters of every style code (GEO = Georgia, UKY = Kentucky)."
+      ]
+    }
+  ],
+  "wanted": [
+    {"customer": "Kappa", "original_filename": "AE45323.xlsx", "why": "replace the rebuilt copy"},
+    {"customer": "Casual Male", "original_filename": "E27126-A.xlsx", "why": "replace the rebuilt copy; expect total 1373"}
+  ]
+}
