@@ -362,3 +362,26 @@ class TestD16MatchAgain(unittest.TestCase):
 
 if __name__ == "__main__":
 	unittest.main()
+
+
+class TestRunnerRules(unittest.TestCase):
+	"""The report must never count a broken test as a known defect."""
+
+	def test_expected_failure_with_a_wrong_exception_is_an_error(self):
+		from .run_tests import CountingResult
+
+		class Sample(unittest.TestCase):
+			@unittest.expectedFailure
+			def test_assertion(self):
+				self.assertEqual(1, 2)
+
+			@unittest.expectedFailure
+			def test_broken(self):
+				raise AttributeError("flags")
+
+		import io
+
+		result = CountingResult(io.StringIO(), True, 0)
+		unittest.defaultTestLoader.loadTestsFromTestCase(Sample).run(result)
+		self.assertEqual([t._testMethodName for t, _ in result.expectedFailures], ["test_assertion"])
+		self.assertEqual([t._testMethodName for t, _ in result.errors], ["test_broken"])

@@ -20,6 +20,11 @@ def _install_frappe_stub():
 	try:
 		import frappe  # noqa: F401  (the real one, on the bench)
 
+		# Outside a site (plain python on the bench) frappe.local has no flags, and every
+		# @frappe.whitelist() method reads frappe.local.flags when it is called. Give it an
+		# empty set; under bench execute the site's own flags are already there and kept.
+		if getattr(frappe.local, "flags", None) is None:
+			frappe.local.flags = frappe._dict()
 		return False
 	except ImportError:
 		pass

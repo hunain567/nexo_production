@@ -42,6 +42,14 @@ class CountingResult(unittest.TextTestResult):
 		super().addSuccess(test)
 		self.passed.append(test)
 
+	def addExpectedFailure(self, test, err):
+		# A known defect must fail on its own assertion. Any other exception means the test
+		# itself is broken, so it is counted as an error and never hidden as a known defect.
+		if issubclass(err[0], AssertionError):
+			super().addExpectedFailure(test, err)
+		else:
+			self.addError(test, err)
+
 
 def load(group):
 	if group == "extended":
