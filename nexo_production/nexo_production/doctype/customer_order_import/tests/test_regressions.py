@@ -6,20 +6,19 @@ unittest reports an 'unexpected success'; the mark is removed then and the test 
 
 An expected failure is NOT working behaviour. run_tests.py counts it apart from the tests that pass.
 
+Fixed in Phase 3 (4 Dec 2026), with the tests of each layout the directive lists: D1, D2, D3, D4 (with the
+template's Read Hidden Rows), D5, D6 and D12 (with the template's Date Order).
+
 Where the fix will add something that does not exist yet (a field, a check), the test names it, so the
 test is the specification for that phase:
-  D4  sheet["hidden_rows"], sheet["hidden_columns"]      (excel_reader)
-  D5  sheet["formulas_without_value"]                    (excel_reader)
   D8  an Error check about the quantities, unless accepted_mismatch_reason is filled
   D9  an Error check when the attached file is not the one analyzed
   D10 item "original_style_code"
-  D12 an ambiguous or unreadable date is left empty and named in the warnings
   D15 Customer Order Import Check fields sheet, cell, expected, actual, action, issue_code
 """
 
 import datetime
 import hashlib
-import io
 import json
 import os
 import tempfile
@@ -28,7 +27,6 @@ import types
 import unittest
 from unittest import mock
 
-import openpyxl
 
 from .. import extractor as ex
 from ..matcher import match_name
@@ -40,19 +38,7 @@ DOCTYPE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__
 
 
 def workbook(rows, merge=None, hidden_rows=(), hidden_columns=()):
-	wb = openpyxl.Workbook()
-	ws = wb.active
-	for row in rows:
-		ws.append(row)
-	for rng in merge or []:
-		ws.merge_cells(rng)
-	for r in hidden_rows:
-		ws.row_dimensions[r].hidden = True
-	for letter in hidden_columns:
-		ws.column_dimensions[letter].hidden = True
-	buf = io.BytesIO()
-	wb.save(buf)
-	return h.read_bytes(buf.getvalue())[0]
+	return h.read_bytes(h.xlsx(rows, merge=merge, hidden_rows=hidden_rows, hidden_columns=hidden_columns))[0]
 
 
 def read(rows, **kwargs):
@@ -63,7 +49,23 @@ def read(rows, **kwargs):
 # ------------------------------------------------------------------ reading the file (D1-D6)
 
 
+def sizes_of(items, **where):
+	"""{size: qty} of the items that match where (e.g. color_text="Black")."""
+	out = {}
+	for i in items:
+		if all(i.get(k) == v for k, v in where.items()):
+			out[i["size_text"]] = out.get(i["size_text"], 0) + i["qty"]
+	return out
+
+
+def target_of(columns, letter):
+	return next(c["target"] for c in columns if c["column"] == letter)
+
+
 class TestD1ShippedBlock(unittest.TestCase):
+	"""Fixed in Phase 3: a size block that comes back in the same header row is a group of its own; the
+	words over or under each group say which is ordered. Only the ordered group is read."""
+
 	ROWS = [
 		[None, None, "ORDERED", None, None, "SHIPPED", None, None],
 		["Style", "Color", "S", "M", "L", "S", "M", "L"],
@@ -71,16 +73,68 @@ class TestD1ShippedBlock(unittest.TestCase):
 		["TRK100", "Navy", 5, 5, 5, 0, 0, 0],
 	]
 
-	@unittest.expectedFailure
 	def test_shipped_qty_is_not_ordered_qty(self):
 		_s, r = read(self.ROWS)
-		self.assertEqual(h.total_qty(r["items"]), 75)  # today 105
+		self.assertEqual(h.total_qty(r["items"]), 75)  # 105 before Phase 3
 
-	@unittest.expectedFailure
 	def test_each_size_read_once(self):
 		_s, r = read(self.ROWS)
 		black_s = [i["qty"] for i in r["items"] if i["color_text"] == "Black" and i["size_text"] == "S"]
 		self.assertEqual(black_s, [10])
+
+	def test_ordered_columns_are_mapped_and_shipped_ignored_with_their_cells(self):
+		_s, r = read(self.ROWS)
+		self.assertEqual([target_of(r["columns"], x) for x in "CDEFGH"], ["size_qty"] * 3 + ["ignore"] * 3)
+		self.assertEqual(sizes_of(r["items"], color_text="Black"), {"S": 10, "M": 20, "L": 30})
+		self.assertEqual(sorted(i["source"] for i in r["items"] if i["color_text"] == "Navy"), ["C4", "D4", "E4"])
+		self.assertEqual(h.must_fix(r["warnings"]), [])
+
+	def test_label_merged_over_each_block(self):
+		rows = [list(x) for x in self.ROWS]
+		_s, r = h.read_xlsx(rows, merge=["C1:E1", "F1:H1"])
+		self.assertEqual(h.total_qty(r["items"]), 75)
+
+	def test_only_the_shipped_block_is_labelled(self):
+		rows = [[None, None, None, None, None, "SHIPPED QTY", None, None]] + [list(x) for x in self.ROWS[1:]]
+		_s, r = read(rows)
+		self.assertEqual(h.total_qty(r["items"]), 75)
+
+	def test_blocks_apart_with_a_total_column_each(self):
+		rows = [
+			[None, None, "ORDER QTY", None, None, None, "DELIVERED", None, None, None],
+			["Style", "Color", "S", "M", "L", "Total", "S", "M", "L", "Total"],
+			["TRK100", "Black", 10, 20, 30, 60, 10, 20, 0, 30],
+			["TRK100", "Navy", 5, 5, 5, 15, 0, 0, 0, 0],
+		]
+		_s, r = read(rows)
+		self.assertEqual(h.total_qty(r["items"]), 75)
+		self.assertEqual({i["source"][0] for i in r["items"]}, {"C", "D", "E"})
+
+	def test_unlabelled_blocks_are_not_chosen_silently(self):
+		rows = [list(x) for x in self.ROWS[1:]]  # no ORDERED / SHIPPED words
+		_s, r = read(rows)
+		issues = h.must_fix(r["warnings"])
+		self.assertEqual(len(issues), 1)
+		self.assertIn("S in C, F", issues[0])
+		self.assertTrue(all(c["confidence"] == 50 for c in r["columns"] if c["target"] == "size_qty"))
+
+	def test_user_sets_the_other_block_to_ignore(self):
+		rows = [list(x) for x in self.ROWS[1:]]
+		sheet = workbook(rows)
+		columns = ex.detect_columns(sheet, 0, ex.size_names([]))
+		for c in columns:
+			if c["column"] in "FGH":
+				c["target"] = "ignore"
+		items, _m, _u, warnings = ex.extract_sheet(sheet, 0, columns)
+		self.assertEqual(h.total_qty(items), 75)
+		self.assertEqual(h.must_fix(warnings), [])
+
+	def test_template_by_header_does_not_read_the_shipped_copy(self):
+		saved = {"headers": {"s": ("size_qty", "S"), "m": ("size_qty", "M"), "l": ("size_qty", "L")}}
+		sheet = workbook(self.ROWS)
+		r = h.read_sheet(sheet, saved=saved)
+		self.assertEqual(h.total_qty(r["items"]), 75)
+		self.assertEqual([c["source"] for c in r["columns"] if c["column"] in "FGH"], ["Detected"] * 3)
 
 	def test_kappa_po_qty_and_shipped_under_one_size_still_works(self):
 		# The layout that already works (PO Qty | Shipped under each merged size) must keep working.
@@ -89,83 +143,404 @@ class TestD1ShippedBlock(unittest.TestCase):
 
 
 class TestD2TwoTables(unittest.TestCase):
+	"""Fixed in Phase 3: a header row that differs from the one above starts a new table with its own
+	columns; the same header again is skipped (a page break), not read as an order row."""
+
 	ROWS = [
 		HEADER, ["TRK100", "Black", 10, 20, 30, 60], [], [],
 		["Style", "Color", "28", "30", "32", "Total"], ["PNT200", "Navy", 7, 8, 9, 24],
 	]
 
-	@unittest.expectedFailure
 	def test_both_tables_read_with_their_own_sizes(self):
 		_s, r = read(self.ROWS)
-		self.assertEqual(h.total_qty(r["items"]), 84)  # today 174
+		self.assertEqual(h.total_qty(r["items"]), 84)  # 174 before Phase 3
 		self.assertEqual({i["size_text"] for i in r["items"] if i["style_code"] == "PNT200"}, {"28", "30", "32"})
 
-	@unittest.expectedFailure
 	def test_second_header_is_not_a_row(self):
+		# Before Phase 3 the second header (row 5) was read as an order row with 28, 30 and 32 pieces.
 		_s, r = read(self.ROWS)
 		self.assertNotIn("Style", {i["style_code"] for i in r["items"]})
-		self.assertFalse([i for i in r["items"] if i["qty"] in (28, 30, 32)])
+		self.assertEqual(sorted({i["row_no"] for i in r["items"]}), [2, 6])
+
+	def test_table_boundaries_and_cells(self):
+		_s, r = read(self.ROWS)
+		self.assertEqual([(t["name"], t["header"]) for t in r["tables"]], [("PO", 0), ("PO (table 2)", 4)])
+		self.assertEqual(sorted(i["source"] for i in r["tables"][1]["items"]), ["C6", "D6", "E6"])
+		self.assertEqual({i["sheet"] for i in r["tables"][1]["items"]}, {"PO (table 2)"})
+
+	def test_same_header_again_is_one_table(self):
+		rows = [HEADER, ["TRK100", "Black", 10, 20, 30, 60], [], HEADER, ["TRK100", "Navy", 5, 5, 5, 15]]
+		_s, r = read(rows)
+		self.assertNotIn("tables", r)
+		self.assertEqual(h.total_qty(r["items"]), 75)
+		self.assertEqual(sorted({i["row_no"] for i in r["items"]}), [2, 5])
+
+	def test_repeated_number_header_is_not_read_as_quantities(self):
+		header = ["Style", "Color", 28, 30, 32, "Total"]
+		rows = [header, ["PNT200", "Navy", 7, 8, 9, 24], [], [], header, ["PNT200", "Black", 1, 2, 3, 6]]
+		_s, r = read(rows)
+		self.assertEqual(h.total_qty(r["items"]), 30)
+
+	def test_second_table_after_a_page_break_line(self):
+		rows = [HEADER, ["TRK100", "Black", 10, 20, 30, 60], ["Page 1 of 2"], [None, None, None, None, None, None],
+			["Style", "Color", "XS", "XL", "Total"], ["TRK300", "Red", 4, 6, 10]]
+		_s, r = read(rows)
+		self.assertEqual(h.total_qty(r["items"]), 70)
+		self.assertEqual(sizes_of(r["items"], style_code="TRK300"), {"XS": 4, "XL": 6})
+
+	def test_different_column_layouts(self):
+		rows = [HEADER, ["TRK100", "Black", 10, 20, 30, 60], [],
+			["Color", "Description", "Style", "Size", "Qty"], ["White", "Socks", "SK1", "M", 12], ["White", "Socks", "SK1", "L", 8]]
+		_s, r = read(rows)
+		self.assertEqual(h.total_qty(r["items"]), 80)
+		socks = [i for i in r["items"] if i["style_code"] == "SK1"]
+		self.assertEqual({(i["size_text"], i["qty"], i["color_text"]) for i in socks}, {("M", 12, "White"), ("L", 8, "White")})
+
+	def test_single_table_is_not_split(self):
+		_s, r = read([HEADER, ["TRK100", "Black", 10, 20, 30, 60], ["TRK100", "Navy", 5, 5, 5, 15]])
+		self.assertNotIn("tables", r)
+		self.assertEqual(h.total_qty(r["items"]), 75)
+
+	def test_same_rows_in_two_tables_are_reported(self):
+		rows = [HEADER, ["TRK100", "Black", 10, 20, 30, 60], [], ["Style", "Color", "S", "M", "L"], ["TRK100", "Black", 10, 20, 30]]
+		_s, r = read(rows)
+		self.assertEqual(len(r["tables"]), 2)
+		self.assertTrue(ex.repeated_rows(r["items"]))
+
+
+def rows_of(n):
+	return [HEADER] + [[f"ST{i % 7}", "Black", 1, 1, 1, 3] for i in range(n)]
 
 
 class TestD3LongSheet(unittest.TestCase):
-	@unittest.expectedFailure
-	def test_sheet_longer_than_5000_rows_is_read_whole(self):
-		_s, r = read([HEADER] + [[f"ST{i % 7}", "Black", 1, 1, 1, 3] for i in range(6000)])
-		self.assertEqual(h.total_qty(r["items"]), 18000)  # today 14997, without a warning
+	"""Fixed in Phase 3: there is no 5,000-row cut. A sheet past the reading limit (200,000 rows, set by
+	customer_order_import_max_rows in site config) is marked and stops the import."""
 
-	@unittest.expectedFailure
+	def test_sheet_longer_than_5000_rows_is_read_whole(self):
+		_s, r = read(rows_of(6000))
+		self.assertEqual(h.total_qty(r["items"]), 18000)  # 14997 before Phase 3, without a warning
+
 	def test_a_cut_sheet_is_never_silent(self):
-		_s, r = read([HEADER] + [[f"ST{i % 7}", "Black", 1, 1, 1, 3] for i in range(6000)])
-		if h.total_qty(r["items"]) != 18000:
-			self.assertTrue(any("row" in w.lower() and "5000" in w for w in r["warnings"]))
-		else:
-			self.assertEqual(h.total_qty(r["items"]), 18000)
+		_s, r = read(rows_of(6000))
+		self.assertEqual(h.total_qty(r["items"]), 18000)
+		self.assertEqual(h.must_fix(r["warnings"]), [])
+
+	def test_5000_6000_and_10000_rows(self):
+		for n in (5000, 6000, 10000):
+			sheet, r = read(rows_of(n))
+			self.assertEqual(len(sheet["rows"]), n + 1)
+			self.assertFalse(sheet["truncated"])
+			self.assertEqual(h.total_qty(r["items"]), 3 * n)
+			self.assertEqual(sizes_of(r["items"]), {"S": n, "M": n, "L": n})
+			self.assertEqual(r["items"][-1]["source"], f"E{n + 1}")
+
+	def test_empty_rows_at_the_end_are_dropped(self):
+		rows = rows_of(20) + [[None] * 6 for _ in range(3000)] + [[None, None, None, None, None, " "]]
+		sheet, r = read(rows)
+		self.assertEqual(len(sheet["rows"]), 21)
+		self.assertEqual(h.total_qty(r["items"]), 60)
+
+	def test_file_that_says_its_sheet_is_smaller(self):
+		# The <dimension> says A1:F3; the sheet has 31 rows. All of them are read.
+		sheet, r = h.read_xlsx(rows_of(30), dimension="A1:F3")
+		self.assertEqual(len(sheet["rows"]), 31)
+		self.assertEqual(h.total_qty(r["items"]), 90)
+
+	def test_sheet_past_the_limit_stops_the_import(self):
+		sheet, r = h.read_xlsx(rows_of(150), max_rows=100)
+		self.assertTrue(sheet["truncated"])
+		self.assertEqual(len(sheet["rows"]), 100)
+		issues = h.must_fix(r["warnings"])
+		self.assertEqual(len(issues), 1)
+		self.assertIn("past row 100", issues[0])
 
 
 class TestD4Hidden(unittest.TestCase):
+	"""Fixed in Phase 3: rows and quantity columns hidden in Excel are not read unless the template has
+	Read Hidden Rows ticked; their values are listed as unmapped values and named in a warning."""
+
 	ROWS = [HEADER, ["TRK100", "Black", 10, 10, 10, 30], ["TRK100", "Navy", 50, 50, 50, 150], ["TRK100", "Red", 5, 5, 5, 15]]
 
-	@unittest.expectedFailure
 	def test_hidden_row_is_not_read_by_default(self):
 		_s, r = read(self.ROWS, hidden_rows=[3])
-		self.assertEqual(h.total_qty(r["items"]), 45)  # today 195
+		self.assertEqual(h.total_qty(r["items"]), 45)  # 195 before Phase 3
 
-	@unittest.expectedFailure
 	def test_hidden_row_is_reported(self):
-		sheet, _r = read(self.ROWS, hidden_rows=[3])
+		sheet, r = read(self.ROWS, hidden_rows=[3])
 		self.assertEqual(sheet.get("hidden_rows"), [2])
+		self.assertEqual(sheet["row_states"], {2: "hidden"})
+		self.assertTrue(any("rows 3, 150 pieces" in w for w in r["warnings"]))
+		listed = [u for u in r["unmapped"] if u["reason"].startswith("Row hidden in Excel")]
+		self.assertEqual([u["cell"] for u in listed], ["A3", "B3", "C3", "D3", "E3", "F3"])
+		self.assertEqual([u["cell_value"] for u in listed][2:5], ["50", "50", "50"])
 
-	@unittest.expectedFailure
 	def test_hidden_size_column_is_reported(self):
 		sheet, _r = read(self.ROWS, hidden_columns=["E"])
 		self.assertEqual(sheet.get("hidden_columns"), [4])
 
+	def test_hidden_size_column_is_not_read_and_listed(self):
+		_s, r = read(self.ROWS, hidden_columns=["E"])
+		self.assertEqual(sizes_of(r["items"]), {"S": 65, "M": 65})
+		self.assertEqual([u["cell"] for u in r["unmapped"] if u["reason"].startswith("Column hidden")], ["E2", "E3", "E4"])
+		self.assertTrue(any("quantity columns E are hidden" in w for w in r["warnings"]))
+
+	def test_read_hidden_reads_rows_and_columns(self):
+		_s, r = h.read_xlsx(self.ROWS, hidden_rows=[3], hidden_columns=["E"], read_hidden=True)
+		self.assertEqual(h.total_qty(r["items"]), 195)
+		self.assertTrue(any("were read, because the template has Read Hidden Rows ticked" in w for w in r["warnings"]))
+
+	def test_visible_rows_between_hidden_ones(self):
+		rows = self.ROWS + [["TRK100", "Green", 1, 1, 1, 3]]
+		_s, r = read(rows, hidden_rows=[3, 4])  # Navy and Red
+		self.assertEqual({i["color_text"] for i in r["items"]}, {"Black", "Green"})
+		self.assertEqual(h.total_qty(r["items"]), 33)
+
+	def test_hidden_header_row_is_still_the_header(self):
+		_s, r = read(self.ROWS, hidden_rows=[1])
+		self.assertEqual(h.total_qty(r["items"]), 195)
+		self.assertTrue(any("header row 1 is hidden" in w for w in r["warnings"]))
+
+	def test_filtered_and_collapsed_rows_are_told_apart(self):
+		rows = self.ROWS + [["TRK100", "Green", 1, 1, 1, 3]]
+		sheet, r = h.read_xlsx(rows, hidden_rows=[3, 5], outline_rows=[5], auto_filter="A1:F4")
+		self.assertEqual(sheet["row_states"], {2: "filtered", 4: "collapsed"})
+		self.assertEqual(h.total_qty(r["items"]), 45)
+		self.assertTrue(any("(collapsed, filtered)" in w for w in r["warnings"]))
+
+	def test_empty_hidden_row_is_not_reported(self):
+		rows = [HEADER, ["TRK100", "Black", 10, 10, 10, 30], [None] * 6, ["TRK100", "Red", 5, 5, 5, 15]]
+		_s, r = read(rows, hidden_rows=[3])
+		self.assertFalse([w for w in r["warnings"] if "hidden" in w])
+		self.assertEqual(h.total_qty(r["items"]), 45)
+
+	def test_hidden_sheet_is_listed_not_read(self):
+		sheets = h.read_bytes(h.xlsx(self.ROWS, hidden_sheets={"Old": self.ROWS}))
+		self.assertEqual([(s["name"], s["hidden"]) for s in sheets], [("PO", False), ("Old", True)])
+
+
+def template(**values):
+	values.setdefault("date_order", None)
+	values.setdefault("read_hidden_rows", 0)
+	values.setdefault("header_row", 0)
+	values.setdefault("columns", [])
+	values.setdefault("skip_sheets", "")
+	t = types.SimpleNamespace(name="Test layout", customer="CUST-1", **values)
+	t.get = lambda key, default=None: getattr(t, key, default)
+	return t
+
+
+def controller_read(content, template_doc=None, **values):
+	"""A file through the controller's analyze steps (tables, header rows, mapping, extract_rows)."""
+	sheets = h.read_bytes(content)
+	imp = ch.FakeImport(customer="CUST-1", template="Test layout" if template_doc else None, **values)
+	imp.get_template = lambda: template_doc
+	sizes = ex.size_names([])
+	with ch.patched(ch.controller):
+		tables = [t for s in sheets for t in ex.split_tables(s, sizes)]
+		dates = imp.set_document_fields(tables, {t["name"]: t["header_row"] for t in tables})
+		imp.set_dates(dates, template_doc)
+		for t in tables:
+			imp.append("sheets", {"sheet_name": t["name"], "header_row": t["header_row"] + 1 if t["header_row"] is not None else 0, "include": 0 if t.get("hidden") else 1})
+			for col in ex.detect_columns(t, t["header_row"], sizes) if t["header_row"] is not None else []:
+				imp.append("mappings", {"sheet_name": t["name"], "column_letter": col["column"], "header": col["header"],
+					"target": ch.controller.LABEL_BY_TARGET.get(col["target"], ""), "size": col["size"]})
+		imp.extract_rows(sheets)
+		errors = [c["message"] for c in imp.run_checks() if c["level"] == "Error"]
+	return imp, errors
+
+
+class TestD4HiddenSetting(unittest.TestCase):
+	"""The template's Read Hidden Rows, through the controller."""
+
+	ROWS = TestD4Hidden.ROWS
+
+	def qty(self, template_doc):
+		imp, _e = controller_read(h.xlsx(self.ROWS, hidden_rows=[3]), template_doc)
+		return sum(row.qty for row in imp.items), imp
+
+	def test_no_template(self):
+		self.assertEqual(self.qty(None)[0], 45)
+
+	def test_template_setting_off(self):
+		self.assertEqual(self.qty(template(read_hidden_rows=0))[0], 45)
+
+	def test_template_setting_on(self):
+		self.assertEqual(self.qty(template(read_hidden_rows=1))[0], 195)
+
+	def test_template_saved_before_the_setting_existed(self):
+		old = template()
+		del old.read_hidden_rows
+		qty, imp = self.qty(old)
+		self.assertEqual(qty, 45)
+		self.assertEqual([u.cell for u in imp.unmapped if u.reason.startswith("Row hidden")][:1], ["A3"])
+
+	def test_hidden_sheet_is_not_read_and_named(self):
+		imp, _e = controller_read(h.xlsx(self.ROWS, hidden_sheets={"Old": self.ROWS}))
+		self.assertEqual(sum(row.qty for row in imp.items), 195)
+		self.assertIn("Sheet Old is hidden in Excel and is not read", imp.warnings)
+
 
 class TestD5Formulas(unittest.TestCase):
-	@unittest.expectedFailure
+	"""Fixed in Phase 3: the reader keeps every formula and the cells whose result is not saved; such a
+	cell in the order table stops the import with the cell named."""
+
 	def test_formula_without_saved_value_is_flagged(self):
 		sheet, _r = read([HEADER, ["TRK100", "Black", 10, 20, "=10+20", "=SUM(C2:E2)"], ["TRK100", "Navy", 5, 5, 5, 15]])
 		self.assertEqual(sheet.get("formulas_without_value"), ["E2", "F2"])
 
+	def test_formula_with_saved_value_is_read(self):
+		sheet, r = h.read_xlsx([HEADER, ["TRK100", "Black", 10, 20, "=10+20", "=SUM(C2:E2)"]], cached={"E2": 30, "F2": 60})
+		self.assertEqual(sheet["rows"][1], ["TRK100", "Black", 10, 20, 30, 60])
+		self.assertEqual(sheet["formulas"], {"E2": "=10+20", "F2": "=SUM(C2:E2)"})
+		self.assertEqual(sheet["formulas_without_value"], [])
+		self.assertEqual(h.total_qty(r["items"]), 60)
+		self.assertEqual(r["warnings"], [])
+
+	def test_quantity_formula_without_value_stops_the_import(self):
+		_s, r = h.read_xlsx([HEADER, ["TRK100", "Black", 10, 20, "=10+20", 60]])
+		issues = h.must_fix(r["warnings"])
+		self.assertEqual(len(issues), 1)
+		self.assertIn("cells E2: Formula result is not saved in this workbook", issues[0])
+
+	def test_total_formula_without_value_stops_the_import(self):
+		_s, r = h.read_xlsx([HEADER, ["TRK100", "Black", 10, 20, 30, "=SUM(C2:E2)"]])
+		self.assertIn("cells F2:", h.must_fix(r["warnings"])[0])
+
+	def test_formula_in_a_text_cell_outside_the_table_is_a_warning(self):
+		_s, r = h.read_xlsx([["Note", '=CONCAT("A","B")'], HEADER, ["TRK100", "Black", 10, 20, 30, 60]])
+		self.assertEqual(h.must_fix(r["warnings"]), [])
+		self.assertTrue(any("cells B1 have formulas with no saved result" in w for w in r["warnings"]))
+
+	def test_blank_cell_is_not_a_formula_problem(self):
+		sheet, r = h.read_xlsx([HEADER, ["TRK100", "Black", 10, None, 30, 40]])
+		self.assertEqual(sheet["formulas_without_value"], [])
+		self.assertEqual(h.must_fix(r["warnings"]), [])
+		self.assertEqual(h.total_qty(r["items"]), 40)
+
+	def test_controller_turns_it_into_an_error(self):
+		imp, errors = controller_read(h.xlsx([HEADER, ["TRK100", "Black", 10, 20, "=10+20", 60]]), order_date=datetime.date(2026, 12, 1), customer_po_number="4501")
+		self.assertTrue(any("E2: Formula result is not saved" in e for e in errors))
+
 
 class TestD6MergedAndTotal(unittest.TestCase):
-	@unittest.expectedFailure
+	"""Fixed in Phase 3: a number in a merged range is on its first cell only, and such a quantity stops
+	the import with the range named; a size header is never taken for an inner total, and no inner total
+	is looked for when the header row has its own TOTAL column."""
+
 	def test_merged_qty_is_counted_once(self):
 		_s, r = read([HEADER, ["TRK100", "Black", 10, 20, 30, 60], ["TRK100", "Navy", None, 20, 30, 50]], merge=["C2:C3"])
-		self.assertEqual(sum(i["qty"] for i in r["items"] if i["size_text"] == "S"), 10)  # today 20
+		self.assertEqual(sum(i["qty"] for i in r["items"] if i["size_text"] == "S"), 10)  # 20 before Phase 3
 
-	@unittest.expectedFailure
+	def test_merged_qty_needs_review(self):
+		sheet, r = read([HEADER, ["TRK100", "Black", 10, 20, 30, 60], ["TRK100", "Navy", None, 20, 30, 50]], merge=["C2:C3"])
+		self.assertEqual(sheet["merges"], [(1, 2, 2, 2)])
+		self.assertEqual([row[2] for row in sheet["rows"][1:]], [10, None])
+		issues = h.must_fix(r["warnings"])
+		self.assertEqual(len(issues), 1)
+		self.assertIn("10 in C2 is one merged cell over C2:C3", issues[0])
+
+	def test_merged_style_is_read_on_every_row(self):
+		sheet, r = read([HEADER, ["TRK100", "Black", 10, 20, 30, 60], [None, "Navy", 5, 5, 5, 15]], merge=["A2:A3"])
+		self.assertEqual({i["style_code"] for i in r["items"]}, {"TRK100"})
+		self.assertEqual([row[0] for row in sheet["rows"]], ["Style", "TRK100", "TRK100"])
+		self.assertEqual(h.must_fix(r["warnings"]), [])
+
+	def test_merged_size_labels_in_the_header(self):
+		rows = [["Style", "Color", "SIZES", None, None, "Total"], [None, None, "S", "M", "L", None],
+			["TRK100", "Black", 10, 20, 30, 60], ["TRK100", "Navy", 5, 5, 5, 15]]
+		_s, r = read(rows, merge=["C1:E1", "A1:A2", "B1:B2", "F1:F2"])
+		self.assertEqual(h.total_qty(r["items"]), 75)
+		self.assertEqual(sizes_of(r["items"]), {"S": 15, "M": 25, "L": 35})
+
 	def test_size_equal_to_sum_of_others_is_still_a_size(self):
 		# L = S + M on both rows by chance, and the file's own Total column is right.
 		_s, r = read([HEADER, ["TRK100", "Black", 10, 20, 30, 60], ["TRK100", "Navy", 5, 5, 10, 20]])
 		self.assertIn("L", {i["size_text"] for i in r["items"]})
-		self.assertEqual(h.total_qty(r["items"]), 80)  # today 40
+		self.assertEqual(h.total_qty(r["items"]), 80)  # 40 before Phase 3
+		self.assertEqual(target_of(r["columns"], "F"), "ignore")
+
+	def test_l_is_a_size_even_without_a_total_column(self):
+		_s, r = read([HEADER[:5], ["TRK100", "Black", 10, 20, 30], ["TRK100", "Navy", 5, 5, 10], ["TRK100", "Red", 1, 2, 3]])
+		self.assertEqual(sizes_of(r["items"]), {"S": 16, "M": 27, "L": 43})
+
+	def test_grand_total_column(self):
+		rows = [["Style", "Color", "S", "M", "L", "Grand Total"], ["TRK100", "Black", 10, 20, 30, 60], ["TRK100", "Navy", 5, 5, 10, 20]]
+		_s, r = read(rows)
+		self.assertEqual(h.total_qty(r["items"]), 80)
+		self.assertEqual(target_of(r["columns"], "F"), "ignore")
+
+	def test_total_qty_column_next_to_sizes_is_not_the_quantity(self):
+		rows = [["Style", "Color", "S", "M", "L", "Total Qty"], ["TRK100", "Black", 10, 20, 30, 60], ["TRK100", "Navy", 5, 5, 5, 15]]
+		_s, r = read(rows)
+		self.assertEqual(h.total_qty(r["items"]), 75)
+		self.assertEqual(target_of(r["columns"], "F"), "ignore")
+
+	def test_inner_total_with_a_header_that_is_not_a_size(self):
+		rows = [["Style", "Color", "S", "M", "L", "TT"], ["TRK100", "Black", 10, 20, 25, 55], ["TRK100", "Navy", 5, 5, 7, 17]]
+		_s, r = read(rows)
+		self.assertEqual(sizes_of(r["items"]), {"S": 15, "M": 25, "L": 32})
+		self.assertEqual(target_of(r["columns"], "F"), "ignore")
+
+	def test_no_inner_total_when_the_file_has_a_total_column(self):
+		info = ex.size_block_info([["Style", "S", "M", "L", "Total"], ["A", 1, 2, 3, 6], ["B", 2, 2, 4, 8]], 0, ex.size_names([]))
+		self.assertEqual(info["block"], [1, 2, 3])
+		self.assertEqual(info["total"], 4)
 
 	def test_total_named_ttl_is_not_a_size(self):
 		# L is not the sum of S and M here, so only the TTL name and its sums can mark the total.
 		_s, r = read([["Style", "Color", "S", "M", "L", "TTL"], ["TRK100", "Black", 10, 20, 25, 55], ["TRK100", "Navy", 5, 5, 7, 17]])
 		self.assertEqual(h.total_qty(r["items"]), 72)
 		self.assertEqual({i["size_text"] for i in r["items"]}, {"S", "M", "L"})
+
+
+class TestAnalyzeWholeFile(unittest.TestCase):
+	"""Analyze File and Read Again through the controller, with D1, D2, D4 and D12 in one file."""
+
+	ROWS = [
+		["PO#", "4501"], ["PO Date", "05/12/2026"], [],
+		[None, None, "ORDERED", None, None, "SHIPPED", None, None],
+		["Style", "Color", "S", "M", "L", "S", "M", "L"],
+		["TRK100", "Black", 10, 20, 30, 10, 20, 0],
+		["TRK100", "Navy", 50, 50, 50, 0, 0, 0],
+		["TRK100", "Red", 5, 5, 5, 0, 0, 0],
+		[], [],
+		["Style", "Color", "28", "30", "32", "Total"],
+		["PNT200", "Navy", 7, 8, 9, 24],
+	]
+
+	def analyze(self, template_doc=None):
+		content = h.xlsx(self.ROWS, hidden_rows=[7])  # Navy hidden
+		imp = ch.FakeImport(customer="CUST-1", template="Test layout" if template_doc else None, customer_po_number=None, order_date=None)
+		imp.get_template = lambda: template_doc
+		imp.read_sheets = lambda: h.read_bytes(content)
+		with ch.patched(ch.controller):
+			imp.analyze()
+		return imp
+
+	def test_analyze(self):
+		imp = self.analyze()
+		self.assertEqual([(r.sheet_name, r.header_row, r.include) for r in imp.sheets], [("PO", 5, 1), ("PO (table 2)", 11, 1)])
+		self.assertEqual(imp.customer_po_number, "4501")
+		self.assertIsNone(imp.order_date)
+		self.assertEqual(sum(r.qty for r in imp.items), 60 + 15 + 24)
+		self.assertEqual({(r.sheet, r.row_no) for r in imp.items}, {("PO", 6), ("PO", 8), ("PO (table 2)", 12)})
+		self.assertIn("Must fix (Order Date): Order Date in PO!B2: '05/12/2026' can be", imp.warnings)
+		self.assertTrue(any(u.reason.startswith("Row hidden in Excel") and u.cell == "C7" for u in imp.unmapped))
+
+	def test_read_again_keeps_the_date_problem_until_the_date_is_entered(self):
+		imp = self.analyze()
+		with ch.patched(ch.controller):
+			imp.extract()
+		self.assertIn("Must fix (Order Date)", imp.warnings)
+		imp.order_date = datetime.date(2026, 12, 5)
+		with ch.patched(ch.controller):
+			imp.extract()
+		self.assertNotIn("Must fix", imp.warnings)
+
+	def test_template_settings(self):
+		imp = self.analyze(template(date_order="Day first", read_hidden_rows=1))
+		self.assertEqual(imp.order_date, datetime.date(2026, 12, 5))
+		self.assertEqual(sum(r.qty for r in imp.items), 60 + 150 + 15 + 24)
 
 
 # ------------------------------------------------------------------ order safety (D7-D9)
@@ -295,9 +670,14 @@ class TestD11CustomerFromLayout(unittest.TestCase):
 
 
 class TestD12Dates(unittest.TestCase):
-	def run_fields(self, label, value):
+	"""Fixed in Phase 3: a date that can be read two ways is read only as the customer's template says
+	(Date Order); otherwise, and when it is not a date, the field is left empty and a Must fix message
+	names the cell and what was written."""
+
+	def run_fields(self, label, value, template_doc=None, **values):
 		sheet = {"name": "PO", "rows": [["PO#", "AE45323"], [label, value], [], ["Style", "Color", "S", "M", "Total"], ["A1", "Black", 1, 2, 3]], "merged": 0}
-		imp = ch.FakeImport()
+		imp = ch.FakeImport(template="Test layout" if template_doc else None, **values)
+		imp.get_template = lambda: template_doc
 		with ch.patched(ch.controller):
 			imp.set_document_fields([sheet], {"PO": 3})
 		return imp
@@ -305,16 +685,63 @@ class TestD12Dates(unittest.TestCase):
 	def test_clear_date_is_read(self):
 		self.assertEqual(self.run_fields("PO Date", "16.07.2026").order_date, datetime.date(2026, 7, 16))
 
-	@unittest.expectedFailure
 	def test_ambiguous_date_is_not_chosen_silently(self):
 		imp = self.run_fields("PO Date", "05/12/2026")  # 5 Dec or May 12
 		self.assertIsNone(imp.order_date)
 		self.assertIn("05/12/2026", imp.warnings or "")
+		self.assertIn("Must fix (Order Date): Order Date in PO!B2: '05/12/2026' can be 5 December 2026 (day first) or 12 May 2026 (month first)", imp.warnings)
 
-	@unittest.expectedFailure
 	def test_unreadable_date_is_reported(self):
 		imp = self.run_fields("Ship Date", "31/31/2026")
 		self.assertIn("31/31/2026", imp.warnings or "")
+		self.assertIsNone(imp.ship_date)
+
+	def test_template_day_first(self):
+		self.assertEqual(self.run_fields("PO Date", "05/12/2026", template(date_order="Day first")).order_date, datetime.date(2026, 12, 5))
+
+	def test_template_month_first(self):
+		self.assertEqual(self.run_fields("PO Date", "05/12/2026", template(date_order="Month first")).order_date, datetime.date(2026, 5, 12))
+
+	def test_template_with_empty_date_order(self):
+		imp = self.run_fields("PO Date", "05/12/2026", template(date_order=""))
+		self.assertIsNone(imp.order_date)
+
+	def test_template_order_does_not_force_an_impossible_date(self):
+		imp = self.run_fields("PO Date", "13/05/2026", template(date_order="Month first"))
+		self.assertIsNone(imp.order_date)
+		self.assertIn("'13/05/2026' is not a date as month first", imp.warnings)
+
+	def test_day_first_and_month_first_dates_that_are_clear(self):
+		self.assertEqual(self.run_fields("PO Date", "13/05/2026").order_date, datetime.date(2026, 5, 13))
+		self.assertEqual(self.run_fields("PO Date", "05/13/2026").order_date, datetime.date(2026, 5, 13))
+
+	def test_iso_and_named_month(self):
+		self.assertEqual(self.run_fields("PO Date", "2026-05-13").order_date, datetime.date(2026, 5, 13))
+		self.assertEqual(self.run_fields("PO Date", "13-May-2026").order_date, datetime.date(2026, 5, 13))
+
+	def test_native_excel_date(self):
+		content = h.xlsx([["PO#", "AE45323"], ["PO Date", datetime.datetime(2026, 5, 13)], [], ["Style", "Color", "S", "M", "Total"], ["A1", "Black", 1, 2, 3]])
+		sheet = h.read_bytes(content)[0]
+		self.assertEqual(sheet["rows"][1][1], "2026-05-13")
+		imp = ch.FakeImport()
+		with ch.patched(ch.controller):
+			imp.set_document_fields([sheet], {"PO": 3})
+		self.assertEqual(imp.order_date, datetime.date(2026, 5, 13))
+
+	def test_tba_is_not_a_date_and_says_so(self):
+		imp = self.run_fields("Ship Date", "TBA")
+		self.assertIsNone(imp.ship_date)
+		self.assertIn("'TBA' is not a date yet", imp.warnings)
+
+	def test_date_entered_by_the_user_clears_the_error(self):
+		imp = complete_import(warnings="Must fix (Ship Date): Ship Date in PO!B2: '31/31/2026' is not a date.")
+		self.assertTrue(any("31/31/2026" in e for e in errors(imp)))
+		imp.ship_date = datetime.date(2026, 12, 20)
+		self.assertEqual(errors(imp), [])
+
+	def test_must_fix_line_is_an_error(self):
+		imp = complete_import(warnings="Sheet PO: a note\nMust fix: Sheet PO cells E2: Formula result is not saved in this workbook.")
+		self.assertEqual(errors(imp), ["Sheet PO cells E2: Formula result is not saved in this workbook."])
 
 
 # ------------------------------------------------------------------ speed, tests, issues, matching (D13-D16)

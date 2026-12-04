@@ -5,7 +5,7 @@
       "id": "powertek_40309",
       "customer": "Powertek Performance Gear",
       "source": "real",
-      "original_filename": "PO_40309.xlsx",
+      "original_filename": "PO 40309.xlsx",
       "file": "real/powertek_PO_40309.xlsx",
       "how_made": "Customer file, pictures removed (values, merged cells and sheets kept) with the command in fixtures/README.md.",
       "header_row": 14,

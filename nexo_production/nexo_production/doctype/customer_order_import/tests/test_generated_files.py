@@ -55,6 +55,9 @@ class TestGeneratedFiles(unittest.TestCase):
 						problems.append((where, field, fields.get(field), expect[key]))
 				if h.has_total_warning(result["warnings"]):
 					problems.append((where, "false total warning", result["warnings"][:1], ""))
+				if h.must_fix(result["warnings"]):
+					# A clean order file must never be stopped (Phase 3 checks: tables, merges, formulas, sizes).
+					problems.append((where, "false must fix", h.must_fix(result["warnings"])[:1], ""))
 		h.STATS["generated files"] = len(SEEDS) * COUNT
 		h.STATS["generated files with problems"] = len({p[0] for p in problems})
 		self.assertEqual(problems[:10], [], f"{len(problems)} problems")

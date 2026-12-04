@@ -52,31 +52,37 @@ class TestWorkbook(unittest.TestCase):
 		sheet = read_workbook(save(wb), "x.xlsx")[0]
 		self.assertEqual(sheet["rows"], [["x", None], [None, 5]])
 
-	def test_hidden_sheet_is_not_read(self):
+	def test_hidden_sheet_is_returned_marked_hidden(self):
+		# Phase 3: a hidden sheet is no longer dropped in silence; the import lists it unticked (D4).
 		wb = openpyxl.Workbook()
 		wb.active.title = "Order"
 		wb.active["A1"] = "visible"
 		hidden = wb.create_sheet("Old")
 		hidden["A1"] = "hidden"
 		hidden.sheet_state = "hidden"
-		self.assertEqual([s["name"] for s in read_workbook(save(wb), "x.xlsx")], ["Order"])
+		self.assertEqual([(s["name"], s["hidden"]) for s in read_workbook(save(wb), "x.xlsx")], [("Order", False), ("Old", True)])
 
-	def test_exactly_max_rows_is_read_whole_and_not_marked_cut(self):
+	def test_exactly_the_row_limit_is_read_whole_and_not_marked_cut(self):
 		wb = openpyxl.Workbook()
 		ws = wb.active
-		for i in range(MAX_ROWS):
+		for i in range(100):
 			ws.append([i])
-		sheet = read_workbook(save(wb), "x.xlsx")[0]
-		self.assertEqual(len(sheet["rows"]), MAX_ROWS)
+		sheet = read_workbook(save(wb), "x.xlsx", max_rows=100)[0]
+		self.assertEqual(len(sheet["rows"]), 100)
 		self.assertFalse(sheet["truncated"])
 
-	def test_one_row_more_than_max_rows_is_marked_cut(self):
-		# The flag exists; that the import tells the user is D3 in test_regressions.py.
+	def test_one_row_more_than_the_limit_is_marked_cut(self):
+		# That the import stops on it is D3 in test_regressions.py.
 		wb = openpyxl.Workbook()
 		ws = wb.active
-		for i in range(MAX_ROWS + 1):
+		for i in range(101):
 			ws.append([i])
-		self.assertTrue(read_workbook(save(wb), "x.xlsx")[0]["truncated"])
+		sheet = read_workbook(save(wb), "x.xlsx", max_rows=100)[0]
+		self.assertTrue(sheet["truncated"])
+		self.assertEqual(sheet["rows"][-1], [99])
+
+	def test_default_limit_is_far_above_5000_rows(self):
+		self.assertGreaterEqual(MAX_ROWS, 100_000)
 
 	def test_values_not_formulas_are_read(self):
 		wb = openpyxl.Workbook()
@@ -84,9 +90,29 @@ class TestWorkbook(unittest.TestCase):
 		ws["A1"] = 10
 		ws["B1"] = "=A1*2"
 		sheet = read_workbook(save(wb), "x.xlsx")[0]
-		# The formula has no saved result in a file openpyxl wrote, so its cell reads as empty and is
-		# trimmed away: the value 20 is lost. Reporting this is D5 in test_regressions.py.
+		# The formula has no saved result in a file openpyxl wrote: its cell reads as empty (and is
+		# trimmed away), but the reader keeps the formula and names the cell (D5).
 		self.assertEqual(sheet["rows"], [[10]])
+		self.assertEqual(sheet["formulas"], {"B1": "=A1*2"})
+		self.assertEqual(sheet["formulas_without_value"], ["B1"])
+
+	def test_xls_is_read_with_hidden_rows_and_merges(self):
+		try:
+			import xlwt
+		except ImportError:
+			self.skipTest("xlwt is not installed, so no .xls can be made for the test")
+		book = xlwt.Workbook()
+		ws = book.add_sheet("PO")
+		for r, row in enumerate([["Style", "Color", "S", "M"], ["TRK100", "Black", 10, 20], [None, "Navy", 5, 5]]):
+			for c, value in enumerate(row):
+				if value is not None:
+					ws.write(r, c, value)
+		ws.row(2).hidden = True
+		buf = io.BytesIO()
+		book.save(buf)
+		sheet = read_workbook(buf.getvalue(), "x.xls")[0]
+		self.assertEqual(sheet["hidden_rows"], [2])
+		self.assertEqual(sheet["rows"][1], ["TRK100", "Black", 10, 20])
 
 	def test_other_file_types_are_refused(self):
 		with self.assertRaises(ExcelReadError):

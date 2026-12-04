@@ -152,38 +152,61 @@ def benchmark(stream=None):
 	rng = random.Random(1)
 	sizes = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"]
 
-	wb = openpyxl.Workbook()
-	ws = wb.active
-	ws.append(["PO#", "BENCH-1"])
-	ws.append([])
-	ws.append(["Style", "Team", "Color"] + sizes + ["Total", "Price"])
-	for i in range(4997):
-		q = [rng.randint(0, 40) for _ in sizes]
-		ws.append([f"ST{i % 400:04d}", f"TEAM{i % 150}", rng.choice(["Black", "Navy", "Red"])] + q + [sum(q), 9.5])
-	buf = io.BytesIO()
-	wb.save(buf)
-	content = buf.getvalue()
+	def bench_file(n_rows, tables=1):
+		"""An order file of n_rows order rows (in `tables` tables one under the other)."""
+		wb = openpyxl.Workbook()
+		ws = wb.active
+		ws.append(["PO#", "BENCH-1"])
+		ws.append([])
+		per = n_rows // tables
+		expected = 0
+		for t in range(tables):
+			# Each table its own sizes, so each is a table of its own.
+			table_sizes = sizes if t % 2 == 0 else ["28", "30", "32", "34", "36", "38", "40", "42"]
+			ws.append(["Style", "Team", "Color"] + table_sizes + ["Total", "Price"])
+			for i in range(per):
+				q = [rng.randint(0, 40) for _ in sizes]
+				expected += sum(q)
+				ws.append([f"ST{i % 400:04d}", f"TEAM{i % 150}", rng.choice(["Black", "Navy", "Red"])] + q + [sum(q), 9.5])
+			ws.append([])
+		buf = io.BytesIO()
+		wb.save(buf)
+		return buf.getvalue(), expected
 
-	tracemalloc.start()
-	t = time.perf_counter()
-	sheet = read_workbook(content, "bench.xlsx")[0]
-	t_read = time.perf_counter() - t
-	names = ex.size_names([])
-	t = time.perf_counter()
-	header = ex.find_header_row(sheet["rows"], names)
-	cols = ex.detect_columns(sheet, header, names)
-	t_detect = time.perf_counter() - t
-	t = time.perf_counter()
-	items = ex.extract_sheet(sheet, header, cols, {})[0]
-	t_extract = time.perf_counter() - t
-	t = time.perf_counter()
-	ex.split_style_endings(items)
-	t_split = time.perf_counter() - t
-	_cur, peak = tracemalloc.get_traced_memory()
-	tracemalloc.stop()
-	add(f"5,000-row file ({len(content) // 1024} KB, {len(items)} order rows)")
-	add(f"  read {t_read:.2f} s | header and columns {t_detect:.2f} s | rows {t_extract:.2f} s | style codes {t_split:.2f} s")
-	add(f"  peak Python memory {peak / 1e6:.0f} MB")
+	def run_file(content):
+		t0 = time.perf_counter()
+		sheets = read_workbook(content, "bench.xlsx")
+		t1 = time.perf_counter()
+		items = []
+		names = ex.size_names([])
+		for sheet in sheets:
+			for table in ex.split_tables(sheet, names):
+				cols = ex.detect_columns(table, table["header_row"], names)
+				items += ex.extract_sheet(table, table["header_row"], cols, {})[0]
+		t2 = time.perf_counter()
+		ex.split_style_endings(items)
+		t3 = time.perf_counter()
+		return t1 - t0, t2 - t1, t3 - t2, items
+
+	add("Order files (read = reading the workbook; extract = tables, header, columns and rows; style = style codes)")
+	first_items = None
+	for label, n_rows, tables in (
+		("5,000 rows", 4997, 1), ("6,000 rows", 6000, 1), ("10,000 rows", 10000, 1),
+		("10,000 rows in 4 tables", 10000, 4), ("50,000 rows", 50000, 1),
+	):
+		content, expected = bench_file(n_rows, tables)
+		t_read, t_extract, t_style, items = run_file(content)
+		first_items = first_items if first_items is not None else items
+		read_qty = sum(i["qty"] for i in items)
+		tracemalloc.start()
+		run_file(content)
+		_cur, peak = tracemalloc.get_traced_memory()
+		tracemalloc.stop()
+		add(
+			f"  {label:<24} {len(content) // 1024:>5} KB  read {t_read:5.2f} s | extract {t_extract:5.2f} s | "
+			f"style {t_style:5.2f} s | {len(items)} order rows | pieces {read_qty} of {expected} "
+			f"{'ok' if read_qty == expected else 'MISMATCH'} | peak memory {peak / 1e6:.0f} MB"
+		)
 
 	styles = [f"ST{i:04d}" for i in range(3000)]
 	t = time.perf_counter()
@@ -196,7 +219,7 @@ def benchmark(stream=None):
 	t_new = (time.perf_counter() - t) / 500
 	add("Matching Style/Team/Color/Size names (3,000 records)")
 	add(f"  name in the system {t_known * 1000:.3f} ms each | name not in the system {t_new * 1000:.2f} ms each")
-	add(f"  5,000-row file, all 4 fields, every name new: about {t_new * len(items) * 4:.0f} s")
+	add(f"  5,000-row file, all 4 fields, every name new: about {t_new * len(first_items) * 4:.0f} s")
 	items_list = [{"item_code": f"FAB{i}", "item_name": f"Interlock {120 + i % 80} GSM Polyester {i}", "gsm": 120 + i % 80} for i in range(1000)]
 	t = time.perf_counter()
 	for i in range(20):
@@ -214,6 +237,7 @@ def benchmark(stream=None):
 
 	t = time.perf_counter()
 	count = 0
+	names = ex.size_names([])
 	for wb_bytes, _expect, _layout in order_workbooks(1, 100):
 		s = read_workbook(wb_bytes, "g.xlsx")[0]
 		hrow = ex.find_header_row(s["rows"], names)

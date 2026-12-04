@@ -5,7 +5,7 @@
  "custom": 0,
  "engine": "InnoDB",
  "creation": "2026-12-03 21:00:00",
- "modified": "2026-12-03 22:00:00",
+ "modified": "2026-12-04 18:00:00",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "autoname": "field:template_name",
@@ -44,6 +44,20 @@
    "description": "Row of the table header on every sheet. 0 means it is found automatically."
   },
   {
+   "fieldname": "date_order",
+   "fieldtype": "Select",
+   "label": "Date Order",
+   "options": "\nDay first\nMonth first",
+   "description": "How this customer writes dates like 05/12/2026: Day first is 5 December, Month first is May 12. Empty: such a date is not read and you are asked to enter it."
+  },
+  {
+   "default": "0",
+   "fieldname": "read_hidden_rows",
+   "fieldtype": "Check",
+   "label": "Read Hidden Rows",
+   "description": "Read rows and quantity columns that are hidden in Excel. Unticked: they are not read, and their values are listed under Unmapped Values."
+  },
+  {
    "fieldname": "default_color",
    "fieldtype": "Link",
    "label": "Default Color",
@@ -74,6 +88,8 @@
   "disabled",
   "column_break_template",
   "header_row",
+  "date_order",
+  "read_hidden_rows",
   "default_color",
   "skip_sheets",
   "section_break_columns",

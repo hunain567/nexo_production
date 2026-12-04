@@ -11,12 +11,16 @@ from .excel_reader import ExcelReadError, read_workbook
 from .calculations import calculate, prepare_styles
 from .matcher import DEFAULT_THRESHOLD, match_material, match_name
 from .extractor import (
+	MUST_FIX,
+	interpret_date,
+	is_no_date,
+	must_fix,
 	split_style_endings,
+	split_tables,
 	COLUMN_TARGETS,
 	detect_columns,
 	extract_sheet,
 	find_document_fields,
-	find_header_row,
 	find_sheet_fields,
 	is_summary_sheet,
 	leftover_cells,
@@ -25,6 +29,10 @@ from .extractor import (
 	sheet_defaults,
 	size_names,
 )
+
+# "Must fix: ..." or "Must fix (Ship Date): ..." in the warnings: an Error check (the second only while
+# that field is empty). Written by the extractor and by extract_rows.
+MUST_FIX_FIELDS = {"Order Date": "order_date", "Ship Date": "ship_date"}
 
 # Files larger than this are read in a background job so the page does not freeze.
 BACKGROUND_FILE_SIZE = 2 * 1024 * 1024
@@ -83,6 +91,14 @@ class CustomerOrderImport(Document):
 			)
 		if self.duplicate_of:
 			add("Warning", _("Duplicate"), _("This file or PO was also imported in {0}.").format(self.duplicate_of))
+		for line in (self.warnings or "").split("\n"):
+			if not line.startswith(MUST_FIX):
+				continue
+			head, _sep, text = line.partition(": ")
+			field = MUST_FIX_FIELDS.get(head[len(MUST_FIX) :].strip(" ()"))
+			if field and self.get(field):
+				continue  # the user has entered the value the file did not give clearly
+			add("Error", _("File"), text or line)
 
 		for label, field, text_field in ((_("Style"), "style", "style_code"), (_("Size"), "size", "size_text"), (_("Color"), "color", "color_text")):
 			missing = sorted({row.get(text_field) or _("(empty)") for row in self.items if not row.get(field)})
@@ -302,7 +318,12 @@ class CustomerOrderImport(Document):
 			content = f.read()
 		self.file_hash = hashlib.sha256(content).hexdigest()
 		try:
-			return read_workbook(content, self.file_name or self.import_file)
+			return read_workbook(
+				content,
+				self.file_name or self.import_file,
+				max_rows=cint(frappe.conf.get("customer_order_import_max_rows")) or None,
+				max_cols=cint(frappe.conf.get("customer_order_import_max_columns")) or None,
+			)
 		except ExcelReadError as e:
 			frappe.throw(str(e))
 
@@ -324,12 +345,16 @@ class CustomerOrderImport(Document):
 		if not sheets:
 			frappe.throw(_("The file has no visible worksheets."))
 		sizes = size_names(frappe.get_all("Size", pluck="name"))
+		# Analyze looks at the file afresh: header rows set before in the Sheets tab are not used.
+		sheets = [table for sheet in sheets for table in split_tables(sheet, sizes)]
 
-		header_rows = {sheet["name"]: find_header_row(sheet["rows"], sizes) for sheet in sheets}
-		self.set_document_fields(sheets, header_rows)
+		header_rows = {sheet["name"]: sheet["header_row"] for sheet in sheets}
+		found_dates = self.set_document_fields(sheets, header_rows)
 		template = self.get_template() or self.template_by_headers(sheets, header_rows)
+		self.set_dates(found_dates, template)
 		if template and cint(template.header_row) > 0:
-			header_rows = {sheet["name"]: cint(template.header_row) - 1 for sheet in sheets}
+			# The template's header row is that of each sheet's first table.
+			header_rows.update({sheet["name"]: cint(template.header_row) - 1 for sheet in sheets if sheet["table"] == 1})
 		skip = template_skip_sheets(template)
 
 		self.set("sheets", [])
@@ -339,9 +364,9 @@ class CustomerOrderImport(Document):
 		for sheet in sheets:
 			header = header_rows[sheet["name"]]
 			include = 1
-			if normalize(sheet["name"]) in skip:
-				include = 0
-			elif is_summary_sheet(sheet["name"]) and len(sheets) > 1:
+			if sheet.get("hidden") or normalize(sheet["source_sheet"]) in skip:
+				include = 0  # a sheet hidden in Excel is listed, not read, until Read is ticked
+			elif is_summary_sheet(sheet["source_sheet"]) and len(sheets) > 1:
 				include = 0
 			self.append(
 				"sheets",
@@ -571,15 +596,70 @@ class CustomerOrderImport(Document):
 				self.customer = find_customer(self.customer_text)
 		if "customer_po_number" in found and not self.customer_po_number:
 			self.customer_po_number = found["customer_po_number"][0][:140]
-		for field in ("order_date", "ship_date"):
-			if field in found and not self.get(field):
-				try:
-					self.set(field, getdate(found[field][0]))
-				except Exception:
-					pass
+		dates = {field: found[field] for field in ("order_date", "ship_date") if field in found}
+		self.set_dates(dates, self.get_template() if (self.template or self.customer) else None)
+		return dates
+
+	def set_dates(self, found, template=None):
+		"""Order and ship date from the file, read as the customer's template says (Date Order). A date that
+		is not clear (05/12/2026 with no Date Order) or not a date is left empty and named in the warnings
+		(extract_rows names it again on every read while the field is empty)."""
+		date_order = template.get("date_order") if template else None
+		labels = {"order_date": "Order Date", "ship_date": "Ship Date"}
+		problems = []
+		for field, (value, cell) in found.items():
+			if self.get(field):
+				continue
+			date, problem = interpret_date(value, date_order)
+			if date:
+				self.set(field, date)
+			elif problem:
+				problems.append(date_message(labels[field], cell, value, problem))
+		if problems:
+			self.warnings = "\n".join(dict.fromkeys([w for w in (self.warnings or "").split("\n") if w] + problems))
+
+	def date_problems(self, sheets):
+		"""Order or ship date in the file that could not be read, while the field is still empty."""
+		found = {}
+		# Where set_document_fields looks: above each table, then (for what is still missing) the whole sheet.
+		for whole in (False, True):
+			for sheet in sheets:
+				fields, _used = find_document_fields(sheet, len(sheet["rows"]) if whole else sheet.get("header_row"))
+				for field in ("order_date", "ship_date"):
+					if field in fields:
+						found.setdefault(field, (fields[field][0], f"{sheet['name']}!{fields[field][1]}"))
+		template = self.get_template() if (self.template or self.customer) else None
+		date_order = template.get("date_order") if template else None
+		labels = {"order_date": "Order Date", "ship_date": "Ship Date"}
+		out = []
+		for field, (value, cell) in found.items():
+			if self.get(field):
+				continue
+			_date, problem = interpret_date(value, date_order)
+			if problem:
+				out.append(date_message(labels[field], cell, value, problem))
+		return out
+
+	def tables_of(self, sheets, sizes):
+		"""Each order table of each sheet (see split_tables). The first table of a sheet starts at the
+		header row the user set in the Sheets tab, if any."""
+		set_rows = {row.sheet_name: cint(row.header_row) - 1 for row in self.get("sheets") or [] if cint(row.header_row) > 0}
+		out = []
+		for sheet in sheets:
+			if "table" in sheet:
+				out.append(sheet)
+				continue
+			header = set_rows.get(sheet["name"])
+			if header is not None and header >= len(sheet["rows"]):
+				header = None
+			out += split_tables(sheet, sizes, header)
+		return out
 
 	def extract_rows(self, sheets):
+		sheets = self.tables_of(sheets, size_names(frappe.get_all("Size", pluck="name")))
 		by_name = {s["name"]: s for s in sheets}
+		template = self.get_template() if (self.template or self.customer) else None
+		read_hidden = cint(template.get("read_hidden_rows")) if template else 0
 		mappings = {}
 		for row in self.mappings:
 			mappings.setdefault(row.sheet_name, []).append(row)
@@ -591,7 +671,14 @@ class CustomerOrderImport(Document):
 				warnings.append(_("Sheet {0} is no longer in the file.").format(sheet_row.sheet_name))
 				continue
 			if not sheet_row.include:
-				warnings.append(_("Sheet {0} is not read: Read is unticked in the Sheets tab.").format(sheet_row.sheet_name))
+				if sheet.get("hidden"):
+					warnings.append(
+						_("Sheet {0} is hidden in Excel and is not read. Tick Read in the Sheets tab and click Read Again to read it.").format(
+							sheet_row.sheet_name
+						)
+					)
+				else:
+					warnings.append(_("Sheet {0} is not read: Read is unticked in the Sheets tab.").format(sheet_row.sheet_name))
 				continue
 			header = cint(sheet_row.header_row) - 1
 			if header >= len(sheet["rows"]):
@@ -625,7 +712,7 @@ class CustomerOrderImport(Document):
 				continue
 			sheet_fields, sheet_used = find_sheet_fields(sheet, header)
 			s_items, s_materials, s_unmapped, s_warnings = extract_sheet(
-				sheet, header, columns, sheet_defaults(sheet_fields)
+				sheet, header, columns, sheet_defaults(sheet_fields), read_hidden
 			)
 			items += s_items
 			materials += s_materials
@@ -683,6 +770,7 @@ class CustomerOrderImport(Document):
 			for table in ("style_rows", "consumption", "requirements", "bom_preview"):
 				self.set(table, [])
 		warnings += self.duplicate_warnings()
+		warnings += self.date_problems([sheet for sheet in sheets if sheet["name"] in {r.sheet_name for r in self.sheets if r.include}])
 		if not items:
 			warnings.append(_("No order rows were read. Check the Header Row and Column Mapping in the Sheets tab."))
 		self.warnings = "\n".join(dict.fromkeys(warnings))
@@ -861,11 +949,9 @@ class CustomerOrderImport(Document):
 			if current is None or str(value).strip() == str(current).strip():
 				continue
 			if field in ("order_date", "ship_date"):
-				try:
-					if getdate(value) == getdate(current):
-						continue
-				except Exception:
-					pass
+				date, _problem = interpret_date(value, (self.get_template() or {}).get("date_order") if self.template else None)
+				if date and date == getdate(current):
+					continue
 			out.append(
 				{
 					"sheet": sheet_name,
@@ -976,6 +1062,13 @@ def prepare_for_approval(po):
 		"errors": [c.message for c in doc.checks if c.level == "Error"],
 		"warnings": [c.message for c in doc.checks if c.level == "Warning"],
 	}
+
+
+def date_message(label, cell, value, problem):
+	"""A date the file gives that was not read: Must fix while the field is empty; 'TBA' (no date yet in
+	the file) is only a warning, as the order may have no date yet."""
+	text = _("{0} in {1}: {2}").format(_(label), cell, problem)
+	return text if is_no_date(value) else must_fix(text, label)
 
 
 def is_locked(doc):
