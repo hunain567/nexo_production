@@ -37,6 +37,7 @@ frappe.ui.form.on("Customer Order Import", {
 			generation_buttons(frm);
 			return;
 		}
+		match_buttons(frm);
 		frm.fields_dict.materials.grid.add_custom_button(__("Choose Item"), () => choose_item(frm));
 		frm.fields_dict.materials.grid.add_custom_button(__("Accept Top Suggestions"), () =>
 			frappe.confirm(__("Use the best suggested Item for every fabric and accessory that has none? You can still change them."), () => {
@@ -514,3 +515,88 @@ frappe.ui.form.on("Customer Order Import Mapping", {
 		frappe.model.set_value(cdt, cdn, "source", "Manual");
 	},
 });
+
+// ------------------------------------------------------------------ Matches
+
+const MATCH_COLORS = {
+	"Exact Match": "green",
+	"High Confidence": "green",
+	"Medium Confidence": "orange",
+	"Low Confidence": "orange",
+	"Ambiguous": "red",
+	"No Match": "gray",
+};
+const DECISION_COLORS = {
+	"Linked by Rule": "green",
+	"Confirmed": "blue",
+	"Suggested": "orange",
+	"Rejected": "red",
+	"Left Unmatched": "gray",
+	"Not Found": "red",
+};
+
+function match_buttons(frm) {
+	const grid = frm.fields_dict.matches && frm.fields_dict.matches.grid;
+	if (!grid) return;
+	// Match and Decision are shown as coloured labels, so a long list can be scanned quickly.
+	[["category", MATCH_COLORS], ["decision", DECISION_COLORS]].forEach(([field, colors]) => {
+		const df = frappe.meta.get_docfield("Customer Order Import Match", field, frm.doc.name);
+		if (df) {
+			df.formatter = (value) =>
+				value ? `<span class="indicator-pill ${colors[value] || "gray"}">${__(value)}</span>` : "";
+		}
+	});
+	grid.add_custom_button(__("Confirm"), () => decide(frm, "Confirmed"));
+	grid.add_custom_button(__("Choose Record"), () => choose_record(frm));
+	grid.add_custom_button(__("Reject"), () => decide(frm, "Rejected"));
+	grid.add_custom_button(__("Leave Unmatched"), () => decide(frm, "Left Unmatched"));
+}
+
+function selected_matches(frm) {
+	const rows = frm.fields_dict.matches.grid.get_selected_children();
+	if (!rows.length) {
+		frappe.msgprint(__("Tick the lines in Matches first."));
+		return null;
+	}
+	return rows;
+}
+
+function decide(frm, decision, link) {
+	const rows = selected_matches(frm);
+	if (!rows) return;
+	const go = () =>
+		frm.call({
+			method: "decide_matches",
+			doc: frm.doc,
+			args: { names: rows.map((r) => r.name), decision, link: link || null },
+			freeze: true,
+		}).then((r) => {
+			frappe.show_alert({ message: __("{0} lines: {1}.", [(r.message || {}).decided || 0, __(decision)]), indicator: "green" });
+			frm.reload_doc();
+		});
+	return frm.is_dirty() ? frm.save().then(go) : go();
+}
+
+function choose_record(frm) {
+	const rows = selected_matches(frm);
+	if (!rows) return;
+	const kinds = [...new Set(rows.map((r) => r.match_for))];
+	if (kinds.length > 1) {
+		frappe.msgprint(__("Choose a record for lines of one kind at a time (Style, Team, Color or Size)."));
+		return;
+	}
+	const first = rows[0];
+	const dialog = new frappe.ui.Dialog({
+		title: __("Choose {0}", [__(kinds[0])]),
+		fields: [
+			{ fieldtype: "HTML", options: `<p>${__("Text in file")}: <b>${frappe.utils.escape_html(rows.map((r) => r.text_in_file).join(", "))}</b></p>` + (first.alternatives ? `<p class="text-muted">${__("Other records that could fit")}: ${frappe.utils.escape_html(first.alternatives)}</p>` : "") },
+			{ fieldname: "link", fieldtype: "Link", options: kinds[0], label: __(kinds[0]), reqd: 1, default: first.proposed },
+		],
+		primary_action_label: __("Confirm"),
+		primary_action(values) {
+			dialog.hide();
+			decide(frm, "Confirmed", values.link);
+		},
+	});
+	dialog.show();
+}

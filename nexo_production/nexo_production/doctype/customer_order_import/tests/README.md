@@ -49,6 +49,8 @@ date is empty. The generated suites count any `Must fix` on a clean file as a pr
 | test_regressions.py | The 16 defects of the Phase 1 audit (D1-D16); D1-D6 and D12 fixed in Phase 3, with the layouts of each |
 | test_generated_files.py | Purchase orders in random layouts (generated) |
 | test_site.py | The DocTypes as installed on the site (read-only, needs `bench execute`) |
+| test_matching.py | Phase 4: match categories and reasons, aliases per customer, the Matches review (confirm, choose, reject, leave unmatched), learning only from confirmations, Match Again without reading the file (D16), speed (D13) |
+| test_site_matching.py | Phase 4 on the site's database: approved aliases with who and when, conflicts, history, customers kept apart, a Customer Order from confirmed matches. Writes inside a transaction that is always rolled back; any commit fails the test |
 
 Every bug found from now on gets a test here before it is fixed.
 

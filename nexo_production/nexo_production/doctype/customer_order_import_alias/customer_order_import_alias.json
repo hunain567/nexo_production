@@ -5,7 +5,7 @@
  "custom": 0,
  "engine": "InnoDB",
  "creation": "2026-12-03 21:00:00",
- "modified": "2026-12-03 23:30:00",
+ "modified": "2026-12-04 20:00:00",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "autoname": "hash",
@@ -57,6 +57,54 @@
    "read_only": 1,
    "hidden": 1,
    "search_index": 1
+  },
+  {
+   "fieldname": "section_break_approval",
+   "fieldtype": "Section Break",
+   "label": "Approval"
+  },
+  {
+   "default": "Approved",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Approved\nDisabled",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "Only Approved aliases are used. Disable an alias that is wrong; it is kept with its history."
+  },
+  {
+   "default": "Entered by Hand",
+   "fieldname": "source",
+   "fieldtype": "Select",
+   "label": "Source",
+   "options": "Entered by Hand\nConfirmed in an Import\nSaved When an Order Was Made\nSaved Before Approval Was Recorded",
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_approval",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "confirmed_by",
+   "fieldtype": "Link",
+   "label": "Confirmed By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "confirmed_on",
+   "fieldtype": "Datetime",
+   "label": "Confirmed On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_import",
+   "fieldtype": "Link",
+   "label": "Customer Order Import",
+   "options": "Customer Order Import",
+   "read_only": 1
   }
  ],
  "field_order": [
@@ -65,7 +113,14 @@
   "link_name",
   "column_break_alias",
   "customer",
-  "normalized_text"
+  "normalized_text",
+  "section_break_approval",
+  "status",
+  "source",
+  "column_break_approval",
+  "confirmed_by",
+  "confirmed_on",
+  "source_import"
  ],
  "sort_field": "modified",
  "sort_order": "DESC",

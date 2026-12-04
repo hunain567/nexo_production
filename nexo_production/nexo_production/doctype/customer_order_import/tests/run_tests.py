@@ -30,6 +30,7 @@ PACKAGE = "nexo_production.nexo_production.doctype.customer_order_import.tests"
 MODULES = [
 	"test_excel_reader", "test_extractor", "test_matcher", "test_style_detection", "test_quantity_validation",
 	"test_document_fields", "test_customer_files", "test_regressions", "test_generated_files", "test_site",
+	"test_matching", "test_site_matching",
 ]
 
 
@@ -217,7 +218,7 @@ def benchmark(stream=None):
 	for i in range(500):
 		match_name(f"NEW{i}", styles)
 	t_new = (time.perf_counter() - t) / 500
-	add("Matching Style/Team/Color/Size names (3,000 records)")
+	add("match_name (the old function, now on the index) for Style/Team/Color/Size names (3,000 records)")
 	add(f"  name in the system {t_known * 1000:.3f} ms each | name not in the system {t_new * 1000:.2f} ms each")
 	add(f"  5,000-row file, all 4 fields, every name new: about {t_new * len(first_items) * 4:.0f} s")
 	items_list = [{"item_code": f"FAB{i}", "item_name": f"Interlock {120 + i % 80} GSM Polyester {i}", "gsm": 120 + i % 80} for i in range(1000)]
@@ -225,6 +226,55 @@ def benchmark(stream=None):
 	for i in range(20):
 		match_material({"material_type": "Fabric", "excel_description": f"Interlock {140 + i} gsm poly"}, items_list)
 	add(f"Matching a fabric against 1,000 Items: {(time.perf_counter() - t) / 20 * 1000:.0f} ms each")
+
+	# Phase 4 engine: one index per DocType, then a lookup per distinct text.
+	from ..matcher import NameIndex, match_text
+
+	import importlib.util
+
+	fuzzy = "rapidfuzz" if importlib.util.find_spec("rapidfuzz") else "difflib (rapidfuzz is not installed)"
+	add(f"Matching engine (likeness by {fuzzy})")
+	for n_names in (3000, 10000):
+		names_list = [f"ST{i:05d}" for i in range(n_names)]
+		t = time.perf_counter()
+		ix = NameIndex(names_list)
+		t_index = time.perf_counter() - t
+		texts = [f"ST{i:05d}" for i in range(0, 5000, 2)] + [f"NEW{i}" for i in range(2500)]
+		tracemalloc.start()
+		t = time.perf_counter()
+		results = [match_text(x, ix) for x in texts]
+		t_match = time.perf_counter() - t
+		_cur, peak = tracemalloc.get_traced_memory()
+		tracemalloc.stop()
+		linked = sum(1 for r in results if r["auto"])
+		add(f"  5,000 texts (2,500 in the system, 2,500 not) against {n_names:,} records: index {t_index:.2f} s, "
+			f"matching {t_match:.2f} s ({t_match / len(texts) * 1000:.2f} ms each), {linked} linked, peak memory {peak / 1e6:.0f} MB")
+
+	from . import controller_harness as ch
+
+	calls = []
+	names_by_type = {"Style": [f"ST{i:04d}" for i in range(3000)], "Team": [f"TEAM{i}" for i in range(300)],
+		"Color": ["Black", "Navy", "Red"], "Size": sizes}
+
+	def counted_get_all(doctype, *a, **k):
+		calls.append(doctype)
+		return names_by_type.get(doctype, []) if k.get("pluck") == "name" else []
+
+	rows = []
+	for i in range(5000):
+		rows.append({"style_code": f"ST{i % 400:04d}" if i % 10 else f"NEWSTYLE{i % 50}", "style": None, "team_text": f"TEAM{i % 150}",
+			"team": None, "color_text": rng.choice(["Black", "Navy", "Red"]), "color": None, "size_text": rng.choice(sizes),
+			"size": None, "colorway": None, "qty": 5, "sheet": "PO", "row_no": i + 3, "source": "C3"})
+	imp = ch.FakeImport(customer="CUST-1", items=rows)
+	imp.get_template = lambda: None
+	with ch.patched(ch.controller, get_all=counted_get_all, db=ch.make_db(get_value=lambda *a, **k: (calls.append("get_value"), None)[1],
+		get_single_value=lambda *a, **k: (calls.append("get_single_value"), None)[1])):
+		t = time.perf_counter()
+		imp.match_records()
+		t_records = time.perf_counter() - t
+	add(f"  Match Again on a 5,000-row import (3,000 Styles): {t_records:.2f} s, {len(imp.matches)} lines in Matches, "
+		f"{len(calls)} database reads (each list is read once, not once per row)")
+	add("")
 
 	t = time.perf_counter()
 	total = sum(len(style_cases(seed)) for seed in range(1, 4))
@@ -251,7 +301,8 @@ def benchmark(stream=None):
 
 
 def run_on_site():
-	"""For bench execute: the fast group with the real Frappe loaded. Writes nothing to the database."""
+	"""For bench execute: the fast group with the real Frappe loaded. test_site_matching writes inside a
+	transaction that is always rolled back (and fails on any commit), so nothing is kept."""
 	ok, summary = run("fast")
 	summary["ok"] = ok
 	return summary

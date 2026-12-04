@@ -65,6 +65,7 @@ def _install_frappe_stub():
 		set_value=lambda *a, **k: None,
 		get_single_value=lambda *a, **k: None,
 		get_descendants=lambda *a, **k: [],
+		sql=lambda *a, **k: [[0, None]],
 	)
 	frappe.get_meta = lambda doctype: types.SimpleNamespace(has_field=lambda field: False)
 	frappe.cache = lambda: types.SimpleNamespace(get_value=lambda *a, **k: None, set_value=lambda *a, **k: None, delete_value=lambda *a, **k: None)
@@ -120,7 +121,11 @@ from .. import generation  # noqa: E402
 class Row:
 	"""A child table row: attributes, plus get() and set() like Frappe's."""
 
+	_count = 0
+
 	def __init__(self, **values):
+		Row._count += 1
+		self.name = f"row-{Row._count}"  # Frappe gives every child row a name
 		self.__dict__.update(values)
 
 	def get(self, key, default=None):
@@ -136,7 +141,7 @@ class Row:
 		self.__dict__[key] = value
 
 
-TABLES = ("items", "materials", "sheets", "mappings", "unmapped", "checks", "style_rows", "consumption", "requirements", "bom_preview", "results")
+TABLES = ("items", "materials", "sheets", "mappings", "unmapped", "checks", "style_rows", "consumption", "requirements", "bom_preview", "results", "matches")
 
 
 class FakeDocMixin:
@@ -150,6 +155,7 @@ class FakeDocMixin:
 			"ship_date": None, "template": None, "file_hash": None, "file_name": "test.xlsx",
 			"import_file": "/private/files/test.xlsx", "warnings": "", "duplicate_of": None,
 			"existing_customer_order": None, "customer_order": None, "approved_by": None, "total_qty": 0,
+			"extraction_key": None, "extraction_warnings": None, "extracted_on": None, "matched_on": None,
 		}
 		defaults.update(values)
 		for key, value in defaults.items():
@@ -203,6 +209,7 @@ def make_db(**overrides):
 		set_value=lambda *a, **k: None,
 		get_single_value=lambda *a, **k: None,
 		get_descendants=lambda *a, **k: [],
+		sql=lambda *a, **k: [[0, None]],
 	)
 	values.update(overrides)
 	return types.SimpleNamespace(**values)
@@ -227,6 +234,8 @@ def patched(module, **attributes):
 	attributes.setdefault("get_meta", no_meta)
 	for name, value in attributes.items():
 		stack.enter_context(mock.patch.object(module.frappe, name, value, create=True))
+	# The real now_datetime reads the site's time zone.
+	stack.enter_context(mock.patch.object(module.frappe.utils, "now_datetime", lambda: datetime.datetime(2026, 12, 4, 12, 0), create=True))
 	return stack
 
 

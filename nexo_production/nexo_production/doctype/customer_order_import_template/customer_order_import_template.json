@@ -5,7 +5,7 @@
  "custom": 0,
  "engine": "InnoDB",
  "creation": "2026-12-03 21:00:00",
- "modified": "2026-12-04 18:00:00",
+ "modified": "2026-12-04 20:00:00",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "autoname": "field:template_name",
@@ -58,6 +58,12 @@
    "description": "Read rows and quantity columns that are hidden in Excel. Unticked: they are not read, and their values are listed under Unmapped Values."
   },
   {
+   "fieldname": "style_code_affixes",
+   "fieldtype": "Small Text",
+   "label": "Style Code Prefixes and Suffixes",
+   "description": "One per line, e.g. CM- or -AU: text this customer adds to its style codes. A code is matched to a Style once it is left out."
+  },
+  {
    "fieldname": "default_color",
    "fieldtype": "Link",
    "label": "Default Color",
@@ -90,6 +96,7 @@
   "header_row",
   "date_order",
   "read_hidden_rows",
+  "style_code_affixes",
   "default_color",
   "skip_sheets",
   "section_break_columns",

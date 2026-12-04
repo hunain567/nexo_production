@@ -9,7 +9,7 @@ from frappe.utils import cint, flt, getdate
 
 from .excel_reader import ExcelReadError, read_workbook
 from .calculations import calculate, prepare_styles
-from .matcher import DEFAULT_THRESHOLD, match_material, match_name
+from .matcher import DEFAULT_THRESHOLD, NameIndex, match_material, match_text
 from .extractor import (
 	MUST_FIX,
 	interpret_date,
@@ -33,6 +33,13 @@ from .extractor import (
 # "Must fix: ..." or "Must fix (Ship Date): ..." in the warnings: an Error check (the second only while
 # that field is empty). Written by the extractor and by extract_rows.
 MUST_FIX_FIELDS = {"Order Date": "order_date", "Ship Date": "ship_date"}
+
+# Fields of an order row matched to a record: (link field, text field, DocType).
+MATCH_FIELDS = (("style", "style_code", "Style"), ("team", "team_text", "Team"), ("color", "color_text", "Color"), ("size", "size_text", "Size"))
+# Decisions only a user makes; they are kept when the rows are matched again.
+USER_DECISIONS = ("Confirmed", "Rejected", "Left Unmatched")
+# Decisions that link the rows to the record.
+LINKING_DECISIONS = ("Linked by Rule", "Confirmed")
 
 # Files larger than this are read in a background job so the page does not freeze.
 BACKGROUND_FILE_SIZE = 2 * 1024 * 1024
@@ -213,7 +220,7 @@ class CustomerOrderImport(Document):
 			if doctype not in ("Style", "Color", "Size") or not text:
 				continue
 			if link:
-				linked += save_alias(doctype, text, link, None if doctype == "Size" else self.customer)
+				linked += save_alias(doctype, text, link, self.customer, "Confirmed in an Import", self.name)
 				continue
 			if frappe.db.exists(doctype, text):
 				continue
@@ -235,7 +242,8 @@ class CustomerOrderImport(Document):
 					}
 				).insert()
 			made += 1
-		self.match_records()
+		self._matching_profile = None  # the records and aliases just made are matched with
+		self.match_only()
 		self.save()
 		frappe.msgprint(_("{0} made, {1} linked to existing records.").format(made, linked), indicator="green", alert=True)
 		return {"made": made, "linked": linked}
@@ -483,7 +491,7 @@ class CustomerOrderImport(Document):
 		try:
 			self.save_matches()
 			if self.customer_text and self.customer and normalize(self.customer_text) != normalize(self.customer):
-				save_alias("Customer", self.customer_text, self.customer)
+				save_alias("Customer", self.customer_text, self.customer, source="Saved When an Order Was Made", import_name=self.name)
 			included = {row.sheet_name for row in self.sheets if row.include}
 			counts = {}
 			for row in self.mappings:
@@ -725,6 +733,10 @@ class CustomerOrderImport(Document):
 			used |= {(header, c) for c in range(len(sheet["rows"][header]))}
 			unmapped += leftover_cells(sheet, header, used, _("Text above the table"))
 
+		for row in items:
+			# The code exactly as the file has it, before any team or color part is taken off (D10).
+			row["original_style_code"] = row.get("style_code")
+			row["normalized_style_code"] = normalize(row.get("style_code")) or None
 		if not self.keep_style_codes:
 			aliases = load_aliases(self.customer).get("Style", {})
 			system_styles = {normalize(n): n for n in active_names("Style")}
@@ -763,17 +775,78 @@ class CustomerOrderImport(Document):
 		for row in unmapped:
 			self.append("unmapped", row)
 
-		warnings += self.match_records()
+		warnings += self.date_problems([sheet for sheet in sheets if sheet["name"] in {r.sheet_name for r in self.sheets if r.include}])
+		if not items:
+			warnings.append(_("No order rows were read. Check the Header Row and Column Mapping in the Sheets tab."))
+		self.extraction_warnings = "\n".join(dict.fromkeys(warnings))
+		self.extraction_key = self.extraction_inputs_key(self.file_hash)
+		self.extracted_on = frappe.utils.now_datetime()
+		self.match_only()
+
+	def match_only(self):
+		"""Match what was read: Styles, Teams, Colors, Sizes and Items. The file is not read here."""
+		warnings = self.match_records()
 		if self.plan_production:
 			prepare_styles(self)
 		else:
 			for table in ("style_rows", "consumption", "requirements", "bom_preview"):
 				self.set(table, [])
 		warnings += self.duplicate_warnings()
-		warnings += self.date_problems([sheet for sheet in sheets if sheet["name"] in {r.sheet_name for r in self.sheets if r.include}])
-		if not items:
-			warnings.append(_("No order rows were read. Check the Header Row and Column Mapping in the Sheets tab."))
-		self.warnings = "\n".join(dict.fromkeys(warnings))
+		self.matched_on = frappe.utils.now_datetime()
+		read = [w for w in (self.extraction_warnings or "").split("\n") if w]
+		self.warnings = "\n".join(dict.fromkeys(read + warnings))
+
+	# ------------------------------------------------------------------ Match Again without reading again (D16)
+
+	def current_file_hash(self):
+		with open(self.file_path(), "rb") as f:
+			return hashlib.sha256(f.read()).hexdigest()
+
+	def extraction_inputs(self, file_hash):
+		"""What the rows read from the file depend on, in three parts: the file itself; the sheets, column
+		mapping and template; and (when style codes are split) the Styles and Style aliases in the system."""
+		layout = {
+			"sheets": [(r.sheet_name, cint(r.header_row), cint(r.include)) for r in self.get("sheets") or []],
+			"mappings": [(r.sheet_name, r.column_letter, r.target or "", r.size or "") for r in self.get("mappings") or []],
+			"keep_style_codes": cint(self.keep_style_codes),
+			"template": self.template or "",
+			"template_modified": str(frappe.db.get_value("Customer Order Import Template", self.template, "modified") or "") if self.template else "",
+		}
+		styles = ""
+		if not cint(self.keep_style_codes):
+			styles = json.dumps(
+				[
+					frappe.db.sql("select count(*), max(modified) from `tabStyle`"),
+					frappe.db.sql(
+						"select count(*), max(modified) from `tabCustomer Order Import Alias` where alias_for = 'Style'"
+					),
+				],
+				default=str,
+			)
+		return {
+			"file": file_hash or "",
+			"layout": hashlib.sha256(json.dumps(layout, sort_keys=True, default=str).encode()).hexdigest()[:16],
+			"styles": hashlib.sha256(styles.encode()).hexdigest()[:16],
+		}
+
+	def extraction_inputs_key(self, file_hash):
+		parts = self.extraction_inputs(file_hash)
+		return "|".join(f"{k}:{parts[k]}" for k in ("file", "layout", "styles"))
+
+	def read_again_reasons(self):
+		"""Why the file must be read again before matching, or [] when what was read is still valid."""
+		if not self.extraction_key:
+			return [_("it was read before this import kept track of what it was read with")]
+		saved = dict(part.split(":", 1) for part in self.extraction_key.split("|") if ":" in part)
+		now = self.extraction_inputs(self.current_file_hash())
+		reasons = []
+		if saved.get("file") != now["file"]:
+			reasons.append(_("the attached file is not the one that was read"))
+		if saved.get("layout") != now["layout"]:
+			reasons.append(_("the sheets, column mapping or template changed"))
+		if saved.get("styles") != now["styles"]:
+			reasons.append(_("Styles or Style aliases changed, and style codes with a team or color are read with them"))
+		return reasons
 
 	def set_items(self, items, lookups=None):
 		"""Order rows of the file. Links the user set on a row before (same sheet, row and size) are kept."""
@@ -803,35 +876,111 @@ class CustomerOrderImport(Document):
 
 	@frappe.whitelist()
 	def match(self):
-		"""Match the rows and materials again, e.g. after new Items, Teams or aliases were added."""
+		"""Match the rows and materials again, e.g. after new Items, Teams or aliases were added. What was
+		read from the file is used as it is; the file is read again only when it, the sheets, the column
+		mapping, the template or (for style codes with a team or color) the Styles changed, and the user
+		is told why."""
 		self.check_permission("write")
 		if is_locked(self):
 			frappe.throw(_("This import is {0}. Click Reopen to change it.").format(_(self.status)))
 		if not self.items and not self.materials:
 			frappe.throw(_("Click Analyze File first."))
-		self.extract_rows(self.read_sheets())
+		reasons = self.read_again_reasons()
+		if reasons:
+			self.extract_rows(self.read_sheets())
+			frappe.msgprint(
+				_("The file was read again before matching, because {0}.").format(", ".join(reasons)),
+				title=_("Read Again"),
+				indicator="blue",
+			)
+		else:
+			self.match_only()
 		self.status = "Matched"
 		self.save()
 		return self.summary()
 
 	def match_records(self):
 		"""Link Style, Team, Color and Size of every row, and find the Item of every fabric and accessory.
-		Only exact matches and saved aliases are filled in; close items are kept as suggestions."""
+		Each text of the file gets one line in Matches with the record, how sure the match is and why.
+		Only Exact Match and High Confidence are linked without the user; the others wait for a decision.
+		A decision the user made (Confirmed, Rejected, Left Unmatched) is kept when the rows are matched
+		again. Close Items are kept as suggestions."""
+		profile = self.matching_profile()
 		aliases = load_aliases(self.customer)
-		names = {doctype: active_names(doctype) for doctype in ("Style", "Team", "Color", "Size")}
-		default_color = (
-			frappe.db.get_value("Customer Order Import Template", self.template, "default_color") if self.template else None
-		)
-		fields = (("style", "style_code", "Style"), ("team", "team_text", "Team"), ("color", "color_text", "Color"), ("size", "size_text", "Size"))
-		names_set = {doctype: set(values) for doctype, values in names.items()}
+		previous = {(m.match_for, normalize(m.text_in_file)): m for m in self.get("matches") or []}
+		old_proposed = {key: m.proposed for key, m in previous.items()}
+		order, counts, originals = [], {}, {}
 		for row in self.items:
-			for field, text_field, doctype in fields:
-				if row.get(field) and row.get(field) in names_set[doctype]:
+			for _field, text_field, doctype in MATCH_FIELDS:
+				text = row.get(text_field)
+				if not text:
 					continue
-				row.set(field, match_name(row.get(text_field), names[doctype], aliases.get(doctype))[0])
-			if not row.color and not row.color_text and default_color:
-				row.color = default_color
+				key = (doctype, normalize(text))
+				if key not in counts:
+					order.append((doctype, text))
+				counts[key] = counts.get(key, 0) + 1
+				if doctype == "Style" and row.get("original_style_code") and row.get("original_style_code") != text:
+					originals.setdefault(key, set()).add(row.get("original_style_code"))
 
+		matches = []
+		for doctype, text in order:
+			key = (doctype, normalize(text))
+			result = match_text(
+				text,
+				profile["indexes"][doctype],
+				profile["customer_aliases"].get(doctype),
+				profile["general_aliases"].get(doctype),
+				profile["affixes"] if doctype == "Style" else None,
+				profile["owners"] if doctype == "Style" else None,
+				self.customer,
+			)
+			values = {
+				"match_for": doctype,
+				"text_in_file": text[:140],
+				"normalized_text": result["normalized"][:140],
+				"rows": counts[key],
+				"proposed": result["proposed"],
+				"category": result["category"],
+				"method": result["method"],
+				"reason": result["reason"],
+				"alternatives": ", ".join(f"{a['name']} ({a['method'].lower()})" for a in result["alternatives"]),
+				"alias": profile["alias_names"].get((doctype, result["method"], result["normalized"])),
+				"decision": "Linked by Rule" if result["auto"] else "Suggested" if result["proposed"] else "Not Found",
+				"remember": 1,
+				"decided_by": None,
+				"decided_on": None,
+			}
+			if key in originals:
+				values["reason"] = _("Read from {0} in the file (the rest of each code is the team or color). ").format(
+					", ".join(sorted(originals[key])[:6])
+				) + values["reason"]
+			if doctype == "Team" and not result["proposed"]:
+				values["reason"] = (
+					_("No Team is named '{0}': a new Team is made with the Customer Order.").format(text)
+					if self.create_missing_teams
+					else _("No Team is named '{0}'. Link it, or tick Create Missing Teams.").format(text)
+				)
+			old = previous.get(key)
+			if old and old.decision in USER_DECISIONS:
+				# The user's decision stands; the system's view is shown beside it.
+				kept_link = old.proposed if old.decision == "Confirmed" else values["proposed"]
+				if old.decision == "Confirmed" and kept_link not in profile["indexes"][doctype]:
+					values["reason"] = _("The record {0} confirmed before is gone or disabled. ").format(kept_link) + values["reason"]
+				else:
+					values.update(
+						decision=old.decision,
+						proposed=old.proposed if old.decision != "Left Unmatched" else values["proposed"],
+						reason=old.reason,
+						remember=old.remember,
+						decided_by=old.decided_by,
+						decided_on=old.decided_on,
+						alias=old.alias,
+					)
+			matches.append(values)
+		self.set("matches", matches)
+		self.apply_matches(old_proposed)
+
+		threshold = cint(frappe.db.get_single_value("Customer Order Import Settings", "match_threshold")) or DEFAULT_THRESHOLD
 		threshold = cint(frappe.db.get_single_value("Customer Order Import Settings", "match_threshold")) or DEFAULT_THRESHOLD
 		candidates = {"Fabric": candidate_items("Fabric"), "Accessory": candidate_items("Accessory")}
 		for row in self.materials:
@@ -854,6 +1003,114 @@ class CustomerOrderImport(Document):
 			row.item = result["item"]
 			row.suggestions = json.dumps(result["suggestions"])
 		return self.match_warnings()
+
+	def apply_matches(self, old_proposed=None):
+		"""Link every order row as its line in Matches says. A row the user linked by hand to another
+		record (in the Items table) keeps that link."""
+		old_proposed = old_proposed or {}
+		by_key = {(m.match_for, normalize(m.text_in_file)): m for m in self.matches}
+		names = self.matching_profile()["indexes"]
+		default_color = (
+			frappe.db.get_value("Customer Order Import Template", self.template, "default_color") if self.template else None
+		)
+		for row in self.items:
+			for field, text_field, doctype in MATCH_FIELDS:
+				text = row.get(text_field)
+				current = row.get(field)
+				m = by_key.get((doctype, normalize(text))) if text else None
+				if not m:
+					if not current or current not in names[doctype]:
+						row.set(field, None)
+					continue
+				link = m.proposed if m.decision in LINKING_DECISIONS else None
+				was = old_proposed.get((doctype, normalize(text)))
+				if current and current in names[doctype] and current not in (m.proposed, was):
+					continue  # linked by hand to another record on this row
+				row.set(field, link)
+			if not row.color and not row.color_text and default_color:
+				row.color = default_color
+
+	def matching_profile(self):
+		"""What this import is matched with, read once and kept for the request: the records of each
+		DocType, this customer's approved aliases apart from the general ones, the customer's style code
+		prefixes and suffixes (template) and the Styles that belong to one customer."""
+		cached = getattr(self, "_matching_profile", None)
+		if cached is not None:
+			return cached
+		customer_aliases, general_aliases, alias_names = load_alias_sets(self.customer)
+		template = self.get_template() if (self.template or self.customer) else None
+		affixes = [l.strip() for l in ((template.get("style_code_affixes") if template else None) or "").splitlines() if l.strip()]
+		owners = {}
+		if frappe.get_meta("Style").has_field("customer"):
+			owners = {r.name: r.customer for r in frappe.get_all("Style", filters={"customer": ["is", "set"]}, fields=["name", "customer"])}
+		self._matching_profile = {
+			"indexes": {doctype: NameIndex(active_names(doctype)) for doctype in ("Style", "Team", "Color", "Size")},
+			"customer_aliases": customer_aliases,
+			"general_aliases": general_aliases,
+			"alias_names": alias_names,
+			"affixes": affixes,
+			"owners": owners,
+		}
+		return self._matching_profile
+
+	@frappe.whitelist()
+	def decide_matches(self, names, decision, link=None):
+		"""The user's decision on lines of Matches: Confirmed (the proposed record, or `link` when the user
+		chose another), Rejected, or Left Unmatched. A confirmed line with Remember ticked is saved as this
+		customer's approved alias, unless an approved alias already links the text elsewhere: that is
+		reported, never overwritten. Nothing is learned from a rejected or unconfirmed match."""
+		self.check_permission("write")
+		if is_locked(self):
+			frappe.throw(_("This import is {0}. Click Reopen to change it.").format(_(self.status)))
+		names = frappe.parse_json(names) if isinstance(names, str) else names
+		if decision not in USER_DECISIONS:
+			frappe.throw(_("Unknown decision."))
+		lines = [m for m in self.matches if m.name in set(names or [])]
+		if not lines:
+			frappe.throw(_("Select the lines in Matches first."))
+		if link and len({m.match_for for m in lines}) > 1:
+			frappe.throw(_("Choose a record for lines of one kind at a time (Style, Team, Color or Size)."))
+		user, now = frappe.session.user, frappe.utils.now_datetime()
+		old_proposed = {(m.match_for, normalize(m.text_in_file)): m.proposed for m in self.matches}
+		notes = []
+		for m in lines:
+			if decision == "Confirmed":
+				target = link or m.proposed
+				if not target:
+					frappe.throw(_("{0} '{1}' has no record to confirm. Choose a record.").format(_(m.match_for), m.text_in_file))
+				if not frappe.db.exists(m.match_for, target):
+					frappe.throw(_("{0} {1} does not exist.").format(_(m.match_for), target))
+				if target not in self.matching_profile()["indexes"][m.match_for]:
+					frappe.throw(_("{0} {1} is disabled.").format(_(m.match_for), target))
+				was = m.proposed
+				m.proposed = target
+				m.reason = (
+					_("{0}: chosen by {1}.").format(target, user)
+					+ (" " + _("The system had proposed {0} ({1}).").format(was, _(m.category)) if was and was != target else "")
+					if link and link != was
+					else _("{0}: confirmed by {1}. {2}").format(target, user, m.reason or "")
+				)[:1000]
+				if cint(m.remember) and self.customer and normalize(m.text_in_file) != normalize(target):
+					result, alias_name, other = remember_alias(
+						m.match_for, m.text_in_file, target, self.customer, "Confirmed in an Import", self.name
+					)
+					if result == "conflict":
+						note = _("'{0}' was not saved as an alias: the approved alias {1} links it to {2}. Disable or correct that alias first.").format(
+							m.text_in_file, alias_name, other
+						)
+						notes.append(note)
+						m.reason = (m.reason + " " + note)[:1000]
+					elif alias_name:
+						m.alias = alias_name
+			m.decision = decision
+			m.decided_by = user
+			m.decided_on = now
+		self.apply_matches(old_proposed)
+		self.match_only()
+		self.save()
+		if notes:
+			frappe.msgprint("<br>".join(notes), title=_("Not Saved as Alias"), indicator="orange")
+		return {"decided": len(lines), "notes": notes}
 
 	def match_warnings(self):
 		warnings = []
@@ -890,15 +1147,19 @@ class CustomerOrderImport(Document):
 		return made
 
 	def save_matches(self):
+		"""Aliases from what the user confirmed: Items of fabrics and accessories marked Confirmed, and
+		lines of Matches the user confirmed with Remember ticked (normally saved when confirmed). A link
+		made by a rule, a suggestion nobody confirmed and a rejected match are never saved."""
 		made = 0
 		for row in self.materials:
 			if row.item and row.match_status == "Confirmed":
-				made += save_alias("Item", row.excel_description, row.item, self.customer)
-		for row in self.items:
-			for field, text_field, doctype in (("style", "style_code", "Style"), ("team", "team_text", "Team"), ("color", "color_text", "Color"), ("size", "size_text", "Size")):
-				text, link = row.get(text_field), row.get(field)
-				if text and link and normalize(text) != normalize(link):
-					made += save_alias(doctype, text, link, self.customer)
+				made += save_alias("Item", row.excel_description, row.item, self.customer, "Confirmed in an Import", self.name)
+		for m in self.get("matches") or []:
+			if m.decision == "Confirmed" and cint(m.remember) and m.proposed and normalize(m.text_in_file) != normalize(m.proposed):
+				result, alias_name, _other = remember_alias(m.match_for, m.text_in_file, m.proposed, self.customer, "Confirmed in an Import", self.name)
+				if result == "saved":
+					made += 1
+					m.alias = alias_name
 		return made
 
 	def set_materials(self, materials):
@@ -1123,31 +1384,78 @@ def active_names(doctype):
 	return frappe.get_all(doctype, filters=filters, pluck="name")
 
 
+def alias_filters(extra=None):
+	filters = dict(extra or {})
+	if frappe.get_meta("Customer Order Import Alias").has_field("status"):
+		filters["status"] = "Approved"  # a Disabled alias is never used
+	return filters
+
+
 def load_aliases(customer=None):
-	"""{alias_for: {normalized text: link}}; an alias for this customer wins over a general one."""
+	"""{alias_for: {normalized text: link}} of approved aliases; an alias for this customer wins over a
+	general one. Another customer's aliases are never read."""
+	customer_aliases, general_aliases, _names = load_alias_sets(customer)
 	out = {}
-	filters = [{"customer": ["is", "not set"]}]
-	if customer:
-		filters.append({"customer": customer})
-	for f in filters:
-		for row in frappe.get_all(
-			"Customer Order Import Alias", filters=f, fields=["alias_for", "normalized_text", "link_name"]
-		):
-			out.setdefault(row.alias_for, {})[row.normalized_text] = row.link_name
+	for part in (general_aliases, customer_aliases):
+		for alias_for, values in part.items():
+			out.setdefault(alias_for, {}).update(values)
 	return out
 
 
-def save_alias(alias_for, text, link, customer=None):
-	key = normalize(text)
-	if not key or frappe.db.exists(
+def load_alias_sets(customer=None):
+	"""(this customer's aliases, general aliases, {(alias_for, method, normalized text): alias name}),
+	approved ones only, read in one query. The first two are {alias_for: {normalized text: link}}."""
+	or_filters = [["customer", "is", "not set"]]
+	if customer:
+		or_filters.append(["customer", "=", customer])
+	customer_aliases, general_aliases, names = {}, {}, {}
+	for row in frappe.get_all(
 		"Customer Order Import Alias",
-		{"alias_for": alias_for, "normalized_text": key, "customer": customer or ("is", "not set")},
+		filters=alias_filters(),
+		or_filters=or_filters,
+		fields=["name", "alias_for", "normalized_text", "link_name", "customer"],
 	):
-		return 0
-	frappe.get_doc(
-		{"doctype": "Customer Order Import Alias", "alias_for": alias_for, "text_in_file": text[:140], "link_name": link, "customer": customer}
-	).insert()
-	return 1
+		if row.customer and row.customer != customer:
+			continue
+		target = customer_aliases if row.customer else general_aliases
+		target.setdefault(row.alias_for, {})[row.normalized_text] = row.link_name
+		names[(row.alias_for, "Customer alias" if row.customer else "General alias", row.normalized_text)] = row.name
+	return customer_aliases, general_aliases, names
+
+
+def remember_alias(alias_for, text, link, customer=None, source="Entered by Hand", import_name=None):
+	"""Save an approved alias. Returns (result, alias name, link it already has): result is "saved",
+	"exists" (the same link is already approved) or "conflict" (an approved alias links the text to
+	another record; it is left as it is)."""
+	key = normalize(text)
+	if not key:
+		return "exists", None, None
+	existing = frappe.db.get_value(
+		"Customer Order Import Alias",
+		alias_filters({"alias_for": alias_for, "normalized_text": key, "customer": customer or ("is", "not set")}),
+		["name", "link_name"],
+		as_dict=True,
+	)
+	if existing:
+		return ("exists" if existing.link_name == link else "conflict"), existing.name, existing.link_name
+	values = {"doctype": "Customer Order Import Alias", "alias_for": alias_for, "text_in_file": text[:140], "link_name": link, "customer": customer}
+	if frappe.get_meta("Customer Order Import Alias").has_field("status"):
+		values.update(
+			status="Approved",
+			source=source,
+			confirmed_by=frappe.session.user,
+			confirmed_on=frappe.utils.now_datetime(),
+			source_import=import_name,
+		)
+	doc = frappe.get_doc(values)
+	doc.flags.ignore_permissions = True  # the user's right to the import is checked by the caller
+	doc.insert()
+	return "saved", doc.name, link
+
+
+def save_alias(alias_for, text, link, customer=None, source="Entered by Hand", import_name=None):
+	"""remember_alias, returning 1 when a new alias was saved."""
+	return 1 if remember_alias(alias_for, text, link, customer, source, import_name)[0] == "saved" else 0
 
 
 DEFAULT_GROUPS = {"Fabric": ["Fabric"], "Accessory": ["Accessories", "Packing Material"]}
@@ -1219,7 +1527,8 @@ def run_action(name, action):
 		frappe.throw(_("Unknown action."))
 	doc = frappe.get_doc("Customer Order Import", name)
 	doc.check_permission("write")
-	if not doc.needs_background():
+	if not doc.needs_background() or (action == "match" and not doc.read_again_reasons()):
+		# Match Again without reading the file is quick, whatever the file's size.
 		return {"done": 1, "summary": getattr(doc, action)()}
 
 	key = "customer_order_import:" + name

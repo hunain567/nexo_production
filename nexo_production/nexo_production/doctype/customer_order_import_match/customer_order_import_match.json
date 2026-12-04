@@ -1,0 +1,156 @@
+{
+ "doctype": "DocType",
+ "name": "Customer Order Import Match",
+ "module": "Nexo Production",
+ "custom": 0,
+ "engine": "InnoDB",
+ "creation": "2026-12-04 20:00:00",
+ "modified": "2026-12-04 20:00:00",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "fields": [
+  {
+   "fieldname": "match_for",
+   "fieldtype": "Select",
+   "label": "Match For",
+   "options": "Style\nTeam\nColor\nSize",
+   "in_list_view": 1,
+   "columns": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "text_in_file",
+   "fieldtype": "Data",
+   "label": "Text in File",
+   "in_list_view": 1,
+   "columns": 2,
+   "read_only": 1,
+   "description": "Exactly as written in the customer's file."
+  },
+  {
+   "fieldname": "proposed",
+   "fieldtype": "Dynamic Link",
+   "label": "Record",
+   "options": "match_for",
+   "in_list_view": 1,
+   "columns": 2,
+   "read_only": 1
+  },
+  {
+   "fieldname": "category",
+   "fieldtype": "Select",
+   "label": "Match",
+   "options": "Exact Match\nHigh Confidence\nMedium Confidence\nLow Confidence\nAmbiguous\nNo Match",
+   "in_list_view": 1,
+   "columns": 2,
+   "read_only": 1
+  },
+  {
+   "fieldname": "decision",
+   "fieldtype": "Select",
+   "label": "Decision",
+   "options": "Linked by Rule\nSuggested\nConfirmed\nRejected\nLeft Unmatched\nNot Found",
+   "in_list_view": 1,
+   "columns": 2,
+   "read_only": 1
+  },
+  {
+   "fieldname": "rows",
+   "fieldtype": "Int",
+   "label": "Rows",
+   "in_list_view": 1,
+   "columns": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_match",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "normalized_text",
+   "fieldtype": "Data",
+   "label": "Normalized Text",
+   "read_only": 1,
+   "description": "Lower case, signs left out: how the text is compared."
+  },
+  {
+   "fieldname": "method",
+   "fieldtype": "Data",
+   "label": "Matched By",
+   "read_only": 1
+  },
+  {
+   "default": "1",
+   "fieldname": "remember",
+   "fieldtype": "Check",
+   "label": "Remember for This Customer",
+   "description": "When you confirm, save the match as this customer's alias so the next file is linked at once."
+  },
+  {
+   "fieldname": "section_break_reason",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "label": "Why",
+   "read_only": 1
+  },
+  {
+   "fieldname": "alternatives",
+   "fieldtype": "Small Text",
+   "label": "Other Records That Could Fit",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_decided",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "decided_by",
+   "fieldtype": "Link",
+   "label": "Decided By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "decided_on",
+   "fieldtype": "Datetime",
+   "label": "Decided On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "alias",
+   "fieldtype": "Link",
+   "label": "Alias",
+   "options": "Customer Order Import Alias",
+   "read_only": 1,
+   "description": "The alias saved from this decision, or the one that made the match."
+  }
+ ],
+ "field_order": [
+  "match_for",
+  "text_in_file",
+  "proposed",
+  "category",
+  "decision",
+  "rows",
+  "column_break_match",
+  "normalized_text",
+  "method",
+  "remember",
+  "section_break_reason",
+  "reason",
+  "alternatives",
+  "column_break_decided",
+  "decided_by",
+  "decided_on",
+  "alias"
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "istable": 1,
+ "editable_grid": 0,
+ "permissions": []
+}

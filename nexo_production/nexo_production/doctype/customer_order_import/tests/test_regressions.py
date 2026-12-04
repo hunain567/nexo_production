@@ -8,12 +8,12 @@ An expected failure is NOT working behaviour. run_tests.py counts it apart from 
 
 Fixed in Phase 3 (4 Dec 2026), with the tests of each layout the directive lists: D1, D2, D3, D4 (with the
 template's Read Hidden Rows), D5, D6 and D12 (with the template's Date Order).
+Fixed in Phase 4: D10, D13 and D16 (more tests in test_matching.py and test_site_matching.py).
 
 Where the fix will add something that does not exist yet (a field, a check), the test names it, so the
 test is the specification for that phase:
   D8  an Error check about the quantities, unless accepted_mismatch_reason is filled
   D9  an Error check when the attached file is not the one analyzed
-  D10 item "original_style_code"
   D15 Customer Order Import Check fields sheet, cell, expected, actual, action, issue_code
 """
 
@@ -619,7 +619,7 @@ class TestD9FileChanged(unittest.TestCase):
 # ------------------------------------------------------------------ interpretation (D10-D12)
 
 
-def casual_male_import():
+def casual_male_import(**values):
 	"""The Casual Male rebuilt file through the controller's extract_rows, with nothing in the system."""
 	sheets = h.read_rebuilt("casual_male_E27126-A")
 	sheet = sheets[0]
@@ -629,22 +629,41 @@ def casual_male_import():
 		 "target": ch.controller.LABEL_BY_TARGET.get(c["target"], ""), "size": c["size"]}
 		for c in ex.detect_columns(sheet, header, ex.size_names([]))
 	]
-	imp = ch.FakeImport(sheets=[{"sheet_name": sheet["name"], "include": 1, "header_row": header + 1}], mappings=mappings)
+	imp = ch.FakeImport(sheets=[{"sheet_name": sheet["name"], "include": 1, "header_row": header + 1}], mappings=mappings, **values)
 	with ch.patched(ch.controller):
 		imp.extract_rows(sheets)
 	return imp
 
 
 class TestD10OriginalStyle(unittest.TestCase):
+	"""Fixed in Phase 4: every row keeps the code exactly as the file has it, and its normalized form."""
+
 	def test_style_is_read_without_the_team(self):
 		self.assertEqual({row.style_code for row in casual_male_import().items}, {"NCAAP2193"})
 
-	@unittest.expectedFailure
 	def test_original_code_is_kept_on_every_row(self):
 		imp = casual_male_import()
 		originals = {row.get("original_style_code") for row in imp.items}
 		self.assertIn("NCAAP2193GEO", originals)
 		self.assertNotIn(None, originals)
+
+	def test_each_row_keeps_its_own_code_and_team(self):
+		imp = casual_male_import()
+		for row in imp.items:
+			self.assertTrue(row.original_style_code.startswith("NCAAP2193"))
+			self.assertEqual(row.normalized_style_code, row.original_style_code.lower())
+		self.assertEqual(len({row.original_style_code for row in imp.items}), len({row.team_text for row in imp.items}))
+
+	def test_matches_line_names_the_codes_it_was_read_from(self):
+		imp = casual_male_import()
+		line = next(m for m in imp.matches if m.match_for == "Style")
+		self.assertEqual(line.text_in_file, "NCAAP2193")
+		self.assertIn("Read from NCAAP2193", line.reason)
+		self.assertIn("NCAAP2193GEO", line.reason)
+
+	def test_kept_codes_are_their_own_original(self):
+		imp = casual_male_import(keep_style_codes=1)
+		self.assertTrue(all(row.style_code == row.original_style_code for row in imp.items))
 
 
 class TestD11CustomerFromLayout(unittest.TestCase):
@@ -748,7 +767,9 @@ class TestD12Dates(unittest.TestCase):
 
 
 class TestD13MatchingSpeed(unittest.TestCase):
-	@unittest.expectedFailure
+	"""Fixed in Phase 4: the names are indexed once; a text not in the system is looked up, not compared
+	with every name in Python."""
+
 	def test_unknown_texts_are_matched_quickly(self):
 		names = [f"ST{i:04d}" for i in range(3000)]
 		start = time.perf_counter()
@@ -776,9 +797,14 @@ class TestD15StructuredIssues(unittest.TestCase):
 
 
 class TestD16MatchAgain(unittest.TestCase):
-	@unittest.expectedFailure
+	"""Fixed in Phase 4: Match Again reads the file again only when the file, the sheets, the mapping, the
+	template or the Styles changed (more cases in test_matching.TestMatchAgain)."""
+
 	def test_match_again_does_not_read_the_file(self):
-		imp = complete_import()
+		imp = complete_import(file_hash="abc")
+		with ch.patched(ch.controller):
+			imp.extraction_key = imp.extraction_inputs_key("abc")  # what Analyze File keeps
+		imp.current_file_hash = lambda: "abc"
 		imp.read_sheets = mock.Mock(return_value=[])
 		imp.extract_rows = mock.Mock()
 		imp.match_records = mock.Mock(return_value=[])

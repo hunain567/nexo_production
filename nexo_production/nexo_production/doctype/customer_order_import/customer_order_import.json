@@ -5,7 +5,7 @@
  "custom": 0,
  "engine": "InnoDB",
  "creation": "2026-12-03 21:00:00",
- "modified": "2026-12-03 23:45:00",
+ "modified": "2026-12-04 20:00:00",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "autoname": "naming_series:",
@@ -218,6 +218,23 @@
    "label": "Items"
   },
   {
+   "fieldname": "section_break_matches",
+   "fieldtype": "Section Break",
+   "label": "Matches",
+   "description": "One line for each Style, Team, Color and Size text of the file: the record it is linked to and why. Select lines and use the Matches buttons to confirm, reject, choose another record or leave them unmatched."
+  },
+  {
+   "fieldname": "matches",
+   "fieldtype": "Table",
+   "label": "Matches",
+   "options": "Customer Order Import Match"
+  },
+  {
+   "fieldname": "section_break_items",
+   "fieldtype": "Section Break",
+   "label": "Items"
+  },
+  {
    "fieldname": "items",
    "fieldtype": "Table",
    "label": "Items",
@@ -342,6 +359,33 @@
    "read_only": 1
   },
   {
+   "fieldname": "extracted_on",
+   "fieldtype": "Datetime",
+   "label": "Read On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "matched_on",
+   "fieldtype": "Datetime",
+   "label": "Matched On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "extraction_key",
+   "fieldtype": "Data",
+   "label": "Read With",
+   "read_only": 1,
+   "hidden": 1,
+   "description": "Fingerprint of the file and the settings it was read with; Match Again reads the file again only when it changes."
+  },
+  {
+   "fieldname": "extraction_warnings",
+   "fieldtype": "Long Text",
+   "label": "Warnings From Reading",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
    "fieldname": "approved_by",
    "fieldtype": "Link",
    "label": "Approved By",
@@ -395,6 +439,9 @@
   "section_break_mapping",
   "mappings",
   "tab_items",
+  "section_break_matches",
+  "matches",
+  "section_break_items",
   "items",
   "tab_materials",
   "materials",
@@ -415,6 +462,10 @@
   "unmapped",
   "tab_log",
   "file_hash",
+  "extracted_on",
+  "matched_on",
+  "extraction_key",
+  "extraction_warnings",
   "approved_by",
   "approved_on",
   "error_log"
