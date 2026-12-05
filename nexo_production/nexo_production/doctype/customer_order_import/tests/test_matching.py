@@ -126,6 +126,21 @@ class TestCategories(unittest.TestCase):
 		first = [mt.match_text(t, ix) for t in ("SUB50283", "ABC125", "ST12", "ST1X")]
 		self.assertEqual(first, [mt.match_text(t, ix) for t in ("SUB50283", "ABC125", "ST12", "ST1X")])
 
+	def test_a_reused_result_is_a_copy(self):
+		ix = index(STYLES)
+		first = mt.match_text("SUB50283", ix)
+		first["alternatives"].clear()
+		first["reason"] = "changed"
+		again = mt.match_text("SUB50283", ix)
+		self.assertEqual(len(again["alternatives"]), 2)
+		self.assertNotEqual(again["reason"], "changed")
+
+	def test_aliases_are_never_taken_from_a_reused_result(self):
+		ix = index(COLORS)
+		self.assertIsNone(mt.match_text("NVY", ix)["proposed"])
+		self.assertEqual(mt.match_text("NVY", ix, customer_aliases={"nvy": "Navy Blue"})["proposed"], "Navy Blue")
+		self.assertIsNone(mt.match_text("NVY", ix)["proposed"])
+
 	def test_old_match_name_keeps_its_answers(self):
 		self.assertEqual(mt.match_name("s m", SIZES), ("S/M", "Exact"))
 		self.assertEqual(mt.match_name("NVY", COLORS, {"nvy": "Navy Blue"}), ("Navy Blue", "Alias"))

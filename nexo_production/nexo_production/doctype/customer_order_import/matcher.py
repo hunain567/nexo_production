@@ -247,12 +247,31 @@ class NameIndex:
 			self.normalized.setdefault(normalize(n), []).append(n)
 			self.compacted.setdefault(compact(n), []).append(n)
 		self.keys = list(self.normalized)
+		# Results for texts matched without aliases or customer rules: the same text asks again (a code
+		# on many rows, the same unknown code in many files of a run). Names only, no customer's data.
+		self.results = {}
 
 	def __contains__(self, name):
 		return name in self.exact
 
 
+MAX_KEPT_RESULTS = 20000
+
+
 def match_text(text, index, customer_aliases=None, general_aliases=None, affixes=None, owner_of=None, customer=None):
+	"""Every way the text could be a record of the index; see rank_text. A text matched with no aliases and
+	no customer rules is matched once per index and the result reused (each caller gets its own copy)."""
+	if customer_aliases or general_aliases or affixes or owner_of or not isinstance(text, str):
+		return rank_text(text, index, customer_aliases, general_aliases, affixes, owner_of, customer)
+	kept = index.results.get(text)
+	if kept is None:
+		kept = rank_text(text, index)
+		if len(index.results) < MAX_KEPT_RESULTS:
+			index.results[text] = kept
+	return dict(kept, conflicts=list(kept["conflicts"]), alternatives=[dict(a) for a in kept["alternatives"]])
+
+
+def rank_text(text, index, customer_aliases=None, general_aliases=None, affixes=None, owner_of=None, customer=None):
 	"""Every way the text could be a record of the index, ranked, with the reasons in plain words.
 
 	customer_aliases / general_aliases: {normalized text: record} approved for this customer / for all.
