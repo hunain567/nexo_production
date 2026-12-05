@@ -116,6 +116,7 @@ STUBBED = _install_frappe_stub()
 
 from .. import customer_order_import as controller  # noqa: E402
 from .. import generation  # noqa: E402
+from .. import validation  # noqa: E402
 
 
 class Row:
@@ -156,6 +157,8 @@ class FakeDocMixin:
 			"import_file": "/private/files/test.xlsx", "warnings": "", "duplicate_of": None,
 			"existing_customer_order": None, "customer_order": None, "approved_by": None, "total_qty": 0,
 			"extraction_key": None, "extraction_warnings": None, "extracted_on": None, "matched_on": None,
+			"read_issues": None, "accepted_mismatch_reason": None, "accepted_mismatch_key": None,
+			"mismatch_accepted_by": None, "mismatch_accepted_on": None,
 		}
 		defaults.update(values)
 		for key, value in defaults.items():
@@ -187,6 +190,12 @@ class FakeDocMixin:
 	def db_set(self, key, value, *args, **kwargs):
 		self.__dict__[key] = value
 
+	def reload(self):
+		pass  # the tests' import is the one in the database
+
+	def add_comment(self, comment_type, text=None, *args, **kwargs):
+		self.__dict__.setdefault("comments", []).append(text)
+
 	def check_permission(self, *args, **kwargs):
 		return True
 
@@ -196,6 +205,13 @@ class FakeDocMixin:
 
 class FakeImport(FakeDocMixin, controller.CustomerOrderImport):
 	"""A Customer Order Import with the real controller methods and no database."""
+
+
+def fake_sql(query, *args, **kwargs):
+	"""frappe.db.sql: a database lock is always free; counts are 0."""
+	if "get_lock" in query:
+		return [[1]]
+	return [[0, None]]
 
 
 def make_db(**overrides):
@@ -209,7 +225,9 @@ def make_db(**overrides):
 		set_value=lambda *a, **k: None,
 		get_single_value=lambda *a, **k: None,
 		get_descendants=lambda *a, **k: [],
-		sql=lambda *a, **k: [[0, None]],
+		sql=fake_sql,
+		after_commit=types.SimpleNamespace(add=lambda fn: None),
+		after_rollback=types.SimpleNamespace(add=lambda fn: None),
 	)
 	values.update(overrides)
 	return types.SimpleNamespace(**values)
@@ -225,13 +243,19 @@ def patched(module, **attributes):
 	need a site."""
 	stack = ExitStack()
 	stack.enter_context(mock.patch.object(module, "_", lambda text, *args: text))
+	if module is not validation:
+		# The checks are written in validation.py; the real _ needs a site's translations.
+		stack.enter_context(mock.patch.object(validation, "_", lambda text, *args: text))
 	attributes.setdefault("db", make_db())
 	attributes.setdefault("session", types.SimpleNamespace(user="test@example.com"))
 	attributes.setdefault("throw", throw)
+	attributes.setdefault("PermissionError", PermissionDenied)
 	attributes.setdefault("msgprint", lambda *a, **k: None)
 	attributes.setdefault("log_error", lambda *a, **k: None)
 	attributes.setdefault("get_all", lambda *a, **k: [])
 	attributes.setdefault("get_meta", no_meta)
+	attributes.setdefault("has_permission", lambda *a, **k: True)
+	attributes.setdefault("get_roles", lambda *a, **k: ["System Manager"])
 	for name, value in attributes.items():
 		stack.enter_context(mock.patch.object(module.frappe, name, value, create=True))
 	# The real now_datetime reads the site's time zone.
@@ -243,5 +267,11 @@ class Thrown(Exception):
 	"""What frappe.throw raises inside the tests."""
 
 
-def throw(message, *args, **kwargs):
+class PermissionDenied(Thrown):
+	"""frappe.PermissionError inside the tests."""
+
+
+def throw(message, exc=None, *args, **kwargs):
+	if isinstance(exc, type) and issubclass(exc, Thrown):
+		raise exc(message)
 	raise Thrown(message)

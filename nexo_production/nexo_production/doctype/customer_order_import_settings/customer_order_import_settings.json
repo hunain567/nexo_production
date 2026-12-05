@@ -5,7 +5,7 @@
  "custom": 0,
  "engine": "InnoDB",
  "creation": "2026-12-03 21:00:00",
- "modified": "2026-12-03 23:00:00",
+ "modified": "2026-12-05 12:00:00",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "issingle": 1,
@@ -40,6 +40,18 @@
    "label": "Minimum Match Score",
    "default": "60",
    "description": "Items scoring below this (0-100) are not suggested."
+  },
+  {
+   "fieldname": "section_break_approval",
+   "fieldtype": "Section Break",
+   "label": "Approval"
+  },
+  {
+   "fieldname": "mismatch_approver_role",
+   "fieldtype": "Link",
+   "label": "Role That Can Accept Quantity Differences",
+   "options": "Role",
+   "description": "Only users with this role (and System Managers) can accept quantities that differ from the file's totals. Empty: System Managers only."
   }
  ],
  "field_order": [
@@ -47,7 +59,9 @@
   "fabric_item_groups",
   "accessory_item_groups",
   "column_break_threshold",
-  "match_threshold"
+  "match_threshold",
+  "section_break_approval",
+  "mismatch_approver_role"
  ],
  "sort_field": "modified",
  "sort_order": "DESC",

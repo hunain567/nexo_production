@@ -29,6 +29,8 @@ frappe.ui.form.on("Customer Order Import", {
 	refresh(frm) {
 		show_warnings(frm);
 		render_summary(frm);
+		check_formatters(frm);
+		check_summary(frm);
 		const locked = ["Approved", "Order Created", "Generating", "Completed", "Cancelled"].includes(frm.doc.status)
 			|| (frm.doc.status === "Failed" && frm.doc.approved_by);
 		if (locked) {
@@ -92,8 +94,15 @@ frappe.ui.form.on("Customer Order Import", {
 			}
 		} else {
 			frm.add_custom_button(__("Create Customer Order"), () => create_order(frm));
-			frm.change_custom_button_type(__("Create Customer Order"), null, missing ? "default" : "primary");
+			frm.change_custom_button_type(__("Create Customer Order"), null, missing || critical_checks(frm).length ? "default" : "primary");
+			block_when_critical(frm, __("Create Customer Order"));
 			frm.add_custom_button(__("Check"), () => validate_import(frm), __("Actions"));
+		}
+		if ((frm.doc.checks || []).some((c) => is_critical(c) && String(c.issue_code || "").startsWith("QTY_"))) {
+			frm.add_custom_button(__("Accept Quantity Differences"), () => accept_quantity_differences(frm), __("Actions"));
+		}
+		if ((frm.doc.checks || []).length) {
+			frm.add_custom_button(__("Show Checks"), () => show_checks(frm), __("View"));
 		}
 		frm.add_custom_button(__("Read Again"), () => run(frm, "extract"), __("Actions"));
 		frm.add_custom_button(__("Match Again"), () => run(frm, "match"), __("Actions"));
@@ -304,7 +313,9 @@ function generation_buttons(frm) {
 		);
 	}
 	if (doc.status === "Approved" || (doc.status === "Failed" && !doc.customer_order)) {
-		step("generate", doc.status === "Failed" ? __("Try Again") : __("Generate Customer Order"), __("Making Teams, Styles and the Customer Order..."));
+		const label = doc.status === "Failed" ? __("Try Again") : __("Generate Customer Order");
+		step("generate", label, __("Making Teams, Styles and the Customer Order..."));
+		block_when_critical(frm, label);
 		frm.add_custom_button(__("Reopen"), () => frm.call({ method: "reopen", doc: doc, freeze: true }).then(() => frm.reload_doc()));
 	} else if (doc.status === "Order Created" || (doc.status === "Failed" && doc.customer_order)) {
 		step("create_plms", doc.status === "Failed" ? __("Try Again") : __("Create PLMs"), __("Making PLMs..."));
@@ -599,4 +610,132 @@ function choose_record(frm) {
 		},
 	});
 	dialog.show();
+}
+
+// ------------------------------------------------------------------ checks (Phase 5)
+// The form only shows the checks; Generate checks everything again on the server.
+
+const LEVEL_COLOR = { Critical: "red", Error: "red", Warning: "orange", Info: "blue" };
+
+function is_critical(c) {
+	return c.level === "Critical" || c.level === "Error";
+}
+
+function critical_checks(frm) {
+	return (frm.doc.checks || []).filter(is_critical);
+}
+
+function block_when_critical(frm, label) {
+	const critical = critical_checks(frm);
+	const button = frm.custom_buttons && frm.custom_buttons[label];
+	if (!button || !critical.length) return;
+	button.prop("disabled", true).attr("title", __("{0} critical checks must be solved first.", [critical.length]));
+}
+
+function go_to_row(frm, check) {
+	const row = (frm.doc.items || []).find((r) => r.idx === cint(check.item_row));
+	if (!row) {
+		frm.scroll_to_field("checks");
+		return;
+	}
+	frm.scroll_to_field("items");
+	const grid_row = frm.fields_dict.items.grid.get_row(row.name);
+	if (grid_row) {
+		grid_row.wrapper.addClass("highlight");
+		setTimeout(() => grid_row.wrapper.removeClass("highlight"), 3000);
+	}
+}
+
+function check_summary(frm) {
+	const checks = frm.doc.checks || [];
+	if (!checks.length || ["Order Created", "Completed", "Cancelled"].includes(frm.doc.status)) return;
+	const critical = critical_checks(frm);
+	const warnings = checks.filter((c) => c.level === "Warning").length;
+	if (!critical.length) {
+		frm.dashboard.set_headline_alert(__("No critical checks, {0} warnings. The Customer Order can be made.", [warnings]), "green");
+		return;
+	}
+	const first = critical[0];
+	const where = [first.sheet, first.cell, first.item_row ? __("Row #{0}", [first.item_row]) : ""].filter(Boolean).join(" ");
+	frm.dashboard.set_headline_alert(
+		`<span>${__("{0} critical, {1} warnings. The Customer Order can't be made yet.", [critical.length, warnings])}<br>
+		${frappe.utils.escape_html(first.message)} ${where ? `(${frappe.utils.escape_html(where)})` : ""}</span>
+		<button class="btn btn-xs btn-default coi-go-row" style="margin-left:8px">${__("Go to Row")}</button>
+		<button class="btn btn-xs btn-default coi-all-checks" style="margin-left:4px">${__("Show Checks")}</button>`,
+		"red"
+	);
+	frm.dashboard.$wrapper.find(".coi-go-row").on("click", () => go_to_row(frm, first));
+	frm.dashboard.$wrapper.find(".coi-all-checks").on("click", () => show_checks(frm));
+}
+
+function show_checks(frm) {
+	const esc = (v) => frappe.utils.escape_html(v == null ? "" : String(v));
+	const d = new frappe.ui.Dialog({
+		title: __("Checks"),
+		size: "extra-large",
+		fields: [
+			{ fieldname: "level", label: __("Level"), fieldtype: "Select", options: ["", "Critical", "Warning", "Info"].join("\n"),
+				change: () => draw() },
+			{ fieldtype: "Column Break" },
+			{ fieldname: "category", label: __("Category"), fieldtype: "Select",
+				options: ["", "Reading", "Matching", "Checking the Order"].join("\n"), change: () => draw() },
+			{ fieldtype: "Section Break" },
+			{ fieldname: "list", fieldtype: "HTML" },
+		],
+	});
+	const draw = () => {
+		const level = d.get_value("level");
+		const category = d.get_value("category");
+		const rows = (frm.doc.checks || []).filter(
+			(c) => (!level || c.level === level || (level === "Critical" && c.level === "Error")) && (!category || c.category === category)
+		);
+		const body = rows
+			.map(
+				(c, i) => `<tr>
+				<td><span class="indicator-pill ${LEVEL_COLOR[c.level] || "gray"}">${esc(__(c.level))}</span></td>
+				<td>${esc(c.issue_code)}</td>
+				<td>${esc(c.message)}${c.action ? `<div class="text-muted small">${esc(c.action)}</div>` : ""}</td>
+				<td>${esc([c.sheet, c.cell].filter(Boolean).join(" "))}</td>
+				<td>${esc(c.expected)}</td><td>${esc(c.actual)}</td>
+				<td>${c.item_row ? `<button class="btn btn-xs btn-default" data-i="${i}">${__("Row #{0}", [c.item_row])}</button>` : ""}</td>
+			</tr>`
+			)
+			.join("");
+		const html = $(`<table class="table table-bordered table-sm small">
+			<thead><tr><th>${__("Level")}</th><th>${__("Code")}</th><th>${__("Message")}</th><th>${__("Cell")}</th>
+			<th>${__("Expected")}</th><th>${__("Actual")}</th><th></th></tr></thead>
+			<tbody>${body || `<tr><td colspan="7" class="text-muted">${__("No checks")}</td></tr>`}</tbody></table>`);
+		html.find("button[data-i]").on("click", function () {
+			d.hide();
+			go_to_row(frm, rows[cint($(this).attr("data-i"))]);
+		});
+		d.fields_dict.list.$wrapper.empty().append(html);
+	};
+	draw();
+	d.show();
+}
+
+function accept_quantity_differences(frm) {
+	const qty = critical_checks(frm).filter((c) => String(c.issue_code || "").startsWith("QTY_"));
+	frappe.prompt(
+		[
+			{ fieldtype: "HTML", options: `<p>${__("These quantities differ from the file's own totals:")}</p><ul>${qty
+				.map((c) => `<li>${frappe.utils.escape_html(c.message)}</li>`)
+				.join("")}</ul>` },
+			{ fieldname: "reason", label: __("Reason"), fieldtype: "Small Text", reqd: 1 },
+		],
+		(values) =>
+			frm.call({ method: "accept_quantity_differences", doc: frm.doc, args: { reason: values.reason }, freeze: true })
+				.then(() => frm.reload_doc()),
+		__("Accept Quantity Differences"),
+		__("Accept")
+	);
+}
+
+function check_formatters(frm) {
+	const df = frappe.meta.get_docfield("Customer Order Import Check", "level", frm.doc.name);
+	if (df) {
+		df.formatter = (value) =>
+			value ? `<span class="indicator-pill ${LEVEL_COLOR[value] || "gray"}">${frappe.utils.escape_html(__(value))}</span>` : "";
+	}
 }

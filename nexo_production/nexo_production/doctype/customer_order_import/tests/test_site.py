@@ -41,6 +41,5 @@ class TestInstalledDocTypes(unittest.TestCase):
 		self.assertTrue({"customer", "customer_po_number", "order_date", "ship_date", "items"} <= self.fields("Customer Order"))
 		self.assertTrue({"style", "colorway", "team", "color", "size", "qty"} <= self.fields("Customer Order Item"))
 
-	@unittest.expectedFailure
 	def test_d15_check_rows_are_structured(self):
 		self.assertTrue({"sheet", "cell", "expected", "actual", "action", "issue_code"} <= self.fields("Customer Order Import Check"))

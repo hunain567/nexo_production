@@ -9,12 +9,15 @@ the import is marked Failed with the reason, and the step can be run again. Exis
 changed: a Team, Style or PLM that already exists is used as it is.
 """
 
+import hashlib
+
 import frappe
 from frappe import _
 from frappe.utils import cint, flt
 
 from nexo_production.nexo_production.doctype.plm.style_loader import CHILD_TABLES
 
+from . import validation
 from .calculations import child_rows, production_source
 
 OPEN_ORDER_STATUSES = ("Confirmed", "In Production")
@@ -34,6 +37,7 @@ def run_step(imp, step, method):
 			imp.name,
 			{"status": "Failed", "error_log": f"{step}: {message}\n\n{frappe.get_traceback()}"[-8000:]},
 		)
+		audit(imp, _("{0} failed and nothing was kept: {1}").format(step, message))
 		frappe.db.commit()
 		frappe.throw(
 			_("{0} failed and nothing was kept: {1}").format(step, message) + "<br>" + _("Fix it and click Try Again."),
@@ -41,23 +45,69 @@ def run_step(imp, step, method):
 		)
 
 
+def audit(imp, text):
+	"""A line in the import's timeline (Comment): who, when and what."""
+	imp.add_comment("Info", text[:1000])
+
+
+LOCK_WAIT = 10  # seconds a Generate waits for another one making the same PO
+
+
+def hold_lock(name, timeout=None):
+	"""A database lock (MariaDB GET_LOCK) held until this request's transaction ends, so two requests
+	can't make the same order at once. False when another request holds it."""
+	got = frappe.db.sql("select get_lock(%s, %s)", (name, LOCK_WAIT if timeout is None else timeout))
+	if not got or not got[0][0]:
+		return False
+
+	def release():
+		frappe.db.sql("select release_lock(%s)", (name,))
+
+	frappe.db.after_commit.add(release)
+	frappe.db.after_rollback.add(release)
+	return True
+
+
+def order_lock_name(customer, po):
+	key = hashlib.sha1(f"{customer}\x1f{validation.po_key(po)}".encode()).hexdigest()[:40]
+	return f"coi-order-{key}"
+
+
 @frappe.whitelist()
 def generate(name):
-	"""Step 1: Teams, Styles and the Customer Order of an approved import."""
+	"""Step 1: Teams, Styles and the Customer Order of an approved import.
+
+	Everything is checked here again, on the server, whatever the form showed: the user's rights, that this
+	import has made no order yet (with the import's row locked, so a second click waits and then finds the
+	order), that no Customer Order exists for the customer and PO (with a database lock on the customer
+	and PO, so two imports of the same PO can't make two orders at once), that the file is the one that was
+	read and was read with today's settings, and every Critical check. A blocked attempt makes nothing,
+	and it is kept in the import's timeline with its reasons."""
 	imp = frappe.get_doc("Customer Order Import", name)
 	imp.check_permission("write")
+	if not frappe.has_permission("Customer Order", "create"):
+		frappe.throw(_("You are not allowed to make Customer Orders."), frappe.PermissionError)
+	# The import's row is locked until this request ends; a second Generate waits here.
+	frappe.db.sql("select name from `tabCustomer Order Import` where name = %s for update", name)
+	imp.reload()
+	if imp.customer_order and frappe.db.exists("Customer Order", imp.customer_order):
+		return blocked(imp, [_("Customer Order {0} is already made from this import.").format(imp.customer_order)], "GEN_ALREADY_MADE")
 	if imp.plan_production:
 		if imp.status not in ("Approved", "Failed") or not imp.approved_by:
 			frappe.throw(_("Approve the import first."))
 	elif imp.status in ("Order Created", "Completed", "Cancelled"):
 		frappe.throw(_("This import is {0}.").format(_(imp.status)))
-	if imp.customer_order and frappe.db.exists("Customer Order", imp.customer_order):
-		frappe.throw(_("Customer Order {0} is already made from this import.").format(imp.customer_order))
+	if imp.customer and imp.customer_po_number and not hold_lock(order_lock_name(imp.customer, imp.customer_po_number)):
+		return blocked(imp, [_("Another user is making the Customer Order for PO {0} right now. Try again in a moment.").format(imp.customer_po_number)], "GEN_IN_PROGRESS")
+	audit(imp, _("Generate clicked."))
 	errors = imp.run_checks()
 	if errors:
-		frappe.throw(_("Fix these first:") + "<br>" + "<br>".join(frappe.utils.escape_html(e["message"]) for e in errors))
+		if any(e.get("issue_code") == "DUP_ORDER_EXISTS" for e in errors):
+			audit(imp, _("Duplicate found: {0}").format("; ".join(e["message"] for e in errors if e.get("issue_code") == "DUP_ORDER_EXISTS")))
+		return blocked(imp, [e["message"] for e in errors], "GEN_CHECKS_FAILED")
 
 	run_step(imp, _("Customer Order"), make_order)
+	audit(imp, _("Customer Order {0} made as Draft.").format(imp.customer_order))
 	imp.learn()
 	link = f'<a href="/app/customer-order/{imp.customer_order}">{imp.customer_order}</a>'
 	frappe.msgprint(
@@ -70,6 +120,17 @@ def generate(name):
 	return imp.customer_order
 
 
+def blocked(imp, reasons, code):
+	"""Nothing is made: the reasons are shown and kept in the timeline."""
+	audit(imp, _("Generate stopped ({0}): {1}").format(code, "; ".join(reasons))[:1000])
+	frappe.msgprint(
+		_("The Customer Order was not made:") + "<br>" + "<br>".join(frappe.utils.escape_html(r) for r in reasons),
+		title=_("Not Generated"),
+		indicator="red",
+	)
+	return {"blocked": 1, "code": code, "reasons": reasons}
+
+
 def make_order(imp):
 	make_teams(imp)
 	if imp.plan_production:
@@ -80,6 +141,7 @@ def make_order(imp):
 	order.customer_po_number = imp.customer_po_number
 	order.order_date = imp.order_date
 	order.ship_date = imp.ship_date
+	order.status = "Draft"  # never confirmed by the import: the user checks and confirms it
 	order.comments = _("Imported from {0} ({1}).").format(imp.name, imp.file_name or "")
 	for row in imp.items:
 		order.append(

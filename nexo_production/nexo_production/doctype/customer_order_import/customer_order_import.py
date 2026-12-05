@@ -10,8 +10,9 @@ from frappe.utils import cint, flt, getdate
 from .excel_reader import ExcelReadError, read_workbook
 from .calculations import calculate, prepare_styles
 from .matcher import DEFAULT_THRESHOLD, NameIndex, match_material, match_text
+from . import validation
 from .extractor import (
-	MUST_FIX,
+	Issue,
 	interpret_date,
 	is_no_date,
 	must_fix,
@@ -74,98 +75,59 @@ class CustomerOrderImport(Document):
 	# ------------------------------------------------------------------ validation and approval
 
 	def run_checks(self):
-		"""Errors stop the approval; warnings are shown but do not."""
-		checks = []
-
-		def add(level, area, message):
-			checks.append({"level": level, "area": area, "message": message[:1000]})
-
-		if not self.customer:
-			add("Error", _("Order"), _("Select the Customer."))
-		if not self.customer_po_number:
-			add("Error", _("Order"), _("Enter the Customer PO Number."))
-		if not self.order_date:
-			add("Error", _("Order"), _("Enter the Order Date."))
-		if not self.items:
-			add("Error", _("Items"), _("No order rows were read from the file."))
-		if self.existing_customer_order and not self.allow_duplicate_po:
-			add(
-				"Error",
-				_("Duplicate"),
-				_("Customer Order {0} already exists for PO {1}. Tick Allow Same PO Again if this is a new order.").format(
-					self.existing_customer_order, self.customer_po_number
-				),
-			)
-		if self.duplicate_of:
-			add("Warning", _("Duplicate"), _("This file or PO was also imported in {0}.").format(self.duplicate_of))
-		for line in (self.warnings or "").split("\n"):
-			if not line.startswith(MUST_FIX):
-				continue
-			head, _sep, text = line.partition(": ")
-			field = MUST_FIX_FIELDS.get(head[len(MUST_FIX) :].strip(" ()"))
-			if field and self.get(field):
-				continue  # the user has entered the value the file did not give clearly
-			add("Error", _("File"), text or line)
-
-		for label, field, text_field in ((_("Style"), "style", "style_code"), (_("Size"), "size", "size_text"), (_("Color"), "color", "color_text")):
-			missing = sorted({row.get(text_field) or _("(empty)") for row in self.items if not row.get(field)})
-			if missing:
-				add("Error", _("Items"), _("{0} not found: {1}. Click Fix Missing to create or link them.").format(label, ", ".join(missing[:15])))
-		teams = sorted({row.team_text for row in self.items if row.team_text and not row.team})
-		if teams:
-			if self.create_missing_teams:
-				add("Warning", _("Items"), _("{0} new Teams will be made: {1}").format(len(teams), ", ".join(teams[:15]) + (" ..." if len(teams) > 15 else "")))
-			else:
-				add("Error", _("Items"), _("Teams not found: {0}. Link them, or tick Create Missing Teams.").format(", ".join(teams[:15])))
-
-		seen = {}
-		for row in self.items:
-			key = (row.style or row.style_code, row.colorway, row.team or row.team_text, row.color or row.color_text, row.size or row.size_text)
-			if key in seen:
-				add("Error", _("Items"), _("Row #{0} repeats Row #{1} ({2} / {3} / {4}).").format(row.idx, seen[key], row.style_code, row.team or row.team_text or "", row.size or ""))
-			seen[key] = row.idx
-			if cint(row.qty) <= 0:
-				add("Error", _("Items"), _("Row #{0}: Qty must be more than 0.").format(row.idx))
-
-		for style_row in (self.get("style_rows") or []) if self.plan_production else []:
-			if not style_row.style:
-				if not style_row.dress_category:
-					add("Error", _("Styles"), _("Style {0} is new: select its Dress Category.").format(style_row.style_code))
-				if not style_row.copy_from_style:
-					add("Error", _("Styles"), _("Style {0} is new: select Copy From Style for its parts and markers.").format(style_row.style_code))
-			if style_row.source and style_row.source.startswith(_("Suggested:")):
-				add(
-					"Warning",
-					_("Styles"),
-					_("Style {0}: parts, markers and consumption are taken from {1}, the closest existing style. Check them before approving.").format(
-						style_row.style_code, style_row.copy_from_style
-					),
-				)
-			for line in (style_row.missing or "").splitlines():
-				# A new style without Copy From Style is already an error above.
-				if line and not line.startswith(_("New style")) and not (not style_row.style and line.startswith(_("No parts"))):
-					add("Warning", _("Styles"), _("Style {0}: {1}").format(style_row.style_code, line))
-
-		review = [row for row in self.materials if not row.item]
-		if review and self.plan_production:
-			add(
-				"Warning",
-				_("Materials"),
-				_("{0} fabrics and accessories from the file have no Item: {1}").format(
-					len(review), ", ".join(r.excel_description[:40] for r in review[:5])
-				),
-			)
+		"""Every check of the import (see validation.py); sets the Checks table and returns the checks that
+		stop the Customer Order (Critical)."""
+		checks = validation.run_checks(self)
 		self.set("checks", checks)
-		return [c for c in checks if c["level"] == "Error"]
+		return validation.blocking(checks)
 
 	@frappe.whitelist()
 	def validate_import(self):
 		self.check_permission("write")
+		had_errors = any(c.level in validation.BLOCKING for c in self.get("checks") or [])
 		errors = self.run_checks()
 		if self.status not in LOCKED_STATUSES:
 			self.status = "Matched" if errors else "Validated"
 		self.save()
-		return {"errors": len(errors), "warnings": len(self.checks) - len(errors)}
+		warnings = len([c for c in self.checks if c.level == validation.WARNING])
+		audit(self, _("Validated: {0} critical, {1} warnings.").format(len(errors), warnings))
+		if had_errors and not errors:
+			audit(self, _("All critical checks are solved."))
+		return {"errors": len(errors), "warnings": warnings}
+
+	@frappe.whitelist()
+	def accept_quantity_differences(self, reason):
+		"""Accept that the quantities read differ from the file's own totals (QTY_* checks), with a reason.
+		Only a user with the role set in Customer Order Import Settings (or a System Manager) can; it is
+		recorded with the user and time, and holds only for the differences there are now: if the file is
+		read again and they change, they stop the order again."""
+		self.check_permission("write")
+		if is_locked(self):
+			frappe.throw(_("This import is {0}. Click Reopen to change it.").format(_(self.status)))
+		role = frappe.db.get_single_value("Customer Order Import Settings", "mismatch_approver_role")
+		roles = frappe.get_roles()
+		if "System Manager" not in roles and not (role and role in roles):
+			frappe.throw(
+				_("Only a user with the role {0} can accept quantity differences.").format(role or "System Manager"),
+				frappe.PermissionError,
+			)
+		reason = (reason or "").strip()
+		if len(reason) < 10:
+			frappe.throw(_("Write why the quantities may differ from the file's totals (at least 10 characters)."))
+		issues = validation.read_issues(self)
+		key = validation.mismatch_key(issues)
+		if not key:
+			frappe.throw(_("There are no quantity differences to accept."))
+		self.accepted_mismatch_reason = reason[:1000]
+		self.accepted_mismatch_key = key
+		self.mismatch_accepted_by = frappe.session.user
+		self.mismatch_accepted_on = frappe.utils.now_datetime()
+		self.run_checks()
+		self.save()
+		audit(self, _("Quantity differences accepted: {0}").format(reason))
+		return True
+
+
 
 	@frappe.whitelist()
 	def approve(self):
@@ -406,6 +368,7 @@ class CustomerOrderImport(Document):
 		self.extract_rows(sheets)
 		self.status = "Matched"
 		self.save()
+		audit(self, _("Analyzed: {0} rows, {1} pieces (file {2}).").format(len(self.items), self.total_qty, (self.file_hash or "")[:12]))
 		return self.summary()
 
 	@frappe.whitelist()
@@ -779,6 +742,17 @@ class CustomerOrderImport(Document):
 		if not items:
 			warnings.append(_("No order rows were read. Check the Header Row and Column Mapping in the Sheets tab."))
 		self.extraction_warnings = "\n".join(dict.fromkeys(warnings))
+		issues = []
+		for w in dict.fromkeys(warnings):
+			issues.append(w.as_dict() if isinstance(w, Issue) else {"message": str(w), "code": "READ_NOTE", "level": "Warning"})
+		for sheet in sheets:
+			if sheet.get("totals_checked") == 0 and any(i.get("sheet") == sheet["name"] for i in items):
+				issues.append({"message": _("Sheet {0} gives no total to check the quantities against.").format(sheet["name"]),
+					"code": "READ_NO_FILE_TOTAL", "level": "Info", "sheet": sheet["name"]})
+		self.read_issues = json.dumps(issues, default=str)
+		if self.accepted_mismatch_reason and self.accepted_mismatch_key != validation.mismatch_key(issues):
+			# The differences accepted are not the ones there are now: the acceptance no longer holds.
+			audit(self, _("The quantity differences changed after they were accepted; they must be checked again."))
 		self.extraction_key = self.extraction_inputs_key(self.file_hash)
 		self.extracted_on = frappe.utils.now_datetime()
 		self.match_only()
@@ -888,6 +862,7 @@ class CustomerOrderImport(Document):
 		reasons = self.read_again_reasons()
 		if reasons:
 			self.extract_rows(self.read_sheets())
+			audit(self, _("Read again before matching, because {0}.").format(", ".join(reasons)))
 			frappe.msgprint(
 				_("The file was read again before matching, because {0}.").format(", ".join(reasons)),
 				title=_("Read Again"),
@@ -1225,38 +1200,21 @@ class CustomerOrderImport(Document):
 		return out
 
 	def duplicate_warnings(self):
-		"""Same file or same customer PO imported before, or already made as a Customer Order."""
+		"""Same file or same customer PO imported before, or already made as a Customer Order (looked up now;
+		Validate and Generate look again)."""
 		warnings = []
-		self.duplicate_of = None
-		self.existing_customer_order = None
-		if self.file_hash:
-			other = frappe.db.get_value(
-				"Customer Order Import",
-				{"file_hash": self.file_hash, "name": ("!=", self.name or ""), "status": ("not in", CLOSED_STATUSES)},
-				"name",
+		orders = validation.find_existing_orders(self.customer, self.customer_po_number)
+		self.existing_customer_order = orders[0].name if orders else None
+		for order in orders:
+			warnings.append(_("Customer Order {0} already exists for PO {1}.").format(order.name, self.customer_po_number))
+		others = validation.find_other_imports(self)
+		self.duplicate_of = others[0][0] if others else None
+		for name, how in others:
+			warnings.append(
+				_("This file was already imported in {0}.").format(name)
+				if how == "file"
+				else _("PO {0} is also being imported in {1}.").format(self.customer_po_number, name)
 			)
-			if other:
-				self.duplicate_of = other
-				warnings.append(_("This file was already imported in {0}.").format(other))
-		if self.customer_po_number:
-			filters = {"customer_po_number": self.customer_po_number, "status": ("!=", "Cancelled")}
-			if self.customer:
-				filters["customer"] = self.customer
-			order = frappe.db.get_value("Customer Order", filters, "name")
-			if order:
-				self.existing_customer_order = order
-				warnings.append(_("Customer Order {0} already exists for PO {1}.").format(order, self.customer_po_number))
-			import_filters = {
-				"customer_po_number": self.customer_po_number,
-				"name": ("!=", self.name or ""),
-				"status": ("not in", CLOSED_STATUSES),
-			}
-			if self.customer:
-				import_filters["customer"] = self.customer
-			other = frappe.db.get_value("Customer Order Import", import_filters, "name")
-			if other and other != self.duplicate_of:
-				self.duplicate_of = self.duplicate_of or other
-				warnings.append(_("PO {0} is also being imported in {1}.").format(self.customer_po_number, other))
 		return warnings
 
 	def summary(self):
@@ -1320,16 +1278,26 @@ def prepare_for_approval(po):
 		"consumption": [{"style": c.style_code, "marker": c.marker, "fabric": c.fabric, "consumption": c.consumption, "uom": c.uom} for c in doc.consumption],
 		"materials": [{"file": m.excel_description, "item": m.item, "status": m.match_status, "score": m.confidence} for m in doc.materials],
 		"suggestions_used": accepted,
-		"errors": [c.message for c in doc.checks if c.level == "Error"],
+		"errors": [c.message for c in doc.checks if c.level in validation.BLOCKING],
 		"warnings": [c.message for c in doc.checks if c.level == "Warning"],
 	}
+
+
+def audit(imp, text):
+	"""A line in the import's timeline: who, when and what (Comment, as Frappe keeps them)."""
+	if not imp.name or not hasattr(imp, "add_comment"):
+		return
+	imp.add_comment("Info", text[:1000])
 
 
 def date_message(label, cell, value, problem):
 	"""A date the file gives that was not read: Must fix while the field is empty; 'TBA' (no date yet in
 	the file) is only a warning, as the order may have no date yet."""
 	text = _("{0} in {1}: {2}").format(_(label), cell, problem)
-	return text if is_no_date(value) else must_fix(text, label)
+	if is_no_date(value):
+		return Issue(text, "DATE_NOT_GIVEN", "Warning", source_value=str(value))
+	return must_fix(text, label, code="DATE_NOT_CLEAR", source_value=str(value), cell=cell,
+		action=_("Enter the {0}; set Date Order in the customer's template for the next file.").format(_(label)))
 
 
 def is_locked(doc):

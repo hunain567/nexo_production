@@ -5,7 +5,7 @@
  "custom": 0,
  "engine": "InnoDB",
  "creation": "2026-12-03 21:00:00",
- "modified": "2026-12-04 00:00:00",
+ "modified": "2026-12-05 12:00:00",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "fields": [
@@ -13,10 +13,11 @@
    "fieldname": "level",
    "fieldtype": "Select",
    "label": "Level",
-   "options": "Error\nWarning",
+   "options": "Critical\nWarning\nInfo\nError",
    "in_list_view": 1,
    "columns": 1,
-   "read_only": 1
+   "read_only": 1,
+   "description": "Critical stops the Customer Order; Warning asks you to look; Info only tells. Error is Critical, kept for checks made before."
   },
   {
    "fieldname": "area",
@@ -31,14 +32,105 @@
    "fieldtype": "Small Text",
    "label": "Message",
    "in_list_view": 1,
-   "columns": 8,
+   "columns": 5,
+   "read_only": 1
+  },
+  {
+   "fieldname": "issue_code",
+   "fieldtype": "Data",
+   "label": "Code",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "blocks_generation",
+   "fieldtype": "Check",
+   "label": "Stops the Order",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_where",
+   "fieldtype": "Section Break",
+   "label": "Where"
+  },
+  {
+   "fieldname": "sheet",
+   "fieldtype": "Data",
+   "label": "Sheet",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cell",
+   "fieldtype": "Data",
+   "label": "Cell or Rows",
+   "read_only": 1
+  },
+  {
+   "fieldname": "item_row",
+   "fieldtype": "Int",
+   "label": "Items Row",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "column_break_values",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "source_value",
+   "fieldtype": "Data",
+   "label": "Value in File",
+   "read_only": 1
+  },
+  {
+   "fieldname": "expected",
+   "fieldtype": "Data",
+   "label": "Expected",
+   "read_only": 1
+  },
+  {
+   "fieldname": "actual",
+   "fieldtype": "Data",
+   "label": "Read",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_action",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "category",
+   "fieldtype": "Select",
+   "label": "Found While",
+   "options": "Reading\nMatching\nChecking the Order",
+   "read_only": 1
+  },
+  {
+   "fieldname": "action",
+   "fieldtype": "Small Text",
+   "label": "What to Do",
    "read_only": 1
   }
  ],
  "field_order": [
   "level",
   "area",
-  "message"
+  "message",
+  "issue_code",
+  "blocks_generation",
+  "section_break_where",
+  "sheet",
+  "cell",
+  "item_row",
+  "column_break_values",
+  "source_value",
+  "expected",
+  "actual",
+  "section_break_action",
+  "category",
+  "action"
  ],
  "sort_field": "modified",
  "sort_order": "DESC",

@@ -27,8 +27,25 @@ except ImportError:  # pragma: no cover
 MUST_FIX = "Must fix"
 
 
-def must_fix(text, field=None):
-	return f"{MUST_FIX} ({field}): {text}" if field else f"{MUST_FIX}: {text}"
+class Issue(str):
+	"""A message that also says what it is: a code, a level (Critical stops the order, Warning asks the user
+	to look, Info only tells) and where (sheet, cell), with the expected and actual values when there are.
+	It is still the plain message wherever text is used."""
+
+	def __new__(cls, text, code, level="Warning", **details):
+		self = super().__new__(cls, text)
+		self.code = code
+		self.level = level
+		self.details = {k: v for k, v in details.items() if v not in (None, "")}
+		return self
+
+	def as_dict(self):
+		return {"message": str(self), "code": self.code, "level": self.level, **self.details}
+
+
+def must_fix(text, field=None, code="READ_MUST_FIX", **details):
+	text = f"{MUST_FIX} ({field}): {text}" if field else f"{MUST_FIX}: {text}"
+	return Issue(text, code, "Critical", field=field, **details)
 
 
 # Column targets. "size_qty" is a column whose header is a size and whose cells are quantities.
@@ -902,8 +919,9 @@ def extract_sheet(sheet, header_row, columns, defaults=None, read_hidden=False):
 	# The file's own TOTAL column and TOTAL row are used to check what was read.
 	total_cols = [col["col_index"] for col in by_target.get("ignore", []) if "total" in normalize(col.get("header")).split()]
 	total_col = total_cols[0] if size_cols and total_cols else None
-	row_mismatches = []
+	row_mismatches, mismatch_cells = [], []
 	read_all = read_since_total = 0
+	totals_checked = 0
 
 	carried = {}
 	seen_materials = set()
@@ -929,11 +947,16 @@ def extract_sheet(sheet, header_row, columns, defaults=None, read_hidden=False):
 			stated = to_number(row[total_col]) if total_col is not None and total_col < len(row) else None
 			if stated is None:
 				stated = to_number(row[single["qty"]]) if "qty" in single and single["qty"] < len(row) else None
+			if stated is not None:
+				totals_checked += 1
 			if stated is not None and stated not in (read_since_total, read_all):
-				warnings.append(
+				warnings.append(Issue(
 					f"Sheet {name} row {r + 1}: the file's total is {fmt_number(stated)} but "
-					f"{fmt_number(read_since_total)} was read. Check the rows above it."
-				)
+					f"{fmt_number(read_since_total)} was read. Check the rows above it.",
+					"QTY_TOTAL_ROW_MISMATCH", "Critical", sheet=name, cell=f"row {r + 1}", row_no=r + 1,
+					expected=fmt_number(stated), actual=fmt_number(read_since_total),
+					action="Check the rows above the total in the file, and the column mapping.",
+				))
 			read_since_total = 0
 		if all(v is None for v in row) or is_total_row(row):
 			running = {}
@@ -985,8 +1008,11 @@ def extract_sheet(sheet, header_row, columns, defaults=None, read_hidden=False):
 					row_qty += qty
 					items.append({**base, "size_text": col["size"], "qty": qty, "source": cell_ref(r, col["col_index"])})
 			stated = to_number(row[total_col]) if total_col is not None and total_col < len(row) else None
+			if stated is not None and row_qty:
+				totals_checked += 1
 			if stated is not None and row_qty and stated != row_qty:
 				row_mismatches.append(f"row {r + 1}: sizes {fmt_number(row_qty)}, total {fmt_number(stated)}")
+				mismatch_cells.append((r, stated, row_qty))
 			read_all += row_qty
 			read_since_total += row_qty
 		elif "qty" in single:
@@ -1049,11 +1075,13 @@ def extract_sheet(sheet, header_row, columns, defaults=None, read_hidden=False):
 	if skipped_hidden:
 		rows_text = ", ".join(str(r + 1) for r, _q in skipped_hidden[:10]) + (" ..." if len(skipped_hidden) > 10 else "")
 		kinds = sorted({row_states.get(r, "hidden") for r, _q in skipped_hidden})
-		warnings.append(
+		warnings.append(Issue(
 			f"Sheet {name}: {len(skipped_hidden)} rows hidden in Excel ({', '.join(kinds)}) were not read: rows {rows_text}, "
 			f"{fmt_number(sum(q for _r, q in skipped_hidden))} pieces. Their values are under Unmapped Values. "
-			f"To read them, tick Read Hidden Rows in the customer's template and click Read Again."
-		)
+			f"To read them, tick Read Hidden Rows in the customer's template and click Read Again.",
+			"READ_HIDDEN_ROWS_SKIPPED", "Warning", sheet=name, row_no=skipped_hidden[0][0] + 1,
+			actual=fmt_number(sum(q for _r, q in skipped_hidden)), action="Tick Read Hidden Rows in the template if they belong to the order.",
+		))
 	if read_hidden and hidden_rows - {header_row}:
 		shown = sorted(r for r in hidden_rows if r > header_row)
 		if shown:
@@ -1072,7 +1100,15 @@ def extract_sheet(sheet, header_row, columns, defaults=None, read_hidden=False):
 			)
 	if row_mismatches:
 		shown = "; ".join(row_mismatches[:5]) + (f" and {len(row_mismatches) - 5} more" if len(row_mismatches) > 5 else "")
-		warnings.append(f"Sheet {name}: the size quantities do not add up to the TOTAL column ({shown}). Check those rows in the file.")
+		first = mismatch_cells[0]
+		warnings.append(Issue(
+			f"Sheet {name}: the size quantities do not add up to the TOTAL column ({shown}). Check those rows in the file.",
+			"QTY_SIZE_TOTAL_MISMATCH", "Critical", sheet=name, cell=cell_ref(first[0], total_col), row_no=first[0] + 1,
+			expected=fmt_number(sum(m[1] for m in mismatch_cells)), actual=fmt_number(sum(m[2] for m in mismatch_cells)),
+			action="Correct the sizes or the TOTAL in the file, or the column mapping, and read the file again.",
+		))
+	# How many totals of the file the quantities read were checked against (0: the file gives none).
+	sheet["totals_checked"] = totals_checked
 	return items, materials, unmapped, warnings
 
 
@@ -1092,7 +1128,8 @@ def sheet_issues(sheet, header_row, columns, size_cols, single):
 		out.append(must_fix(
 			f"Sheet {name} has data past row {sheet.get('row_limit')} or column {sheet.get('column_limit')}, the most "
 			f"that is read from one sheet. The rest is not read, so the order would be incomplete. Split the sheet, "
-			f"or ask the administrator to raise the limit."
+			f"or ask the administrator to raise the limit.",
+			code="READ_SHEET_CUT", sheet=name, action="Split the sheet, or raise customer_order_import_max_rows.",
 		))
 
 	qty_cols = {col["col_index"] for col in size_cols}
@@ -1108,12 +1145,17 @@ def sheet_issues(sheet, header_row, columns, size_cols, single):
 			continue  # a row of another table on this sheet
 		(in_table if r > header_row and c in read_cols else elsewhere).append(ref)
 	if in_table:
-		out.append(must_fix(f"Sheet {name} cells {', '.join(in_table[:10])}{' ...' if len(in_table) > 10 else ''}: {FORMULA_MESSAGE}"))
+		out.append(must_fix(
+			f"Sheet {name} cells {', '.join(in_table[:10])}{' ...' if len(in_table) > 10 else ''}: {FORMULA_MESSAGE}",
+			code="READ_FORMULA_NO_RESULT", sheet=name, cell=in_table[0], source_value=(sheet.get("formulas") or {}).get(in_table[0]),
+			action="Open the file in Excel, recalculate, save and upload it again.",
+		))
 	if elsewhere:
 		out.append(
 			f"Sheet {name} cells {', '.join(elsewhere[:10])}{' ...' if len(elsewhere) > 10 else ''} have formulas with no saved "
-			f"result; they are not order quantities, but they read as empty. {FORMULA_MESSAGE}"
+			f"result; they are not order quantities, but they read as empty. {FORMULA_MESSAGE}",
 		)
+		out[-1] = Issue(out[-1], "READ_FORMULA_OUTSIDE_TABLE", "Warning", sheet=name, cell=elsewhere[0])
 
 	# A number merged over several rows of a quantity column: one quantity for which rows?
 	for r0, c0, r1, c1 in sheet.get("merges") or []:
@@ -1125,7 +1167,9 @@ def sheet_issues(sheet, header_row, columns, size_cols, single):
 		out.append(must_fix(
 			f"Sheet {name}: the quantity {fmt_number(to_number(value))} in {cell_ref(r0, c0)} is one merged cell over "
 			f"{cell_ref(r0, c0)}:{cell_ref(r1, c1)}, so it is not clear which row it belongs to. It is counted once, on row "
-			f"{r0 + 1}. Unmerge it in the file, put each row's quantity in its own cell, and upload it again."
+			f"{r0 + 1}. Unmerge it in the file, put each row's quantity in its own cell, and upload it again.",
+			code="READ_MERGED_QTY", sheet=name, cell=f"{cell_ref(r0, c0)}:{cell_ref(r1, c1)}", row_no=r0 + 1,
+			source_value=fmt_number(to_number(value)), action="Unmerge the cell and give each row its own quantity.",
 		))
 
 	# The same size mapped to two columns, e.g. ordered and shipped with no word saying which is which.
@@ -1137,7 +1181,8 @@ def sheet_issues(sheet, header_row, columns, size_cols, single):
 		shown = "; ".join(f"{size.upper()} in {', '.join(letters)}" for size, letters in list(twice.items())[:6])
 		out.append(must_fix(
 			f"Sheet {name}: the same size is in more than one column ({shown}). If one of them is shipped, balance or "
-			f"another quantity that is not the order, set it to Ignore in the Column Mapping and click Read Again."
+			f"another quantity that is not the order, set it to Ignore in the Column Mapping and click Read Again.",
+			code="READ_SIZE_TWICE", sheet=name, action="Set the columns that are not the order quantity to Ignore.",
 		))
 	return out
 

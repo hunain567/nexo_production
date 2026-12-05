@@ -5,7 +5,7 @@
  "custom": 0,
  "engine": "InnoDB",
  "creation": "2026-12-03 21:00:00",
- "modified": "2026-12-04 20:00:00",
+ "modified": "2026-12-05 12:00:00",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "autoname": "naming_series:",
@@ -336,6 +336,44 @@
    "read_only": 1
   },
   {
+   "fieldname": "section_break_mismatch",
+   "fieldtype": "Section Break",
+   "label": "Accepted Quantity Differences",
+   "collapsible": 1,
+   "depends_on": "eval:doc.accepted_mismatch_reason"
+  },
+  {
+   "fieldname": "accepted_mismatch_reason",
+   "fieldtype": "Small Text",
+   "label": "Reason",
+   "read_only": 1,
+   "description": "Why the quantities may differ from the file's totals. Set with Accept Quantity Differences; it holds only for the differences it was given for."
+  },
+  {
+   "fieldname": "column_break_mismatch",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "mismatch_accepted_by",
+   "fieldtype": "Link",
+   "label": "Accepted By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "mismatch_accepted_on",
+   "fieldtype": "Datetime",
+   "label": "Accepted On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "accepted_mismatch_key",
+   "fieldtype": "Data",
+   "label": "Accepted Differences",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
    "fieldname": "tab_unmapped",
    "fieldtype": "Tab Break",
    "label": "Unmapped Values"
@@ -382,6 +420,13 @@
    "fieldname": "extraction_warnings",
    "fieldtype": "Long Text",
    "label": "Warnings From Reading",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "read_issues",
+   "fieldtype": "Long Text",
+   "label": "Issues From Reading",
    "read_only": 1,
    "hidden": 1
   },
@@ -458,6 +503,12 @@
   "keep_style_codes",
   "allow_duplicate_po",
   "checks",
+  "section_break_mismatch",
+  "accepted_mismatch_reason",
+  "column_break_mismatch",
+  "mismatch_accepted_by",
+  "mismatch_accepted_on",
+  "accepted_mismatch_key",
   "tab_unmapped",
   "unmapped",
   "tab_log",
@@ -466,6 +517,7 @@
   "matched_on",
   "extraction_key",
   "extraction_warnings",
+  "read_issues",
   "approved_by",
   "approved_on",
   "error_log"

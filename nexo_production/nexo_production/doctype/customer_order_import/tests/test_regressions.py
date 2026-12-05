@@ -345,7 +345,7 @@ def controller_read(content, template_doc=None, **values):
 				imp.append("mappings", {"sheet_name": t["name"], "column_letter": col["column"], "header": col["header"],
 					"target": ch.controller.LABEL_BY_TARGET.get(col["target"], ""), "size": col["size"]})
 		imp.extract_rows(sheets)
-		errors = [c["message"] for c in imp.run_checks() if c["level"] == "Error"]
+		errors = [c["message"] for c in imp.run_checks()]  # run_checks returns the checks that stop the order
 	return imp, errors
 
 
@@ -547,35 +547,37 @@ class TestAnalyzeWholeFile(unittest.TestCase):
 
 
 class TestD7DuplicatePO(unittest.TestCase):
-	@unittest.expectedFailure
+	"""Fixed in Phase 5: Generate looks for the customer's Customer Orders again, on the server, and makes
+	nothing when one has the same PO. A stopped Generate returns the reasons ({"blocked": 1, ...}) and keeps
+	them in the timeline instead of throwing, so the record of the attempt is not rolled back."""
+
 	def test_generate_checks_for_an_order_made_after_the_analysis(self):
 		"""Two imports of PO 4501: the first made Customer Order CO-0001 after the second was analyzed. The
 		second import's saved existing_customer_order is empty (stale); generate must look again."""
-		imp = ch.FakeImport(customer="CUST-1", customer_po_number="4501", status="Matched")
-		imp.run_checks = lambda: []  # every check passed when the file was analyzed
-		lookups = []
+		imp = complete_import(status="Matched", existing_customer_order=None)
 
-		def get_value(doctype, filters=None, *args, **kwargs):
-			lookups.append((doctype, filters))
-			if doctype == "Customer Order" and isinstance(filters, dict) and filters.get("customer_po_number") == "4501":
-				return "CO-0001"
-			return None
+		def get_all(doctype, *args, **kwargs):
+			if doctype == "Customer Order":
+				return [types.SimpleNamespace(name="CO-0001", customer_po_number="PO# 4501")]
+			return []
 
 		run_step = mock.Mock()
-		with ch.patched(ch.generation, get_doc=lambda *a, **k: imp, db=ch.make_db(get_value=get_value, exists=lambda *a, **k: None)), \
+		with ch.patched(ch.generation, get_doc=lambda *a, **k: imp, get_all=get_all), \
 			mock.patch.object(ch.generation, "run_step", run_step):
-			with self.assertRaises(ch.Thrown):
-				ch.generation.generate(imp.name)
+			result = ch.generation.generate(imp.name)
 		run_step.assert_not_called()
+		self.assertEqual(result["blocked"], 1)
+		self.assertTrue(any("CO-0001" in r for r in result["reasons"]), result)
+		self.assertTrue(any("Generate stopped" in c for c in imp.comments))
 
 	def test_generate_refuses_when_the_import_already_made_an_order(self):
 		imp = ch.FakeImport(customer="CUST-1", customer_po_number="4501", customer_order="CO-0001")
 		run_step = mock.Mock()
 		with ch.patched(ch.generation, get_doc=lambda *a, **k: imp, db=ch.make_db(exists=lambda *a, **k: True)), \
 			mock.patch.object(ch.generation, "run_step", run_step):
-			with self.assertRaises(ch.Thrown):
-				ch.generation.generate(imp.name)
+			result = ch.generation.generate(imp.name)
 		run_step.assert_not_called()
+		self.assertEqual(result["code"], "GEN_ALREADY_MADE")
 
 
 def complete_import(**values):
@@ -594,19 +596,16 @@ class TestD8QuantityMismatch(unittest.TestCase):
 	def test_complete_import_has_no_errors(self):
 		self.assertEqual(errors(complete_import()), [])
 
-	@unittest.expectedFailure
 	def test_file_total_mismatch_stops_the_order(self):
 		imp = complete_import(warnings="Sheet PO row 20: the file's total is 1373 but 1288 was read. Check the rows above it.")
 		self.assertTrue(any("1373" in e for e in errors(imp)))
 
-	@unittest.expectedFailure
 	def test_row_total_mismatch_stops_the_order(self):
 		imp = complete_import(warnings="Sheet PO: the size quantities do not add up to the TOTAL column (row 11: sizes 97, total 120).")
 		self.assertTrue(any("row 11" in e for e in errors(imp)))
 
 
 class TestD9FileChanged(unittest.TestCase):
-	@unittest.expectedFailure
 	def test_order_is_stopped_when_the_attached_file_is_not_the_one_analyzed(self):
 		with tempfile.NamedTemporaryFile(suffix=".xlsx", delete=False) as f:
 			f.write(b"the new file")
@@ -788,7 +787,6 @@ class TestD14TestsInRepository(unittest.TestCase):
 
 
 class TestD15StructuredIssues(unittest.TestCase):
-	@unittest.expectedFailure
 	def test_check_rows_carry_sheet_cell_expected_actual_action(self):
 		path = os.path.join(DOCTYPE_DIR, "customer_order_import_check", "customer_order_import_check.json")
 		with open(path) as f:

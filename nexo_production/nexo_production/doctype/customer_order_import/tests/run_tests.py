@@ -30,7 +30,7 @@ PACKAGE = "nexo_production.nexo_production.doctype.customer_order_import.tests"
 MODULES = [
 	"test_excel_reader", "test_extractor", "test_matcher", "test_style_detection", "test_quantity_validation",
 	"test_document_fields", "test_customer_files", "test_regressions", "test_generated_files", "test_site",
-	"test_matching", "test_site_matching",
+	"test_matching", "test_site_matching", "test_validation", "test_site_validation",
 ]
 
 
