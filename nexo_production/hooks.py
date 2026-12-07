@@ -26,4 +26,8 @@ doc_events = {
 	},
 }
 
+# Learning events are history: a draft import (or another record they name) can still be deleted, and its
+# events are kept.
+ignore_links_on_delete = ["Customer Order Import Learning Event"]
+
 doctype_js = {"Production Plan": "public/js/production_plan.js", "Sales Order": "public/js/sales_order.js"}

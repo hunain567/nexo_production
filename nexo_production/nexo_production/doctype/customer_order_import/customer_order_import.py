@@ -10,6 +10,7 @@ from frappe.utils import cint, flt, getdate
 from .excel_reader import ExcelReadError, read_workbook
 from .calculations import calculate, prepare_styles
 from .matcher import DEFAULT_THRESHOLD, NameIndex, match_material, match_text
+from . import learning
 from . import validation
 from .extractor import (
 	Issue,
@@ -65,6 +66,9 @@ class CustomerOrderImport(Document):
 		self.total_qty = sum(cint(row.qty) for row in self.items)
 		if self.plan_production and self.get("style_rows"):
 			self.set_calculation_warnings(calculate(self))
+
+	def on_update(self):
+		self.record_learning()
 
 	def validate_not_locked(self):
 		"""An approved import is what will be made; it is changed only after Reopen."""
@@ -182,7 +186,9 @@ class CustomerOrderImport(Document):
 			if doctype not in ("Style", "Color", "Size") or not text:
 				continue
 			if link:
-				linked += save_alias(doctype, text, link, self.customer, "Confirmed in an Import", self.name)
+				linked += save_alias(doctype, text, link, self.customer, "Confirmed in an Import", self.name, "Fix Missing")
+				self.learning_event("Linked in Fix Missing", "Fix Missing", mapping_type=doctype, text=text, chosen=link,
+					link_doctype=doctype, record_name=link)
 				continue
 			if frappe.db.exists(doctype, text):
 				continue
@@ -226,6 +232,7 @@ class CustomerOrderImport(Document):
 		the chosen Items are marked Confirmed and can still be changed."""
 		self.check_permission("write")
 		count = 0
+		self._bulk_accepted = set()
 		for row in self.materials:
 			suggestions = json.loads(row.suggestions or "[]")
 			if not row.item and suggestions:
@@ -233,6 +240,11 @@ class CustomerOrderImport(Document):
 				row.match_status = "Confirmed"
 				row.confidence = suggestions[0]["score"]
 				count += 1
+				# Accepted without a look at each one: used for this order, never learned as an alias.
+				self._bulk_accepted.add(row.name)
+				self.learning_event("Suggestions Accepted", "Accept Suggestions", mapping_type="Item", text=row.excel_description,
+					suggested=row.item, chosen=row.item, link_doctype="Item", record_name=row.item,
+					context={"material_type": row.material_type, "score": suggestions[0]["score"]})
 		self.save()
 		return count
 
@@ -257,9 +269,14 @@ class CustomerOrderImport(Document):
 		"""An item picked or changed by the user is Confirmed; a cleared one goes back to the suggestions."""
 		before = self.get_doc_before_save()
 		old = {row.name: row.item for row in before.materials} if before else {}
+		bulk = getattr(self, "_bulk_accepted", None) or set()
 		for row in self.materials:
 			changed = row.name in old and old[row.name] != row.item
 			if row.item and (changed or row.match_status not in ("Exact", "Alias", "Confirmed")):
+				if changed and row.name not in bulk and not self.flags.from_reading:
+					self.learning_event("Item Chosen", "Item Choice", mapping_type="Item", text=row.excel_description,
+						suggested=old.get(row.name), chosen=row.item, link_doctype="Item", record_name=row.item,
+						context={"material_type": row.material_type})
 				row.match_status = "Confirmed"
 			elif not row.item and row.match_status in ("Exact", "Alias", "Confirmed"):
 				row.match_status = "Suggested" if json.loads(row.suggestions or "[]") else "Missing"
@@ -311,6 +328,7 @@ class CustomerOrderImport(Document):
 			frappe.throw(_("This import is {0}. Click Reopen to change it.").format(_(self.status)))
 		if not self.import_file:
 			frappe.throw(_("Attach the Excel file first."))
+		self.flags.from_reading = True  # what changes now is read from the file, not corrected by a user
 		sheets = self.read_sheets()
 		if not sheets:
 			frappe.throw(_("The file has no visible worksheets."))
@@ -393,6 +411,7 @@ class CustomerOrderImport(Document):
 		if not self.mappings:
 			frappe.throw(_("There is no column mapping to save."))
 		template = self.get_template()
+		known_before = learning.template_snapshot(template)
 		if not template:
 			name = (template_name or "").strip() or self.customer_name or self.customer
 			if not name:
@@ -401,7 +420,7 @@ class CustomerOrderImport(Document):
 			template.template_name = name
 			template.customer = self.customer
 
-		header_rows = {cint(row.header_row) for row in self.sheets if row.include and cint(row.header_row) > 0}
+		header_rows ={cint(row.header_row) for row in self.sheets if row.include and cint(row.header_row) > 0}
 		if len(header_rows) == 1:
 			template.header_row = header_rows.pop()
 		skipped = [row.sheet_name for row in self.sheets if not row.include]
@@ -438,8 +457,11 @@ class CustomerOrderImport(Document):
 					existing[key].update(values)
 				else:
 					template.append("columns", values)
+		template.flags.from_learning = True  # its events are written here, with this import
 		template.save()
 		self.db_set("template", template.name)
+		learning.record_template_changes(template, known_before, "Save as Template",
+			self.name if not template.customer or template.customer == self.customer else None)
 		frappe.msgprint(_("Column mapping saved in template {0}.").format(template.name), indicator="green", alert=True)
 		return template.name
 
@@ -454,7 +476,8 @@ class CustomerOrderImport(Document):
 		try:
 			self.save_matches()
 			if self.customer_text and self.customer and normalize(self.customer_text) != normalize(self.customer):
-				save_alias("Customer", self.customer_text, self.customer, source="Saved When an Order Was Made", import_name=self.name)
+				save_alias("Customer", self.customer_text, self.customer, source="Saved When an Order Was Made", import_name=self.name,
+					decision_source="Customer Order Made")
 			included = {row.sheet_name for row in self.sheets if row.include}
 			counts = {}
 			for row in self.mappings:
@@ -470,6 +493,7 @@ class CustomerOrderImport(Document):
 			if not self.customer or not (taught or skipped):
 				return
 			template = self.get_template()
+			known_before = learning.template_snapshot(template)
 			if not template:
 				template = frappe.new_doc("Customer Order Import Template")
 				template.template_name = self.customer_name or self.customer
@@ -490,8 +514,11 @@ class CustomerOrderImport(Document):
 				else:
 					template.append("columns", values)
 			template.flags.ignore_permissions = True
+			template.flags.from_learning = True  # its events are written here, with this import
 			template.save()
 			self.db_set("template", template.name)
+			learning.record_template_changes(template, known_before, "Customer Order Made",
+				self.name if not template.customer or template.customer == self.customer else None)
 			if self.file_hash and self.extraction_key:
 				# The template now holds what this import was read with: its own reading is not out of date.
 				self.db_set("extraction_key", self.extraction_inputs_key(self.file_hash))
@@ -630,6 +657,7 @@ class CustomerOrderImport(Document):
 		return out
 
 	def extract_rows(self, sheets):
+		self.flags.from_reading = True  # the rows are read from the file, not corrected by a user
 		sheets = self.tables_of(sheets, size_names(frappe.get_all("Size", pluck="name")))
 		by_name = {s["name"]: s for s in sheets}
 		template = self.get_template() if (self.template or self.customer) else None
@@ -961,6 +989,7 @@ class CustomerOrderImport(Document):
 			matches.append(values)
 		self.set("matches", matches)
 		self.apply_matches(old_proposed)
+		used = [v["alias"] for v in matches if v["alias"] and v["decision"] == "Linked by Rule"]
 
 		threshold = cint(frappe.db.get_single_value("Customer Order Import Settings", "match_threshold")) or DEFAULT_THRESHOLD
 		threshold = cint(frappe.db.get_single_value("Customer Order Import Settings", "match_threshold")) or DEFAULT_THRESHOLD
@@ -984,6 +1013,12 @@ class CustomerOrderImport(Document):
 			row.confidence = result["confidence"]
 			row.item = result["item"]
 			row.suggestions = json.dumps(result["suggestions"])
+			if result["status"] == "Alias":
+				key = normalize(row.excel_description)
+				names = profile["alias_names"]
+				used.append(names.get(("Item", "Customer alias", key)) or names.get(("Item", "General alias", key)))
+		if self.name and not self.get("__islocal"):
+			learning.note_usage(self.name, self.customer, used)
 		return self.match_warnings()
 
 	def apply_matches(self, old_proposed=None):
@@ -1056,6 +1091,7 @@ class CustomerOrderImport(Document):
 		old_proposed = {(m.match_for, normalize(m.text_in_file)): m.proposed for m in self.matches}
 		notes = []
 		for m in lines:
+			suggestion = m.proposed
 			if decision == "Confirmed":
 				target = link or m.proposed
 				if not target:
@@ -1074,7 +1110,7 @@ class CustomerOrderImport(Document):
 				)[:1000]
 				if cint(m.remember) and self.customer and normalize(m.text_in_file) != normalize(target):
 					result, alias_name, other = remember_alias(
-						m.match_for, m.text_in_file, target, self.customer, "Confirmed in an Import", self.name
+						m.match_for, m.text_in_file, target, self.customer, "Confirmed in an Import", self.name, "Import Review"
 					)
 					if result == "conflict":
 						note = _("'{0}' was not saved as an alias: the approved alias {1} links it to {2}. Disable or correct that alias first.").format(
@@ -1087,6 +1123,15 @@ class CustomerOrderImport(Document):
 			m.decision = decision
 			m.decided_by = user
 			m.decided_on = now
+			if decision == "Confirmed":
+				event = "Alternative Chosen" if suggestion and m.proposed != suggestion else "Match Confirmed"
+				event = "Alternative Chosen" if not suggestion else event
+			else:
+				event = "Match Rejected" if decision == "Rejected" else "Left Unmatched"
+			self.learning_event(event, "Import Review", mapping_type=m.match_for, text=m.text_in_file, suggested=suggestion,
+				chosen=m.proposed if decision == "Confirmed" else None, link_doctype=m.match_for,
+				record_name=m.proposed if decision == "Confirmed" else None, alias=m.alias if decision == "Confirmed" else None,
+				context={"category": m.category, "method": m.method, "rows": m.rows})
 		self.apply_matches(old_proposed)
 		self.match_only()
 		self.save()
@@ -1133,16 +1178,105 @@ class CustomerOrderImport(Document):
 		lines of Matches the user confirmed with Remember ticked (normally saved when confirmed). A link
 		made by a rule, a suggestion nobody confirmed and a rejected match are never saved."""
 		made = 0
+		accepted_in_bulk = self.accepted_in_bulk()
 		for row in self.materials:
 			if row.item and row.match_status == "Confirmed":
-				made += save_alias("Item", row.excel_description, row.item, self.customer, "Confirmed in an Import", self.name)
+				if (normalize(row.excel_description), row.item) in accepted_in_bulk:
+					continue  # accepted with Accept Suggestions, without a look: not learned
+				made += save_alias("Item", row.excel_description, row.item, self.customer, "Confirmed in an Import", self.name, "Item Choice")
 		for m in self.get("matches") or []:
 			if m.decision == "Confirmed" and cint(m.remember) and m.proposed and normalize(m.text_in_file) != normalize(m.proposed):
-				result, alias_name, _other = remember_alias(m.match_for, m.text_in_file, m.proposed, self.customer, "Confirmed in an Import", self.name)
+				result, alias_name, _other = remember_alias(m.match_for, m.text_in_file, m.proposed, self.customer,
+					"Confirmed in an Import", self.name, "Import Review")
 				if result == "saved":
 					made += 1
 					m.alias = alias_name
 		return made
+
+	def accepted_in_bulk(self):
+		"""{(normalized text, item)} of fabrics and accessories whose Item came from Accept Suggestions and
+		that no user chose one by one afterwards."""
+		if not self.name:
+			return set()
+		events = frappe.get_all(
+			"Customer Order Import Learning Event",
+			filters={"customer_order_import": self.name, "event_type": ["in", ["Suggestions Accepted", "Item Chosen"]]},
+			fields=["event_type", "normalized_text", "chosen", "creation"],
+			order_by="creation asc",
+		)
+		out = set()
+		for e in events or []:
+			key = (e.normalized_text, e.chosen)
+			if e.event_type == "Suggestions Accepted":
+				out.add(key)
+			else:
+				out.discard(key)
+		pending = getattr(self, "_learning_events", None) or []
+		for event_type, _source, values in pending:
+			key = (normalize(values.get("text")), values.get("chosen"))
+			if event_type == "Suggestions Accepted":
+				out.add(key)
+			elif event_type == "Item Chosen":
+				out.discard(key)
+		return out
+
+	# ------------------------------------------------------------------ learning events
+
+	def learning_event(self, event_type, source, **values):
+		"""Keep a learning event of this import; it is written when the import is saved (on_update), with
+		the customer as the database has it."""
+		if not hasattr(self, "_learning_events") or self._learning_events is None:
+			self._learning_events = []
+		self._learning_events.append((event_type, source, values))
+
+	def record_learning(self):
+		"""Write the learning events kept during this request, and the corrections a user made by hand to
+		the order details and the rows (a value read from the file changed, or a row linked by hand to another
+		record than its line in Matches says). Corrections are Recorded Only: one row's correction is not a
+		rule for the next file."""
+		if not self.flags.from_reading:
+			self.collect_corrections()
+		pending, self._learning_events = getattr(self, "_learning_events", None) or [], []
+		for event_type, source, values in pending:
+			learning.record(event_type, source, customer=self.customer, import_name=self.name, **values)
+
+	def collect_corrections(self):
+		before = self.get_doc_before_save()
+		if not before:
+			return
+		for field, label, mapping_type, event in (
+			("customer", "Customer", "Customer", "Value Corrected"),
+			("customer_po_number", "Customer's PO No", "Order Details", "Value Corrected"),
+			("order_date", "Order Date", "Date Format", "Date Corrected"),
+			("ship_date", "Ship Date", "Date Format", "Date Corrected"),
+		):
+			old, new = before.get(field), self.get(field)
+			if str(old or "") == str(new or "") or not new:
+				continue
+			self.learning_event(event, "Order Details", mapping_type=mapping_type, text=label, suggested=str(old) if old else None,
+				chosen=str(new), key=(self.name, field, str(old or ""), str(new)),
+				context={"field": field, "read_from_file": self.customer_text if field == "customer" else None})
+		old_rows = {row.name: row for row in before.get("items") or []}
+		lines = {(m.match_for, normalize(m.text_in_file)): m for m in self.get("matches") or []}
+		for row in self.get("items") or []:
+			old = old_rows.get(row.name)
+			if not old:
+				continue
+			for field, text_field, doctype in MATCH_FIELDS:
+				place = {"row": row.get("idx"), "sheet": row.get("sheet"), "file_row": row.get("row_no")}
+				if (old.get(text_field) or "") != (row.get(text_field) or "") and row.get(text_field):
+					self.learning_event("Value Corrected", "Import Items", mapping_type=doctype, text=row.get(text_field),
+						suggested=old.get(text_field), chosen=row.get(text_field),
+						key=(self.name, row.name, text_field, old.get(text_field), row.get(text_field)), context=place)
+				link = row.get(field)
+				if not link or link == old.get(field):
+					continue
+				line = lines.get((doctype, normalize(row.get(text_field)))) if row.get(text_field) else None
+				if line and line.decision in LINKING_DECISIONS and line.proposed == link:
+					continue  # linked as Matches says, not by hand
+				self.learning_event("Value Corrected", "Import Items", mapping_type=doctype, text=row.get(text_field) or "",
+					suggested=old.get(field), chosen=link, link_doctype=doctype, record_name=link,
+					key=(self.name, row.name, field, old.get(field), link), context=place)
 
 	def set_materials(self, materials):
 		"""Keep the item already chosen for a material when the file is read again."""
@@ -1379,32 +1513,24 @@ def load_aliases(customer=None):
 
 def load_alias_sets(customer=None):
 	"""(this customer's aliases, general aliases, {(alias_for, method, normalized text): alias name}),
-	approved ones only, read in one query. The first two are {alias_for: {normalized text: link}}."""
-	or_filters = [["customer", "is", "not set"]]
-	if customer:
-		or_filters.append(["customer", "=", customer])
-	customer_aliases, general_aliases, names = {}, {}, {}
-	for row in frappe.get_all(
-		"Customer Order Import Alias",
-		filters=alias_filters(),
-		or_filters=or_filters,
-		fields=["name", "alias_for", "normalized_text", "link_name", "customer"],
-	):
-		if row.customer and row.customer != customer:
-			continue
-		target = customer_aliases if row.customer else general_aliases
-		target.setdefault(row.alias_for, {})[row.normalized_text] = row.link_name
-		names[(row.alias_for, "Customer alias" if row.customer else "General alias", row.normalized_text)] = row.name
-	return customer_aliases, general_aliases, names
+	approved ones only, read in one query; see learning.approved_mappings."""
+	return learning.approved_mappings(customer)
 
 
-def remember_alias(alias_for, text, link, customer=None, source="Entered by Hand", import_name=None):
-	"""Save an approved alias. Returns (result, alias name, link it already has): result is "saved",
-	"exists" (the same link is already approved) or "conflict" (an approved alias links the text to
-	another record; it is left as it is)."""
+DECISION_SOURCES = {"Confirmed in an Import": "Import Review", "Saved When an Order Was Made": "Customer Order Made"}
+
+
+def remember_alias(alias_for, text, link, customer=None, source="Entered by Hand", import_name=None, decision_source=None):
+	"""Save an approved alias from a user's decision. Returns (result, alias name, link it already has):
+	result is "saved", "exists" (the same link is already approved: one more confirmation is counted, once
+	per import) or "conflict" (an approved alias links the text to another record; it is left as it is and
+	the disagreement is recorded). The mapping is locked while it is checked and saved, so two users can't
+	save two aliases for one text at once."""
 	key = normalize(text)
 	if not key:
 		return "exists", None, None
+	decision_source = decision_source or DECISION_SOURCES.get(source, "Import Review")
+	learning.lock_mapping(alias_for, customer, text)
 	existing = frappe.db.get_value(
 		"Customer Order Import Alias",
 		alias_filters({"alias_for": alias_for, "normalized_text": key, "customer": customer or ("is", "not set")}),
@@ -1412,7 +1538,11 @@ def remember_alias(alias_for, text, link, customer=None, source="Entered by Hand
 		as_dict=True,
 	)
 	if existing:
-		return ("exists" if existing.link_name == link else "conflict"), existing.name, existing.link_name
+		if existing.link_name == link:
+			learning.confirmed_again(existing.name, alias_for, text, link, customer, import_name, decision_source)
+			return "exists", existing.name, existing.link_name
+		learning.mapping_conflict(existing.name, existing.link_name, alias_for, text, link, customer, import_name, decision_source)
+		return "conflict", existing.name, existing.link_name
 	values = {"doctype": "Customer Order Import Alias", "alias_for": alias_for, "text_in_file": text[:140], "link_name": link, "customer": customer}
 	if frappe.get_meta("Customer Order Import Alias").has_field("status"):
 		values.update(
@@ -1422,15 +1552,19 @@ def remember_alias(alias_for, text, link, customer=None, source="Entered by Hand
 			confirmed_on=frappe.utils.now_datetime(),
 			source_import=import_name,
 		)
+	if learning.has_learning_fields():
+		values.update(times_confirmed=1)
 	doc = frappe.get_doc(values)
 	doc.flags.ignore_permissions = True  # the user's right to the import is checked by the caller
+	doc.flags.from_learning = True
 	doc.insert()
+	learning.mapping_learned(doc.name, alias_for, text, link, customer, import_name, decision_source)
 	return "saved", doc.name, link
 
 
-def save_alias(alias_for, text, link, customer=None, source="Entered by Hand", import_name=None):
+def save_alias(alias_for, text, link, customer=None, source="Entered by Hand", import_name=None, decision_source=None):
 	"""remember_alias, returning 1 when a new alias was saved."""
-	return 1 if remember_alias(alias_for, text, link, customer, source, import_name)[0] == "saved" else 0
+	return 1 if remember_alias(alias_for, text, link, customer, source, import_name, decision_source)[0] == "saved" else 0
 
 
 DEFAULT_GROUPS = {"Fabric": ["Fabric"], "Accessory": ["Accessories", "Packing Material"]}
@@ -1537,10 +1671,15 @@ def set_sheets(name, included):
 	if not included:
 		frappe.throw(_("Choose at least one sheet."))
 	changed = [row.sheet_name for row in doc.sheets if cint(row.include) != (row.sheet_name in included)]
+	before = sorted(row.sheet_name for row in doc.sheets if cint(row.include))
 	for row in doc.sheets:
 		row.include = 1 if row.sheet_name in included else 0
 	if not changed:
 		return {"changed": 0}
+	# Recorded only: the sheets left out are learned in the customer's template when the order is made.
+	doc.learning_event("Sheets Chosen", "Sheet Choice", mapping_type="Worksheet", text=", ".join(sorted(included))[:140],
+		suggested=", ".join(before)[:140], chosen=", ".join(sorted(included))[:140],
+		context={"included": sorted(included), "left_out": sorted(known - included)})
 	doc.save()
 	return {"changed": len(changed), **run_action(name, "extract")}
 

@@ -1,0 +1,245 @@
+{
+ "doctype": "DocType",
+ "name": "Customer Order Import Learning Event",
+ "module": "Nexo Production",
+ "custom": 0,
+ "engine": "InnoDB",
+ "creation": "2026-12-07 13:00:00",
+ "modified": "2026-12-07 13:00:00",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "autoname": "format:CLE-{#######}",
+ "in_create": 1,
+ "track_changes": 0,
+ "title_field": "event_type",
+ "search_fields": "event_type,text_in_file,customer",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "description": "A decision or change that the Customer Order Import learned from, or refused to learn from. Written by the system only; kept as the history of every learned mapping.",
+ "fields": [
+  {
+   "fieldname": "event_type",
+   "fieldtype": "Select",
+   "label": "Event Type",
+   "options": "Match Confirmed\nAlternative Chosen\nMatch Rejected\nLeft Unmatched\nLinked in Fix Missing\nItem Chosen\nSuggestions Accepted\nValue Corrected\nDate Corrected\nSheets Chosen\nColumn Mapping Confirmed\nColumn Mapping Corrected\nWorksheet Selection Confirmed\nDate Format Confirmed\nMapping Learned\nMapping Entered by Hand\nMapping Confirmed Again\nMapping Conflict\nMapping Disabled\nMapping Enabled\nMapping Corrected\nMapping Used",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "learning_status",
+   "fieldtype": "Select",
+   "label": "Learning Status",
+   "options": "Approved for Learning\nNot Approved\nRecorded Only",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "Approved for Learning: a user's explicit decision that may become reusable knowledge. Not Approved: a rejection, a conflict or anything left undecided; never learned from. Recorded Only: kept for the history."
+  },
+  {
+   "fieldname": "mapping_type",
+   "fieldtype": "Select",
+   "label": "Mapping Type",
+   "options": "\nStyle\nTeam\nColor\nSize\nItem\nCustomer\nColumn\nDate Format\nWorksheet\nOrder Details",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "column_break_type",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "label": "Customer",
+   "options": "Customer",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "customer_order_import",
+   "fieldtype": "Link",
+   "label": "Customer Order Import",
+   "options": "Customer Order Import",
+   "read_only": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "decision_source",
+   "fieldtype": "Select",
+   "label": "Decision Source",
+   "options": "Import Review\nFix Missing\nItem Choice\nAccept Suggestions\nOrder Details\nImport Items\nSheet Choice\nSave as Template\nCustomer Order Made\nTemplate Form\nAlias Form\nImport Learning\nMatching",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_values",
+   "fieldtype": "Section Break",
+   "label": "Values"
+  },
+  {
+   "fieldname": "text_in_file",
+   "fieldtype": "Data",
+   "label": "Text in File",
+   "read_only": 1
+  },
+  {
+   "fieldname": "normalized_text",
+   "fieldtype": "Data",
+   "label": "Normalized Text",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "suggested",
+   "fieldtype": "Data",
+   "label": "Previous Value or Suggestion",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_values",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "chosen",
+   "fieldtype": "Data",
+   "label": "Value Chosen",
+   "read_only": 1
+  },
+  {
+   "fieldname": "link_doctype",
+   "fieldtype": "Link",
+   "label": "Record Type",
+   "options": "DocType",
+   "read_only": 1
+  },
+  {
+   "fieldname": "record",
+   "fieldtype": "Dynamic Link",
+   "label": "Record",
+   "options": "link_doctype",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_refs",
+   "fieldtype": "Section Break",
+   "label": "Learned Knowledge"
+  },
+  {
+   "fieldname": "alias",
+   "fieldtype": "Link",
+   "label": "Alias",
+   "options": "Customer Order Import Alias",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "template",
+   "fieldtype": "Link",
+   "label": "Template",
+   "options": "Customer Order Import Template",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_refs",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "label": "User",
+   "options": "User",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "event_time",
+   "fieldtype": "Datetime",
+   "label": "Time",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_context",
+   "fieldtype": "Section Break",
+   "label": "Context",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "note",
+   "fieldtype": "Small Text",
+   "label": "Note",
+   "read_only": 1
+  },
+  {
+   "fieldname": "context",
+   "fieldtype": "Code",
+   "label": "Context",
+   "options": "JSON",
+   "read_only": 1
+  },
+  {
+   "fieldname": "event_key",
+   "fieldtype": "Data",
+   "label": "Event Key",
+   "read_only": 1,
+   "hidden": 1,
+   "unique": 1,
+   "no_copy": 1
+  }
+ ],
+ "field_order": [
+  "event_type",
+  "learning_status",
+  "mapping_type",
+  "column_break_type",
+  "customer",
+  "customer_order_import",
+  "decision_source",
+  "section_break_values",
+  "text_in_file",
+  "normalized_text",
+  "suggested",
+  "column_break_values",
+  "chosen",
+  "link_doctype",
+  "record",
+  "section_break_refs",
+  "alias",
+  "template",
+  "column_break_refs",
+  "user",
+  "event_time",
+  "section_break_context",
+  "note",
+  "context",
+  "event_key"
+ ],
+ "states": [],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Sales Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Sales User",
+   "read": 1,
+   "report": 1,
+   "print": 1
+  }
+ ]
+}

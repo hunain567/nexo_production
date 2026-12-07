@@ -5,7 +5,7 @@
  "custom": 0,
  "engine": "InnoDB",
  "creation": "2026-12-03 21:00:00",
- "modified": "2026-12-04 20:00:00",
+ "modified": "2026-12-07 13:00:00",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "autoname": "hash",
@@ -71,14 +71,14 @@
    "options": "Approved\nDisabled",
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "description": "Only Approved aliases are used. Disable an alias that is wrong; it is kept with its history."
+   "description": "Only Approved aliases are used. Disable an alias that is wrong; it is kept with its history. Use Import Learning to enable or correct an alias."
   },
   {
    "default": "Entered by Hand",
    "fieldname": "source",
    "fieldtype": "Select",
    "label": "Source",
-   "options": "Entered by Hand\nConfirmed in an Import\nSaved When an Order Was Made\nSaved Before Approval Was Recorded",
+   "options": "Entered by Hand\nConfirmed in an Import\nSaved When an Order Was Made\nSaved Before Approval Was Recorded\nCorrected by Hand",
    "in_standard_filter": 1,
    "read_only": 1
   },
@@ -105,6 +105,72 @@
    "label": "Customer Order Import",
    "options": "Customer Order Import",
    "read_only": 1
+  },
+  {
+   "fieldname": "section_break_learning",
+   "fieldtype": "Section Break",
+   "label": "Learning"
+  },
+  {
+   "fieldname": "confidence",
+   "fieldtype": "Select",
+   "label": "Confidence",
+   "options": "\nEntered by Hand\nConfirmed Once\nConfirmed in Several Imports\nNot Recorded",
+   "read_only": 1,
+   "in_standard_filter": 1,
+   "description": "From the confirmations recorded: Entered by Hand, Confirmed Once, Confirmed in Several Imports (a user confirmed it in two or more imports), or Not Recorded (saved before confirmations were recorded). Use never changes it."
+  },
+  {
+   "fieldname": "times_confirmed",
+   "fieldtype": "Int",
+   "label": "Times Confirmed",
+   "read_only": 1,
+   "default": "0",
+   "no_copy": 1,
+   "description": "Imports in which a user confirmed this text with this record."
+  },
+  {
+   "fieldname": "usage_count",
+   "fieldtype": "Int",
+   "label": "Times Used",
+   "read_only": 1,
+   "default": "0",
+   "no_copy": 1,
+   "description": "Imports in which this alias linked rows on its own."
+  },
+  {
+   "fieldname": "last_used_on",
+   "fieldtype": "Datetime",
+   "label": "Last Used On",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "column_break_learning",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "replaces",
+   "fieldtype": "Link",
+   "label": "Replaces",
+   "options": "Customer Order Import Alias",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "replaced_by",
+   "fieldtype": "Link",
+   "label": "Replaced By",
+   "options": "Customer Order Import Alias",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "status_reason",
+   "fieldtype": "Small Text",
+   "label": "Reason for Last Change",
+   "read_only": 1,
+   "no_copy": 1
   }
  ],
  "field_order": [
@@ -120,7 +186,16 @@
   "column_break_approval",
   "confirmed_by",
   "confirmed_on",
-  "source_import"
+  "source_import",
+  "section_break_learning",
+  "confidence",
+  "times_confirmed",
+  "usage_count",
+  "last_used_on",
+  "column_break_learning",
+  "replaces",
+  "replaced_by",
+  "status_reason"
  ],
  "sort_field": "modified",
  "sort_order": "DESC",

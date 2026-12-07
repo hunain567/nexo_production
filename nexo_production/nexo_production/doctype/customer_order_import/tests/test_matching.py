@@ -207,7 +207,7 @@ class ImportCase(unittest.TestCase):
 	def decide(self, imp, lines, decision, link=None, **aliases):
 		saved = []
 
-		def remember(alias_for, text, target, customer=None, source=None, import_name=None):
+		def remember(alias_for, text, target, customer=None, source=None, import_name=None, decision_source=None):
 			saved.append((alias_for, text, target, customer, source, import_name))
 			return "saved", f"AL-{len(saved)}", target
 

@@ -116,7 +116,17 @@ STUBBED = _install_frappe_stub()
 
 from .. import customer_order_import as controller  # noqa: E402
 from .. import generation  # noqa: E402
+from .. import learning  # noqa: E402
 from .. import validation  # noqa: E402
+
+# Learning events written during a patched block: (event type, decision source, values). The real ones need
+# a site; test_site_learning.py checks them in the database.
+RECORDED = []
+
+
+def fake_record(event_type, source, **values):
+	RECORDED.append((event_type, source, values))
+	return f"EV-{len(RECORDED)}", True
 
 
 class Row:
@@ -140,6 +150,13 @@ class Row:
 
 	def db_set(self, key, value):
 		self.__dict__[key] = value
+
+
+class Flags(types.SimpleNamespace):
+	"""Document flags, like Frappe's: a flag never set reads as None."""
+
+	def __getattr__(self, name):
+		return None
 
 
 TABLES = ("items", "materials", "sheets", "mappings", "unmapped", "checks", "style_rows", "consumption", "requirements", "bom_preview", "results", "matches")
@@ -166,7 +183,7 @@ class FakeDocMixin:
 				self.__dict__[key] = [v if isinstance(v, Row) else Row(**v) for v in value]
 			else:
 				self.__dict__[key] = value
-		self.flags = types.SimpleNamespace(status_change=False, ignore_permissions=False)
+		self.flags = Flags(status_change=False, ignore_permissions=False)
 		self.saved = 0
 
 	def get(self, key, default=None):
@@ -258,6 +275,10 @@ def patched(module, **attributes):
 	attributes.setdefault("get_roles", lambda *a, **k: ["System Manager"])
 	for name, value in attributes.items():
 		stack.enter_context(mock.patch.object(module.frappe, name, value, create=True))
+	del RECORDED[:]
+	stack.enter_context(mock.patch.object(learning, "record", fake_record))
+	stack.enter_context(mock.patch.object(learning, "note_usage", lambda *a, **k: 0))
+	stack.enter_context(mock.patch.object(learning, "_", lambda text, *args: text))
 	# The real now_datetime reads the site's time zone.
 	stack.enter_context(mock.patch.object(module.frappe.utils, "now_datetime", lambda: datetime.datetime(2026, 12, 4, 12, 0), create=True))
 	return stack
