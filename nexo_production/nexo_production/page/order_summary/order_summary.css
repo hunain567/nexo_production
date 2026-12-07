@@ -385,3 +385,20 @@ button.os-metric:hover { background: var(--os-head); }
 }
 .os-header[hidden],
 .os-tabs[hidden] { display: none; }
+
+/* ---- Phase 6 additions: header edit, selected and focused rows, suggested records */
+.os-header-edit { grid-column: 1 / -1; display: flex; justify-content: flex-end; margin-top: -4px; }
+.os-table tbody tr.selected td { background: var(--subtle-accent, var(--os-head)); box-shadow: inset 0 0 0 0 transparent; }
+.os-table tbody tr.selected td:first-child { box-shadow: inset 3px 0 0 var(--primary); }
+.os-table tbody tr.focus td { background: var(--yellow-50, #fffbeb); }
+.os-table tbody tr.focus td:first-child { box-shadow: inset 3px 0 0 var(--orange-500, #e86c13); }
+.os-choices { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 8px; }
+
+/* ---- phones: segmented filters scroll inside themselves, row actions wrap */
+@media (max-width: 640px) {
+	.os-seg { max-width: 100%; overflow-x: auto; scrollbar-width: thin; }
+	.os-seg button { flex: none; }
+	.os-toolbar .right { width: 100%; flex-wrap: wrap; }
+	.os-toolbar .right .btn { flex: 1 1 auto; }
+	.os-toolbar select { max-width: 100%; }
+}

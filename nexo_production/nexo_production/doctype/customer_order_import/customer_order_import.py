@@ -1521,6 +1521,40 @@ def run_action(name, action):
 	return {"done": 0, "message": _("The file is large, so it is being read in the background. This page refreshes when it is done.")}
 
 
+@frappe.whitelist()
+def set_sheets(name, included):
+	"""Choose the sheets (tables) read for the order, then read the file again with that choice. The header
+	rows and column mapping of each sheet are kept; only Include changes."""
+	doc = frappe.get_doc("Customer Order Import", name)
+	doc.check_permission("write")
+	if is_locked(doc):
+		frappe.throw(_("This import is {0}. Click Reopen to change it.").format(_(doc.status)))
+	included = set(json.loads(included) if isinstance(included, str) else included or [])
+	known = {row.sheet_name for row in doc.sheets}
+	unknown = included - known
+	if unknown:
+		frappe.throw(_("Sheet {0} is not in this file.").format(", ".join(sorted(unknown))))
+	if not included:
+		frappe.throw(_("Choose at least one sheet."))
+	changed = [row.sheet_name for row in doc.sheets if cint(row.include) != (row.sheet_name in included)]
+	for row in doc.sheets:
+		row.include = 1 if row.sheet_name in included else 0
+	if not changed:
+		return {"changed": 0}
+	doc.save()
+	return {"changed": len(changed), **run_action(name, "extract")}
+
+
+@frappe.whitelist()
+def reading_state(name):
+	"""Whether the file of this import is being read in the background now (for the form, which also
+	listens for the realtime event; this works where realtime is not running)."""
+	frappe.get_doc("Customer Order Import", name).check_permission("read")
+	action = frappe.cache().get_value("customer_order_import:" + name)
+	return {"reading": 1 if action else 0, "action": action,
+		"status": frappe.db.get_value("Customer Order Import", name, "status")}
+
+
 def run_action_job(name, action):
 	key = "customer_order_import:" + name
 	try:

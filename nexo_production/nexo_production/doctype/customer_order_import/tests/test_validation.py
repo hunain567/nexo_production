@@ -362,9 +362,10 @@ class TestStructuredChecks(unittest.TestCase):
 			self.assertEqual(c.blocks_generation, 1 if c.level == "Critical" else 0)
 
 	def test_critical_first_and_the_same_every_time(self):
-		imp = full_import(ship_date=datetime.date(2026, 11, 1), customer_po_number=None)
-		first = [(c.level, c.issue_code, c.message) for c in checks_of(imp)]
-		second = [(c.level, c.issue_code, c.message) for c in checks_of(imp)]
+		imp = full_import(allow_duplicate_po=1, order_date=None)  # a Warning (the PO is allowed again) and a Critical
+		get_all = orders_db([order("CO-0001", "4501")])
+		first = [(c.level, c.issue_code, c.message) for c in checks_of(imp, get_all=get_all)]
+		second = [(c.level, c.issue_code, c.message) for c in checks_of(imp, get_all=get_all)]
 		self.assertEqual(first, second)
 		self.assertEqual([lvl for lvl, *_ in first], ["Critical", "Warning"])
 
@@ -388,10 +389,18 @@ class TestStructuredChecks(unittest.TestCase):
 		self.assertEqual(by_code["MATCH_SIZE_MISSING"], "Matching")
 
 	def test_warning_does_not_stop_generate(self):
-		imp = full_import(status="Matched", ship_date=datetime.date(2026, 11, 1))
-		result, run_step = generate(imp)
+		imp = full_import(status="Matched", allow_duplicate_po=1)
+		result, run_step = generate(imp, get_all=orders_db([order("CO-0001", "4501")]))
 		run_step.assert_called_once()
 		self.assertNotIsInstance(result, dict)
+
+	def test_ship_date_before_order_date_stops_generate(self):
+		"""The Customer Order refuses it; found when a Generate failed in the Phase 6 browser test."""
+		imp = full_import(status="Matched", ship_date=datetime.date(2026, 11, 1))
+		self.assertIn("ORDER_SHIP_BEFORE_ORDER", codes(checks_of(imp), "Critical"))
+		result, run_step = generate(imp)
+		run_step.assert_not_called()
+		self.assertEqual(result["code"], "GEN_CHECKS_FAILED")
 
 	def test_unclear_date_entered_by_the_user_is_solved(self):
 		imp = full_import(read_issues='[{"message": "Must fix (Order Date): Order Date in B2: 03/04/2026 can be read two ways", '

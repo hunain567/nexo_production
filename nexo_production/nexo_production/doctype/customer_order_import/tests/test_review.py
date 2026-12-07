@@ -144,7 +144,7 @@ class TestReadiness(unittest.TestCase):
 		self.assertFalse(next(i for i in r["items"] if i["key"] == "permission")["ok"])
 
 	def test_warnings_ask_for_review_but_allow_generate(self):
-		r = self.readiness(make_import(self.linked(), ship_date=datetime.date(2026, 11, 1)))
+		r = self.readiness(make_import(self.linked(), allow_duplicate_po=1), orders=[("CO-0001", "4501")])
 		self.assertEqual((r["state"], r["can_generate"], r["warnings"]), ("Review Required", True, 1))
 
 	def test_plan_production_needs_approval(self):
@@ -240,6 +240,68 @@ class TestStyleDetail(unittest.TestCase):
 	def test_unknown_style(self):
 		with self.assertRaises(ch.Thrown):
 			self.style(make_import(ORDER), "NOPE")
+
+
+class TestChecksPaged(unittest.TestCase):
+	def test_filtered_and_paged_on_the_server(self):
+		rows = [item(i, "REP", "Black", "S", 1) for i in range(1, 302)]  # 300 repeats of row 1
+		imp = make_import(rows, ship_date=datetime.date(2026, 11, 1))
+		with site(imp):
+			first = rv.get_checks(imp.name, level="Critical", page_length=100)
+			last = rv.get_checks(imp.name, level="Critical", start=300, page_length=100)
+			found = rv.get_checks(imp.name, search="ship date")
+			overview = rv.get_overview(imp.name)
+		self.assertEqual(first["counts"], {"": 301, "Critical": 301, "Warning": 0, "Info": 0})
+		self.assertEqual((first["total"], len(first["rows"]), len(last["rows"])), (301, 100, 1))
+		self.assertEqual([c["issue_code"] for c in found["rows"]], ["ORDER_SHIP_BEFORE_ORDER"])
+		self.assertEqual((len(overview["checks"]), overview["checks_total"], overview["metrics"]["critical"]), (rv.OVERVIEW_CHECKS, 301, 301))
+		self.assertEqual(first["rows"][1]["style"], "REP")
+
+
+class TestFocusRow(unittest.TestCase):
+	def test_page_of_the_row_named_by_a_check(self):
+		rows = [item(i, "BIG", "Black", "S", 1) for i in range(1, 251)]
+		with site(make_import(rows)):
+			d = rv.get_style("COI-TEST-0001", "BIG", page_length=100, focus_row=230)
+		self.assertEqual((d["start"], d["focus_row"]), (200, 230))
+		self.assertIn(230, [r["idx"] for r in d["rows"]])
+
+
+class TestSetSheets(unittest.TestCase):
+	def imp(self, **values):
+		imp = make_import(ORDER, sheets=[{"sheet_name": "PO", "include": 1, "header_row": 5}, {"sheet_name": "Notes", "include": 1, "header_row": 0}], **values)
+		return imp
+
+	def call(self, imp, included):
+		run_action = mock.Mock(return_value={"done": 1, "summary": {}})
+		with ch.patched(ch.controller, get_doc=lambda *a, **k: imp), mock.patch.object(ch.controller, "run_action", run_action):
+			return ch.controller.set_sheets(imp.name, included), run_action
+
+	def test_sheet_left_out_and_read_again(self):
+		imp = self.imp()
+		result, run_action = self.call(imp, ["PO"])
+		self.assertEqual([(r.sheet_name, r.include) for r in imp.sheets], [("PO", 1), ("Notes", 0)])
+		self.assertEqual((result["changed"], imp.saved), (1, 1))
+		run_action.assert_called_once_with(imp.name, "extract")  # read again, not analyzed from scratch
+
+	def test_nothing_changed(self):
+		imp = self.imp()
+		result, run_action = self.call(imp, '["PO", "Notes"]')
+		self.assertEqual((result, imp.saved), ({"changed": 0}, 0))
+		run_action.assert_not_called()
+
+	def test_refused(self):
+		for included, values in ((["Other"], {}), ([], {}), (["PO"], {"status": "Completed"})):
+			imp = self.imp(**values)
+			with self.assertRaises(ch.Thrown):
+				self.call(imp, included)
+			self.assertEqual(imp.saved, 0)
+
+	def test_needs_write_permission(self):
+		imp = self.imp()
+		imp.check_permission = mock.Mock(side_effect=ch.PermissionDenied)
+		with self.assertRaises(ch.PermissionDenied):
+			self.call(imp, ["PO"])
 
 
 class TestColors(unittest.TestCase):

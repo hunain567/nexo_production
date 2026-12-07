@@ -39,7 +39,7 @@ class OrderSummary {
 		this.$root = $(`<div class="os" aria-live="polite"></div>`).appendTo(page.body);
 		this.cache = {};
 		this.styles_query = { search: "", match_status: "", validation_status: "", sort_by: "style_code", sort_order: "asc", start: 0 };
-		this.validation_filter = { level: "", category: "", search: "" };
+		this.validation_filter = { level: "", category: "", search: "", start: 0 };
 		this.matching_filter = { match_for: "", state: "open" };
 		this.busy = false;
 		$(window).on("popstate.order_summary", () => this.name && frappe.get_route()[0] === "order-summary" && this.from_url());
@@ -143,15 +143,18 @@ class OrderSummary {
 		const section = params.get("section");
 		this.section = OS_SECTIONS.some((s) => s[0] === section) ? section : "overview";
 		this.style_open = this.section === "styles" ? params.get("style") : null;
+		this.focus_row = this.style_open ? cint(params.get("row")) || null : null;
 		this.render_section();
 	}
 
-	go(section, style) {
+	go(section, style, row) {
 		// The section is kept in the address, so a reload or a shared link opens the same place.
 		const params = new URLSearchParams(window.location.search);
 		params.set("section", section);
 		if (style) params.set("style", style);
 		else params.delete("style");
+		if (style && row) params.set("row", row);
+		else params.delete("row");
 		const url = window.location.pathname + "?" + params.toString();
 		if (url !== window.location.pathname + window.location.search) {
 			window.history.pushState(window.history.state, "", url);
@@ -187,8 +190,12 @@ class OrderSummary {
 				field(__("Excel File"), h.import_file ? `<a href="${encodeURI(h.import_file)}" download>${esc(h.file_name || h.import_file)}</a>` : esc(h.file_name)),
 				field(__("Analysis"), `${pill(h.status)}${h.extracted_on ? `<span class="muted"> · ${__("read")} ${frappe.datetime.comment_when(h.extracted_on, true)}</span>` : ""}`),
 				field(__("Review"), pill(r.state)),
-			].join("")
+			].join("") +
+				(h.can_write && !h.locked
+					? `<div class="os-header-edit"><button class="btn btn-xs btn-default" data-edit-order>${__("Edit Order Details")}</button></div>`
+					: "")
 		);
+		this.$header.find("[data-edit-order]").on("click", () => this.edit_order());
 	}
 
 	render_actions() {
@@ -223,7 +230,7 @@ class OrderSummary {
 		this.$main.attr("aria-labelledby", "os-tab-" + this.section);
 		const render = {
 			overview: () => this.render_overview(),
-			styles: () => (this.style_open ? this.render_style(this.style_open) : this.render_styles()),
+			styles: () => (this.style_open ? this.render_style(this.style_open, 0, this.focus_row) : this.render_styles()),
 			colors: () => this.render_colors(),
 			quantities: () => this.render_quantities(),
 			matching: () => this.render_matching(),
@@ -260,7 +267,7 @@ class OrderSummary {
 				</section>
 				<section class="os-panel" aria-labelledby="os-attn-h">
 					<header><h3 id="os-attn-h">${__("Needs Attention")}</h3>
-						<div class="right">${critical.length ? `<button class="btn btn-xs btn-default" data-go="validation:Critical">${__("All {0} critical", [critical.length])}</button>` : ""}</div></header>
+						<div class="right">${o.metrics.critical ? `<button class="btn btn-xs btn-default" data-go="validation:Critical">${__("All {0} critical", [num(o.metrics.critical)])}</button>` : ""}</div></header>
 					${
 						critical.length
 							? `<div class="os-table-wrap"><table class="os-table stack"><tbody>${critical
@@ -269,16 +276,56 @@ class OrderSummary {
 										(c) => `<tr>
 											<td class="no-label wrap"><div>${pill(level_word(c.level), OS_TONE[c.level])} <span class="mono muted">${esc(c.issue_code)}</span></div>
 												<div style="margin-top:4px">${esc(c.message)}</div>${c.action ? `<span class="sub">${esc(c.action)}</span>` : ""}</td>
-											<td class="num no-label">${c.style ? `<button class="btn btn-xs btn-default" data-style="${esc(c.style)}">${__("Open style")}</button>` : ""}</td></tr>`
+											<td class="num no-label">${c.style ? `<button class="btn btn-xs btn-default" data-style="${esc(c.style)}" data-row="${cint(c.item_row) || ""}">${__("Open style")}</button>` : ""}</td></tr>`
 									)
 									.join("")}</tbody></table></div>`
 							: `<div class="os-empty"><strong>${__("No critical checks")}</strong>${o.metrics.warnings ? __("{0} warnings to review.", [o.metrics.warnings]) : __("Nothing needs attention.")}</div>`
 					}
 				</section>
 			</div>
+			${this.sheets_panel()}
 			${this.checks_stale_note()}`);
 		this.$main.empty().append($el);
 		this.bind_go(this.$main);
+		this.bind_sheets($el);
+	}
+
+	sheets_panel() {
+		const h = this.cache.overview.header;
+		if (!h.sheets || !h.sheets.length) return "";
+		const editable = h.can_write && !h.locked;
+		return `<section class="os-panel" aria-labelledby="os-sheets-h"><header><h3 id="os-sheets-h">${__("Sheets Read")}</h3>
+			<div class="right">${editable ? `<button class="btn btn-xs btn-default" data-sheets-apply disabled>${__("Read Again With These Sheets")}</button>` : ""}</div></header>
+			<div class="os-table-wrap"><table class="os-table stack"><thead><tr><th style="width:36px">${__("Read")}</th><th>${__("Sheet / Table")}</th><th class="num">${__("Header Row")}</th><th class="num">${__("Rows Read")}</th></tr></thead><tbody>
+			${h.sheets
+				.map(
+					(r) => `<tr><td class="no-label"><input type="checkbox" data-sheet="${esc(r.sheet)}" ${r.include ? "checked" : ""} ${editable ? "" : "disabled"} aria-label="${__("Read sheet {0}", [esc(r.sheet)])}"></td>
+					<td data-label="${__("Sheet / Table")}">${esc(r.sheet)}${r.include ? "" : ` <span class="muted">(${__("not read")})</span>`}</td>
+					<td class="num" data-label="${__("Header Row")}">${r.header_row || "<span class='muted'>—</span>"}</td>
+					<td class="num" data-label="${__("Rows Read")}">${num(r.rows)}</td></tr>`
+				)
+				.join("")}</tbody></table></div>
+			<p class="os-note">${__("Header rows and column mapping are changed in the import form, Sheets tab.")}</p></section>`;
+	}
+
+	bind_sheets($el) {
+		const $apply = $el.find("[data-sheets-apply]");
+		const chosen = () => $el.find("input[data-sheet]:checked").map((_, x) => String($(x).data("sheet"))).get();
+		const initial = JSON.stringify(chosen());
+		$el.find("input[data-sheet]").on("change", () => $apply.prop("disabled", JSON.stringify(chosen()) === initial || !chosen().length));
+		$apply.on("click", () => {
+			if (this.busy) return;
+			this.busy = true;
+			frappe
+				.call({ method: OS_API + "customer_order_import.set_sheets", args: { name: this.name, included: chosen() }, freeze: true, freeze_message: __("Reading the chosen sheets...") })
+				.then((r) => {
+					const m = r.message || {};
+					if (m.done === 0) frappe.msgprint(m.message);
+					else frappe.show_alert({ message: __("Read again with {0} sheets.", [chosen().length]), indicator: "green" });
+					return this.refresh_after_change();
+				})
+				.always(() => (this.busy = false));
+		});
 	}
 
 	checks_stale_note() {
@@ -290,12 +337,13 @@ class OrderSummary {
 	bind_go($el) {
 		$el.find("[data-go]").on("click", (e) => {
 			const [section, level] = String($(e.currentTarget).data("go")).split(":");
-			if (section === "validation") this.validation_filter = { level: level || "", category: "", search: "" };
+			if (section === "validation") this.validation_filter = { level: level || "", category: "", search: "", start: 0 };
 			this.go(section);
 		});
 		$el.find("[data-style]").on("click", (e) => {
 			e.stopPropagation();
-			this.go("styles", String($(e.currentTarget).data("style")));
+			const $b = $(e.currentTarget);
+			this.go("styles", String($b.data("style")), $b.data("row") || null);
 		});
 	}
 
@@ -391,7 +439,7 @@ class OrderSummary {
 			.join("");
 		const body = data.rows
 			.map(
-				(s) => `<tr class="clickable" tabindex="0" data-open="${esc(s.style_code)}" aria-label="${__("Open style {0}", [esc(s.style_code)])}">
+				(s) => `<tr class="clickable${s.style_code === this.last_style ? " selected" : ""}" tabindex="0" data-open="${esc(s.style_code)}" aria-label="${__("Open style {0}", [esc(s.style_code)])}">
 					<td class="code mono" data-label="${__("Style Code")}">${esc(s.style_code)}</td>
 					<td data-label="${__("Internal Style")}">${s.style ? esc(s.style) : `<span class="muted">${__("Not linked")}</span>`}</td>
 					<td class="wrap" data-label="${__("Description")}">${esc(s.description) || "<span class='muted'>—</span>"}</td>
@@ -443,13 +491,14 @@ class OrderSummary {
 
 	// ------------------------------------------------------------ one style
 
-	render_style(code, start = 0) {
-		const key = code + "|" + start;
+	render_style(code, start = 0, focus_row = null) {
+		const key = code + "|" + start + "|" + (focus_row || "");
 		this.cache.style = this.cache.style || {};
+		this.last_style = code; // marked in the list when the user goes back
 		const draw = (d) => this.draw_style(d);
 		if (this.cache.style[key]) return draw(this.cache.style[key]);
 		this.$main.html(this.loading(__("Loading style {0}...", [esc(code)])));
-		this.call("review.get_style", { style_code: code, start, page_length: 100 })
+		this.call("review.get_style", { style_code: code, start, page_length: 100, focus_row })
 			.then((d) => {
 				this.cache.style[key] = d;
 				if (this.style_open === code) draw(d);
@@ -483,10 +532,11 @@ class OrderSummary {
 				)
 				.join("")}</tbody></table></div>`;
 		const rows = `<div class="os-table-wrap"><table class="os-table stack"><thead><tr>
-			<th>${__("Sheet")}</th><th class="num">${__("Row")}</th><th>${__("Cell")}</th><th>${__("Color")}</th><th>${__("Size")}</th><th>${__("Team")}</th><th class="num">${__("Qty")}</th></tr></thead>
+			<th class="num">${__("Item Row")}</th><th>${__("Sheet")}</th><th class="num">${__("Row")}</th><th>${__("Cell")}</th><th>${__("Color")}</th><th>${__("Size")}</th><th>${__("Team")}</th><th class="num">${__("Qty")}</th></tr></thead>
 			<tbody>${d.rows
 				.map(
-					(r) => `<tr class="${diffs.has(r.sheet + "|" + r.row_no) ? "hl" : ""}">
+					(r) => `<tr class="${diffs.has(r.sheet + "|" + r.row_no) ? "hl" : ""}${d.focus_row === r.idx ? " focus" : ""}" data-idx="${r.idx}">
+					<td class="num" data-label="${__("Item Row")}">${__("Row #{0}", [r.idx])}</td>
 					<td data-label="${__("Sheet")}">${esc(r.sheet)}</td><td class="num" data-label="${__("Row")}">${r.row_no || ""}${diffs.has(r.sheet + "|" + r.row_no) ? ` <span class="sr-only">${__("total differs")}</span>⚠` : ""}</td>
 					<td class="mono" data-label="${__("Cell")}">${esc(r.source)}</td>
 					<td data-label="${__("Color")}">${esc(r.color || r.color_text)}${!r.color ? ` <span class="muted">(${__("not linked")})</span>` : ""}</td>
@@ -528,6 +578,11 @@ class OrderSummary {
 		this.$main.empty().append($el);
 		$el.find("[data-back]").on("click", () => this.go("styles"));
 		this.bind_pager($el, { total: d.rows_total, start: d.start, page_length: d.page_length }, (s) => this.render_style(d.style_code, s));
+		const $focus = $el.find("tr.focus");
+		if ($focus.length) {
+			// opened from a check: the row it names is shown and marked
+			setTimeout(() => $focus[0].scrollIntoView({ block: "center" }), 50);
+		}
 		this.bind_go($el);
 	}
 
@@ -654,6 +709,7 @@ class OrderSummary {
 				</div>
 				<label class="sr-only" for="os-match-kind">${__("Kind")}</label>
 				<select id="os-match-kind">${options(["", "Style", "Color", "Size", "Team"], f.match_for, __("All kinds"))}</select>
+				<button class="btn btn-xs btn-default" data-match-again title="${__("Match the texts again with the records and aliases there are now; the file is read again only if it or its mapping changed")}">${__("Match Again")}</button>
 				<div class="right" data-actions></div>
 			</div>
 			<div data-table>${this.loading()}</div></section>`);
@@ -666,6 +722,8 @@ class OrderSummary {
 			f.match_for = e.target.value;
 			this.render_matching();
 		});
+		const h = this.cache.overview.header;
+		$panel.find("[data-match-again]").prop("disabled", h.locked || !h.can_write).on("click", () => this.run_action("match", __("Matching...")));
 		const draw = (d) => this.draw_matching($panel, d);
 		this.cache.matches = this.cache.matches || {};
 		if (this.cache.matches[key]) return draw(this.cache.matches[key]);
@@ -711,10 +769,13 @@ class OrderSummary {
 				frappe.msgprint(__("Choose a record for lines of one kind at a time (Style, Team, Color or Size)."));
 				return;
 			}
+			const choices = alternatives(lines[0]);
 			const dialog = new frappe.ui.Dialog({
 				title: __("Choose {0}", [__(kinds[0])]),
 				fields: [
-					{ fieldtype: "HTML", options: `<p>${__("Text in file")}: <b>${esc(lines.map((m) => m.text_in_file).join(", "))}</b></p>${lines[0].alternatives ? `<p class="text-muted">${__("Other records that could fit")}: ${esc(lines[0].alternatives)}</p>` : ""}` },
+					{ fieldtype: "HTML", options: `<p>${__("Text in file")}: <b>${esc(lines.map((m) => m.text_in_file).join(", "))}</b></p>${lines[0].reason ? `<p class="text-muted">${esc(lines[0].reason)}</p>` : ""}
+						${choices.length ? `<div class="os-choices" role="group" aria-label="${__("Suggested records")}"><span class="muted">${__("Suggested")}:</span>
+							${choices.map((c) => `<button type="button" class="btn btn-xs btn-default" data-choice="${esc(c)}">${esc(c)}</button>`).join("")}</div>` : ""}` },
 					{ fieldname: "link", fieldtype: "Link", options: kinds[0], label: __(kinds[0]), reqd: 1, default: lines[0].proposed },
 				],
 				primary_action_label: __("Confirm"),
@@ -724,6 +785,7 @@ class OrderSummary {
 				},
 			});
 			dialog.show();
+			dialog.$wrapper.find("[data-choice]").on("click", (e) => dialog.set_value("link", String($(e.currentTarget).data("choice"))));
 		});
 	}
 
@@ -738,7 +800,7 @@ class OrderSummary {
 					${selectable ? `<td class="no-label"><input type="checkbox" data-match="${esc(m.name)}" aria-label="${__("Select {0}", [esc(m.text_in_file)])}"></td>` : ""}
 					<td data-label="${__("Kind")}">${esc(__(m.match_for))}</td>
 					<td class="code" data-label="${__("Text in File")}">${esc(m.text_in_file)}${m.normalized_text ? `<span class="sub mono">${esc(m.normalized_text)}</span>` : ""}</td>
-					<td data-label="${__("Proposed Record")}">${m.proposed ? esc(m.proposed) : `<span class="muted">${__("None")}</span>`}${m.alternatives ? `<span class="sub">${__("Also")}: ${esc(m.alternatives)}</span>` : ""}</td>
+					<td data-label="${__("Proposed Record")}">${m.proposed ? esc(m.proposed) : `<span class="muted">${__("None")}</span>`}${alternatives(m).length ? `<span class="sub">${__("Also")}: ${esc(alternatives(m).join(", "))}</span>` : ""}</td>
 					<td data-label="${__("Match")}">${esc(__(m.category || ""))}${m.method ? `<span class="sub">${esc(m.method)}</span>` : ""}</td>
 					<td data-label="${__("Decision")}">${pill(m.decision)}${m.decided_by ? `<span class="sub">${esc(m.decided_by)}</span>` : ""}</td>
 					<td class="wrap" data-label="${__("Why")}">${esc(m.reason) || "<span class='muted'>—</span>"}</td>
@@ -768,67 +830,74 @@ class OrderSummary {
 	// ------------------------------------------------------------ validation
 
 	render_validation() {
-		const o = this.cache.overview;
 		const f = this.validation_filter;
-		const count = (lvl) => o.checks.filter((c) => (lvl === "Critical" ? is_critical(c) : c.level === lvl)).length;
+		f.start = f.start || 0;
 		const $el = $(`<div>
 			${this.checks_stale_note() ? `<div class="os-banner orange"><div class="grow">${__("These checks were worked out now and differ from the ones saved on the import.")}</div>
 				<button class="btn btn-xs btn-default" data-refresh>${__("Refresh Validation")}</button></div>` : ""}
 			<section class="os-panel">
 				<div class="os-toolbar">
-					<div class="os-seg" role="group" aria-label="${__("Severity")}">
-						${[["", __("All"), o.checks.length], ["Critical", __("Critical"), count("Critical")], ["Warning", __("Warnings"), count("Warning")], ["Info", __("Info"), count("Info")]]
-							.map(([v, l, n]) => `<button data-level="${v}" aria-pressed="${f.level === v}">${l} (${n})</button>`)
-							.join("")}
-					</div>
+					<div class="os-seg" role="group" aria-label="${__("Severity")}" data-levels></div>
 					<label class="sr-only" for="os-check-cat">${__("Category")}</label>
 					<select id="os-check-cat">${options(["", "Reading", "Matching", "Checking the Order"], f.category, __("All categories"))}</select>
 					<label class="sr-only" for="os-check-search">${__("Search checks")}</label>
 					<input type="search" id="os-check-search" placeholder="${__("Search code, message or style")}" value="${esc(f.search)}">
+					<div class="right muted" data-total></div>
 				</div>
-				<div data-list></div>
+				<div data-list>${this.loading()}</div>
 			</section></div>`);
 		this.$main.empty().append($el);
-		this.checks_shown = 100;
-		const draw = () => {
-			const needle = f.search.trim().toLowerCase();
-			const rows = o.checks.filter(
-				(c) =>
-					(!f.level || (f.level === "Critical" ? is_critical(c) : c.level === f.level)) &&
-					(!f.category || c.category === f.category) &&
-					(!needle || [c.issue_code, c.message, c.style, c.sheet].join(" ").toLowerCase().includes(needle))
-			);
-			const shown = rows.slice(0, this.checks_shown || 100);
-			$el.find("[data-list]").html(
-				rows.length
-					? this.checks_table(shown, { style: true }) +
-							(rows.length > shown.length
-								? `<div class="os-pager"><span>${__("{0} of {1} checks", [num(shown.length), num(rows.length)])}</span>
-									<div class="right"><button class="btn btn-xs btn-default" data-more>${__("Show 100 More")}</button></div></div>`
-								: "")
-					: this.empty(__("No checks"), o.checks.length ? __("No check fits these filters.") : __("Every check passed."))
-			);
-			$el.find("[data-more]").on("click", () => {
-				this.checks_shown = (this.checks_shown || 100) + 100;
-				draw();
-			});
-			this.bind_go($el.find("[data-list]"));
+		const load = () => {
+			const key = JSON.stringify(f);
+			this.cache.checks = this.cache.checks || {};
+			const draw = (d) => {
+				$el.find("[data-levels]").html(
+					[["", __("All")], ["Critical", __("Critical")], ["Warning", __("Warnings")], ["Info", __("Info")]]
+						.map(([v, l]) => `<button data-level="${v}" aria-pressed="${f.level === v}">${l} (${num(d.counts[v])})</button>`)
+						.join("")
+				);
+				$el.find("[data-level]").on("click", (e) => {
+					f.level = String($(e.currentTarget).data("level"));
+					f.start = 0;
+					load();
+				});
+				$el.find("[data-total]").text(d.total === d.counts[""] ? "" : __("{0} of {1}", [num(d.total), num(d.counts[""])]));
+				$el.find("[data-list]").html(
+					d.rows.length
+						? this.checks_table(d.rows, { style: true }) + this.pager(d)
+						: this.empty(__("No checks"), d.counts[""] ? __("No check fits these filters.") : __("Every check passed."))
+				);
+				this.bind_pager($el, d, (start) => {
+					f.start = start;
+					load();
+				});
+				this.bind_go($el.find("[data-list]"));
+			};
+			if (this.cache.checks[key]) return draw(this.cache.checks[key]);
+			$el.find("[data-list]").html(this.loading());
+			this.call("review.get_checks", { level: f.level, category: f.category, search: f.search, start: f.start, page_length: 100 })
+				.then((d) => {
+					this.cache.checks[key] = d;
+					if (this.section === "validation" && JSON.stringify(f) === key) draw(d);
+				})
+				.catch(() => $el.find("[data-list]").html(this.error(__("Checks could not be loaded."), load)));
 		};
-		$el.find("[data-level]").on("click", (e) => {
-			f.level = String($(e.currentTarget).data("level"));
-			$el.find("[data-level]").each((_, b) => $(b).attr("aria-pressed", String($(b).data("level") === f.level)));
-			draw();
-		});
 		$el.find("#os-check-cat").on("change", (e) => {
 			f.category = e.target.value;
-			draw();
+			f.start = 0;
+			load();
 		});
+		let timer;
 		$el.find("#os-check-search").on("input", (e) => {
-			f.search = e.target.value;
-			draw();
+			clearTimeout(timer);
+			timer = setTimeout(() => {
+				f.search = e.target.value;
+				f.start = 0;
+				load();
+			}, 250);
 		});
 		$el.find("[data-refresh]").on("click", () => this.refresh_validation());
-		draw();
+		load();
 	}
 
 	checks_table(checks, { style }) {
@@ -842,7 +911,7 @@ class OrderSummary {
 					<td data-label="${__("Severity")}">${pill(level_word(c.level), OS_TONE[c.level])}</td>
 					<td class="mono" data-label="${__("Code")}">${esc(c.issue_code)}</td>
 					<td class="wrap" data-label="${__("Issue")}"><strong style="font-weight:500">${esc(c.area || "")}</strong>${c.area ? " · " : ""}${esc(c.message)}${c.action ? `<span class="sub">${__("Resolution")}: ${esc(c.action)}</span>` : ""}</td>
-					${style ? `<td data-label="${__("Style")}">${c.style ? `<button class="btn btn-xs btn-default mono" data-style="${esc(c.style)}">${esc(c.style)}</button>` : "<span class='muted'>—</span>"}</td>` : ""}
+					${style ? `<td data-label="${__("Style")}">${c.style ? `<button class="btn btn-xs btn-default mono" data-style="${esc(c.style)}" data-row="${cint(c.item_row) || ""}" title="${__("Open the style at Row #{0}", [c.item_row || ""])}">${esc(c.style)}</button>` : "<span class='muted'>—</span>"}</td>` : ""}
 					<td data-label="${__("Where")}">${[esc([c.sheet, c.cell].filter(Boolean).join(" ")), c.item_row ? `<span class="muted">${__("Row #{0}", [c.item_row])}</span>` : ""].filter(Boolean).join("<br>") || "<span class='muted'>—</span>"}</td>
 					<td class="num" data-label="${__("Expected")}">${esc(c.expected) || "<span class='muted'>—</span>"}</td>
 					<td class="num" data-label="${__("Actual")}">${esc(c.actual) || "<span class='muted'>—</span>"}</td></tr>`
@@ -863,28 +932,65 @@ class OrderSummary {
 			.always(() => (this.busy = false));
 	}
 
+	edit_order() {
+		// Customer, PO and dates as read can be corrected here; the import saves them with its own rules.
+		const h = this.cache.overview.header;
+		const dialog = new frappe.ui.Dialog({
+			title: __("Edit Order Details"),
+			fields: [
+				{ fieldname: "customer", fieldtype: "Link", options: "Customer", label: __("Customer"), reqd: 1, default: h.customer },
+				{ fieldname: "customer_po_number", fieldtype: "Data", label: __("Customer PO Number"), reqd: 1, default: h.customer_po_number },
+				{ fieldtype: "Column Break" },
+				{ fieldname: "order_date", fieldtype: "Date", label: __("Order Date"), reqd: 1, default: h.order_date },
+				{ fieldname: "ship_date", fieldtype: "Date", label: __("Delivery Date"), default: h.ship_date },
+			],
+			primary_action_label: __("Save"),
+			primary_action: (values) => {
+				const changed = {};
+				["customer", "customer_po_number", "order_date", "ship_date"].forEach((k) => {
+					if ((values[k] || null) !== (h[k] || null)) changed[k] = values[k] || null;
+				});
+				if (!Object.keys(changed).length) return dialog.hide();
+				dialog.get_primary_btn().prop("disabled", true);
+				frappe
+					.xcall("frappe.client.set_value", { doctype: "Customer Order Import", name: this.name, fieldname: changed })
+					.then(() => {
+						dialog.hide();
+						frappe.show_alert({ message: __("Saved. The checks below are worked out again."), indicator: "green" });
+						return this.refresh_after_change();
+					})
+					.catch(() => dialog.get_primary_btn().prop("disabled", false));
+			},
+		});
+		dialog.show();
+	}
+
+	run_action(action, message) {
+		if (this.busy) return Promise.resolve();
+		this.busy = true;
+		return frappe
+			.call({ method: OS_API + "customer_order_import.run_action", args: { name: this.name, action }, freeze: true, freeze_message: message })
+			.then((r) => {
+				const m = r.message || {};
+				if (m.done) {
+					frappe.show_alert({ message: action === "match" ? __("Matched again.") : __("The file was read again."), indicator: "green" });
+					return this.refresh_after_change();
+				}
+				frappe.msgprint(m.message || __("The file is being read in the background."));
+				frappe.realtime.on("customer_order_import", (data) => data && data.name === this.name && this.refresh_after_change());
+			})
+			.always(() => (this.busy = false));
+	}
+
 	reanalyze() {
 		const h = this.cache.overview && this.cache.overview.header;
 		if (!h || h.locked || !h.can_write) {
 			frappe.msgprint(h && h.locked ? __("The import is {0}. Reopen it in the import form first.", [__(h.status)]) : __("You can't change this import."));
 			return;
 		}
-		frappe.confirm(__("Read the Excel file again? Rows are read afresh; links and decisions you made on rows that are still the same are kept."), () => {
-			this.busy = true;
-			frappe
-				.call({ method: OS_API + "customer_order_import.run_action", args: { name: this.name, action: "analyze" }, freeze: true, freeze_message: __("Reading the file...") })
-				.then((r) => {
-					const m = r.message || {};
-					if (m.done) {
-						frappe.show_alert({ message: __("The file was read again."), indicator: "green" });
-						this.refresh_after_change();
-					} else {
-						frappe.msgprint(m.message || __("The file is being read in the background."));
-						frappe.realtime.on("customer_order_import", (data) => data && data.name === this.name && this.refresh_after_change());
-					}
-				})
-				.always(() => (this.busy = false));
-		});
+		frappe.confirm(__("Read the Excel file again? Rows are read afresh; links and decisions you made on rows that are still the same are kept."), () =>
+			this.run_action("analyze", __("Reading the file..."))
+		);
 	}
 
 	// ------------------------------------------------------------ generation
@@ -899,7 +1005,10 @@ class OrderSummary {
 			"Generation Blocked": __("The Customer Order can't be made until the items marked ✕ are solved."),
 			"Already Generated": __("Customer Order {0} was made from this import.", [esc(r.customer_order)]),
 		}[r.state];
+		const failed = o.header.status === "Failed" && !r.customer_order && o.header.error;
 		const $el = $(`<div>
+			${failed ? `<div class="os-banner red" role="alert"><div class="grow"><div class="os-state">${__("The last Generate failed")}</div>
+				<div>${esc(o.header.error)}</div><div class="muted">${__("Nothing was kept. Correct the cause, then generate again.")}</div></div></div>` : ""}
 			<div class="os-banner ${tone}" role="status"><div class="grow"><div class="os-state">${esc(__(r.state))}</div><div>${explain}</div></div>
 				${r.state === "Already Generated" ? `<a class="btn btn-sm btn-default" href="/app/customer-order/${encodeURIComponent(r.customer_order)}">${__("Open {0}", [esc(r.customer_order)])}</a>` : ""}
 			</div>
@@ -916,7 +1025,7 @@ class OrderSummary {
 						${r.customer_order ? `<tr><td>${__("Customer Order")}</td><td><a href="/app/customer-order/${encodeURIComponent(r.customer_order)}">${esc(r.customer_order)}</a> · ${esc(__(r.customer_order_status || ""))}</td></tr>` : ""}
 					</tbody></table>
 					<div style="margin-top:12px">
-						<button class="btn btn-primary btn-sm" data-generate ${r.can_generate ? "" : "disabled aria-disabled='true'"}>${__("Generate Draft Customer Order")}</button>
+						<button class="btn btn-primary btn-sm" data-generate ${r.can_generate ? "" : "disabled aria-disabled='true'"}>${failed ? __("Try Again") : __("Generate Draft Customer Order")}</button>
 						${r.can_generate ? "" : `<div class="muted" style="margin-top:6px">${r.state === "Already Generated" ? __("Already made; it can't be made twice.") : __("Not available until the checks pass.")}</div>`}
 					</div>
 				</div></section>
@@ -1032,4 +1141,13 @@ function level_word(level) {
 
 function options(values, selected, blank) {
 	return values.map((v) => `<option value="${esc(v)}" ${v === selected ? "selected" : ""}>${v ? esc(__(v)) : esc(blank)}</option>`).join("");
+}
+
+function alternatives(line) {
+	// Records the matcher also found for this text, in its own order ("A (85), B (80)" or "A, B").
+	return (line.alternatives || "")
+		.split(/[,;\n]/)
+		.map((t) => t.replace(/\s*\(.*?\)\s*$/, "").trim())
+		.filter((t) => t && t !== line.proposed)
+		.slice(0, 8);
 }

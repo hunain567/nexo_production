@@ -27,6 +27,8 @@ frappe.ui.form.on("Customer Order Import", {
 	},
 
 	refresh(frm) {
+		import_steps(frm);
+		watch_reading(frm);
 		if (!frm.is_new() && (frm.doc.items || []).length) {
 			frm.add_custom_button(__("Order Summary"), () => open_order_summary(frm));
 		}
@@ -128,8 +130,17 @@ frappe.ui.form.on("Customer Order Import", {
 	},
 
 	import_file(frm) {
-		if (frm.doc.import_file && !frm.is_new() && frm.doc.sheets && frm.doc.sheets.length) {
-			frappe.show_alert({ message: __("New file attached. Save, then click Actions > Analyze File."), indicator: "orange" });
+		import_steps(frm);
+		if (!frm.doc.import_file) return;
+		if (frm.is_new()) {
+			// Saving starts the analysis (after_save), so attaching the file is the only step needed.
+			frm.save();
+		} else if (frm.doc.sheets && frm.doc.sheets.length && !is_locked_status(frm)) {
+			frappe.confirm(
+				__("A new file is attached. Save and analyze it now? Its header rows and column mapping are detected again."),
+				() => frm.save().then(() => run(frm, "analyze")),
+				() => frappe.show_alert({ message: __("Not analyzed yet: the checks will stop the order until the new file is analyzed."), indicator: "orange" })
+			);
 		}
 	},
 });
@@ -152,6 +163,9 @@ function run(frm, action) {
 					frm.reload_doc().then(() => show_summary(res.summary));
 				} else if (res.message) {
 					frappe.show_alert({ message: res.message, indicator: "blue" }, 10);
+					frm.__coi_reading = true;
+					import_steps(frm);
+					watch_reading(frm);
 				}
 			});
 	if (frm.is_dirty()) return frm.save().then(call);
@@ -332,6 +346,12 @@ function generation_buttons(frm) {
 }
 
 function create_order(frm) {
+	// Generation is confirmed in the Order Summary, which shows what will be made and the server's checks.
+	const open = () => frappe.set_route("order-summary", frm.doc.name, { section: "generation" });
+	return frm.is_dirty() ? frm.save().then(open) : open();
+}
+
+function create_order_in_form(frm) {
 	const doc = frm.doc;
 	const go = () =>
 		frappe.confirm(
@@ -748,4 +768,148 @@ function check_formatters(frm) {
 
 function open_order_summary(frm) {
 	frappe.set_route("order-summary", frm.doc.name);
+}
+
+// ------------------------------------------------------------------ steps of an import (Phase 6)
+// Where the import stands, shown from what the server saved on it; each step's button runs the
+// import's own method or opens the Order Summary.
+
+const IMPORT_STEP_CSS = `
+.coi-steps { display: flex; flex-wrap: wrap; gap: 1px; background: var(--border-color);
+	border: 1px solid var(--border-color); border-radius: 8px; overflow: hidden; margin-bottom: 12px; }
+.coi-step { flex: 1 1 200px; min-width: 0; background: var(--card-bg); padding: 10px 14px; display: grid; grid-template-columns: 24px minmax(0, 1fr);
+	gap: 2px 10px; align-content: start; min-height: 64px; }
+.coi-step .n { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--border-color); display: inline-flex;
+	align-items: center; justify-content: center; font-size: 11px; font-weight: 600; color: var(--text-muted); grid-row: span 3; }
+.coi-step .t { font-weight: 600; font-size: 13px; color: var(--text-muted); }
+.coi-step .d { font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
+.coi-step .a { margin-top: 6px; }
+.coi-step.done .n { background: var(--green-500, #2c9f5a); border-color: transparent; color: #fff; }
+.coi-step.done .t { color: var(--text-color); }
+.coi-step.current { box-shadow: inset 0 2px 0 var(--primary); }
+.coi-step.current .n { border-color: var(--primary); color: var(--primary); }
+.coi-step.current .t { color: var(--text-color); }
+.coi-step.failed .n { background: var(--red-500, #e03636); border-color: transparent; color: #fff; }
+.coi-step.failed .t { color: var(--red-600, #c4320a); }
+.coi-step .spin { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border: 2px solid var(--border-color);
+	border-top-color: var(--primary); border-radius: 50%; animation: coi-spin .8s linear infinite; vertical-align: -1px; }
+@keyframes coi-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .coi-step .spin { animation: none; } }
+/* rows of steps always fill the width: no empty cell at any width */
+@media (max-width: 640px) {
+	.coi-step { flex-basis: 100%; }
+	.coi-step:not(.current):not(.failed) { min-height: 0; padding: 6px 12px; }
+	.coi-step:not(.current):not(.failed) .d { display: none; }
+}`;
+
+function is_locked_status(frm) {
+	return ["Approved", "Order Created", "Generating", "Completed", "Cancelled"].includes(frm.doc.status);
+}
+
+function import_steps(frm) {
+	if (!document.getElementById("coi-step-css")) {
+		$(`<style id="coi-step-css">${IMPORT_STEP_CSS}</style>`).appendTo("head");
+	}
+	const doc = frm.doc;
+	frm.$wrapper.find(".coi-steps").remove();
+	if (doc.status === "Cancelled") return;
+	const items = doc.items || [];
+	const open = (doc.matches || []).filter((m) => ["Suggested", "Not Found"].includes(m.decision)).length;
+	const unlinked = items.filter((r) => !r.style || !r.color || !r.size).length;
+	const checks = doc.checks || [];
+	const critical = checks.filter((c) => c.level === "Critical" || c.level === "Error").length;
+	const reading = frm.__coi_reading;
+	const made = !!doc.customer_order;
+	const failed = doc.status === "Failed" && !made;
+	const steps = [
+		{
+			key: "file", title: __("Attach File"), done: !!doc.import_file,
+			text: doc.import_file ? frappe.utils.escape_html(doc.file_name || doc.import_file.split("/").pop()) : __("Drop the customer's .xlsx or .xls file on Excel File below, or click Attach."),
+		},
+		{
+			key: "analyze", title: __("Analyze"), done: !!items.length && !reading,
+			text: reading ? `<span class="spin"></span>${__("Reading the file in the background...")}`
+				: items.length ? __("{0} rows, {1} pieces from {2} sheets", [items.length, format_number(doc.total_qty || 0, null, 0), (doc.sheets || []).filter((r) => r.include).length])
+				: doc.import_file ? __("Read the sheets, header rows and quantities.") : __("After the file is attached."),
+			action: doc.import_file && !items.length && !reading && !frm.is_new() ? [__("Analyze File"), () => run(frm, "analyze")] : null,
+		},
+		{
+			key: "match", title: __("Review Matches"), done: !!items.length && !unlinked,
+			text: !items.length ? __("Styles, colors, sizes and teams are linked to records.")
+				: unlinked ? __("{0} rows not linked; {1} texts to review", [unlinked, open]) : __("All rows are linked."),
+			action: items.length && unlinked ? [__("Review Matches"), () => frappe.set_route("order-summary", doc.name, { section: "matching" })] : null,
+		},
+		{
+			key: "check", title: __("Check"), done: !!items.length && !!checks.length && !critical,
+			text: !items.length ? __("Duplicates, quantities and the file are checked.")
+				: !checks.length ? __("Not checked yet.") : critical ? __("{0} critical checks open", [critical]) : __("No critical checks."),
+			action: items.length ? [__("Order Summary"), () => frappe.set_route("order-summary", doc.name, { section: critical ? "validation" : "overview" })] : null,
+		},
+		{
+			key: "generate", title: __("Generate"), done: made, failed,
+			text: made ? __("Customer Order {0}", [`<a href="/app/customer-order/${encodeURIComponent(doc.customer_order)}">${frappe.utils.escape_html(doc.customer_order)}</a>`])
+				: failed ? __("Failed, nothing was kept: {0}", [frappe.utils.escape_html((doc.error_log || "").split("\n")[0])])
+				: __("A Draft Customer Order, after a last confirmation."),
+			action: !made && items.length && !doc.plan_production ? [failed ? __("Try Again") : __("Generate"), () => create_order(frm)] : null,
+		},
+	];
+	const current = steps.findIndex((st) => !st.done);
+	const $el = $(`<div class="coi-steps" role="list" aria-label="${__("Import steps")}"></div>`);
+	steps.forEach((st, i) => {
+		const state = st.failed ? "failed" : st.done ? "done" : i === current ? "current" : "";
+		const $s = $(`<div class="coi-step ${state}" role="listitem" ${i === current ? 'aria-current="step"' : ""}>
+			<span class="n" aria-hidden="true">${st.done ? "✓" : st.failed ? "!" : i + 1}</span>
+			<span class="t">${st.title}<span class="sr-only"> — ${st.failed ? __("failed") : st.done ? __("done") : i === current ? __("current step") : __("to do")}</span></span>
+			<span class="d">${st.text}</span></div>`);
+		if (st.action && (i === current || st.failed)) {
+			$(`<div class="a"><button class="btn btn-xs ${i === current ? "btn-primary" : "btn-default"}">${st.action[0]}</button></div>`)
+				.appendTo($s).find("button").on("click", st.action[1]);
+		}
+		$el.append($s);
+	});
+	frm.$wrapper.find(".form-layout").first().before($el);
+}
+
+function watch_reading(frm) {
+	// A large file is read in a background job. The realtime event reloads the form when it ends; where
+	// realtime is not running, the reading state is asked for every 5 seconds instead.
+	clearTimeout(frm.__coi_poll);
+	if (frm.is_new()) return;
+	const check = () =>
+		frappe
+			.xcall("nexo_production.nexo_production.doctype.customer_order_import.customer_order_import.reading_state", { name: frm.doc.name })
+			.then((r) => {
+				const was = frm.__coi_reading;
+				frm.__coi_reading = !!r.reading;
+				if (r.reading) {
+					import_steps(frm);
+					// a second read can't start while this one runs (the server refuses it too)
+					[__("Analyze File"), __("Read Again"), __("Match Again")].forEach((label) => {
+						const $b = frm.custom_buttons && frm.custom_buttons[label];
+						$b && $b.prop("disabled", true).attr("title", __("The file is being read."));
+					});
+					frm.__coi_poll = setTimeout(check, 5000);
+				} else if (was) {
+					frm.reload_doc().then(() => {
+						// The job ended: with rows it worked; without any, it stopped before saving a result.
+						if (!(frm.doc.items || []).length) {
+							frappe.msgprint({
+								title: __("Reading Stopped"),
+								indicator: "red",
+								message:
+									(frm.doc.error_log ? frappe.utils.escape_html(frm.doc.error_log.split("\n")[0]) + "<br><br>" : "") +
+									__("The file was not read and nothing was saved. The details are in the {0}. Click Analyze File to try again.", [
+										`<a href="/app/error-log">${__("Error Log")}</a>`,
+									]),
+							});
+						} else if (frm.doc.status !== "Failed") {
+							open_order_summary(frm);
+						}
+					});
+				}
+			});
+	if (frm.__coi_reading || frm.__coi_check_once !== frm.doc.name) {
+		frm.__coi_check_once = frm.doc.name;
+		check();
+	}
 }

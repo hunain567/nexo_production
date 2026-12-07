@@ -163,8 +163,10 @@ def run_checks(imp):
 	if not imp.order_date:
 		c.add(CRITICAL, _("Order"), _("Enter the Order Date."), "ORDER_NO_DATE", action=_("Enter the Order Date."))
 	elif imp.ship_date and getdate(imp.ship_date) < getdate(imp.order_date):
-		c.add(WARNING, _("Order"), _("The Ship Date {0} is before the Order Date {1}.").format(imp.ship_date, imp.order_date),
-			"ORDER_SHIP_BEFORE_ORDER", expected=_("on or after {0}").format(imp.order_date), actual=str(imp.ship_date))
+		# Critical: the Customer Order itself refuses such dates, so Generate would only fail (found in Phase 6).
+		c.add(CRITICAL, _("Order"), _("The Ship Date {0} is before the Order Date {1}.").format(imp.ship_date, imp.order_date),
+			"ORDER_SHIP_BEFORE_ORDER", expected=_("on or after {0}").format(imp.order_date), actual=str(imp.ship_date),
+			action=_("Correct the Ship Date or the Order Date."))
 	if not imp.items:
 		c.add(CRITICAL, _("Items"), _("No order rows were read from the file."), "ITEMS_NONE", category=READING,
 			action=_("Check the Header Row and Column Mapping in the Sheets tab."))

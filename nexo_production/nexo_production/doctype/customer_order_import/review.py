@@ -24,6 +24,7 @@ ITEM_FIELDS = [
 	"product_description", "colorway", "team_text", "team", "color_text", "color", "size_text", "size", "qty",
 ]
 PAGE_LENGTH = 50
+OVERVIEW_CHECKS = 200
 MAX_PAGE_LENGTH = 500
 FILE_CODES = ("FILE_CHANGED", "FILE_MISSING", "READ_STALE")
 DUPLICATE_CODES = ("DUP_ORDER_EXISTS",)
@@ -238,6 +239,13 @@ def get_overview(name):
 			"can_write": bool(imp.has_permission("write")),
 			"accepted_mismatch_reason": imp.accepted_mismatch_reason,
 			"mismatch_accepted_by": imp.mismatch_accepted_by,
+			"sheets": [
+				{"sheet": r.sheet_name, "include": cint(r.include), "header_row": cint(r.header_row),
+					"rows": len([x for x in rows if x.sheet == r.sheet_name])}
+				for r in imp.get("sheets") or []
+			],
+			# the last failed step, as generation.run_step kept it: its first line only
+			"error": (imp.error_log or "").split("\n")[0][:500] if imp.status == "Failed" else None,
 		},
 		"metrics": {
 			"styles": len(unique(style_key(r) for r in rows)),
@@ -252,7 +260,9 @@ def get_overview(name):
 			"info": len([c for c in checks if c["level"] == validation.INFO]),
 			"open_matches": len([m for m in imp.get("matches") or [] if m.decision in ("Suggested", "Not Found")]),
 		},
-		"checks": checks,
+		# the first checks only (Critical first) for Needs Attention; the Validation list pages them (get_checks)
+		"checks": checks[:OVERVIEW_CHECKS],
+		"checks_total": len(checks),
 		"checks_saved_differ": saved != [(c["level"], c["issue_code"], c["message"]) for c in checks],
 		"readiness": readiness(imp, checks),
 	}
@@ -342,9 +352,9 @@ def get_styles(name, search=None, match_status=None, validation_status=None, sor
 
 
 @frappe.whitelist()
-def get_style(name, style_code, start=0, page_length=PAGE_LENGTH):
+def get_style(name, style_code, start=0, page_length=PAGE_LENGTH, focus_row=None):
 	"""One style: its codes, the size matrix by color, each color, the Matches of its texts, its checks and
-	its rows (paged)."""
+	its rows (paged). With focus_row (an Items row number), the page of rows holding that row is returned."""
 	imp = load(name)
 	all_rows = rows_of(name)
 	rows = [r for r in all_rows if style_key(r) == style_code]
@@ -392,6 +402,10 @@ def get_style(name, style_code, start=0, page_length=PAGE_LENGTH):
 				matches.append(match_dict(m))
 	start = max(cint(start), 0)
 	page_length = min(max(cint(page_length) or PAGE_LENGTH, 1), MAX_PAGE_LENGTH)
+	if focus_row:
+		at = next((i for i, r in enumerate(rows) if cint(r.idx) == cint(focus_row)), None)
+		if at is not None:
+			start = (at // page_length) * page_length
 	first = rows[0]
 	levels = [c["level"] for c in style_checks]
 	if any(not (r.style and r.color and r.size) for r in rows):
@@ -421,6 +435,7 @@ def get_style(name, style_code, start=0, page_length=PAGE_LENGTH):
 		"rows": rows[start : start + page_length],
 		"start": start,
 		"page_length": page_length,
+		"focus_row": cint(focus_row) or None,
 	}
 
 
@@ -534,3 +549,28 @@ def get_matches(name, match_for=None, state=None):
 	out.sort(key=lambda m: (order.get(m["decision"], 9), m["match_for"], (m["text_in_file"] or "").lower()))
 	return {"matches": out, "locked": imp.status in ("Approved", "Order Created", "Generating", "Completed", "Cancelled"),
 		"can_write": bool(imp.has_permission("write"))}
+
+
+@frappe.whitelist()
+def get_checks(name, level=None, category=None, search=None, start=0, page_length=100):
+	"""The checks of the import as they are now, filtered and paged on the server (a file can give tens of
+	thousands, e.g. one repeated row each)."""
+	imp = load(name)
+	checks = validation.run_checks(imp)
+	row_styles = {cint(r.idx): style_key(r) for r in rows_of(name)}
+	for c in checks:
+		c["style"] = row_styles.get(cint(c.get("item_row"))) if c.get("item_row") else None
+	counts = {"": len(checks), "Critical": len([c for c in checks if c["level"] in validation.BLOCKING]),
+		"Warning": len([c for c in checks if c["level"] == validation.WARNING]), "Info": len([c for c in checks if c["level"] == validation.INFO])}
+	if level == "Critical":
+		checks = [c for c in checks if c["level"] in validation.BLOCKING]
+	elif level:
+		checks = [c for c in checks if c["level"] == level]
+	if category:
+		checks = [c for c in checks if c.get("category") == category]
+	if search:
+		needle = str(search).strip().lower()
+		checks = [c for c in checks if needle in " ".join(str(c.get(k) or "") for k in ("issue_code", "message", "style", "sheet", "cell")).lower()]
+	start = max(cint(start), 0)
+	page_length = min(max(cint(page_length) or 100, 1), MAX_PAGE_LENGTH)
+	return {"counts": counts, "total": len(checks), "start": start, "page_length": page_length, "rows": checks[start : start + page_length]}
