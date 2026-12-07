@@ -368,6 +368,13 @@ class TestStructuredChecks(unittest.TestCase):
 		self.assertEqual(first, second)
 		self.assertEqual([lvl for lvl, *_ in first], ["Critical", "Warning"])
 
+	def test_resolution_is_kept_whole(self):
+		imp = full_import(warnings="Sheet PO: the size quantities do not add up to the TOTAL column (row 11: sizes 97, total 120).")
+		imp.read_issues = None
+		action = [c.action for c in checks_of(imp) if c.issue_code == "QTY_SIZE_TOTAL_MISMATCH"]
+		long = full_import(read_issues='[{"message": "m", "code": "QTY_SIZE_TOTAL_MISMATCH", "level": "Critical", "action": "' + "word " * 60 + 'end."}]')
+		self.assertTrue([c.action for c in checks_of(long)][0].endswith("end. Or, if the order is right as read, accept the difference with a reason."), action)
+
 	def test_the_same_issue_is_listed_once(self):
 		imp = full_import(warnings="Sheet PO row 20: the file's total is 1373 but 1288 was read. Check the rows above it.\n"
 			"Sheet PO row 20: the file's total is 1373 but 1288 was read. Check the rows above it.")

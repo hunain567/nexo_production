@@ -492,6 +492,9 @@ class CustomerOrderImport(Document):
 			template.flags.ignore_permissions = True
 			template.save()
 			self.db_set("template", template.name)
+			if self.file_hash and self.extraction_key:
+				# The template now holds what this import was read with: its own reading is not out of date.
+				self.db_set("extraction_key", self.extraction_inputs_key(self.file_hash))
 		except Exception:
 			frappe.db.rollback(save_point="customer_order_import_learn")
 			frappe.log_error(title=f"Customer Order Import {self.name}: learning failed")
@@ -746,6 +749,10 @@ class CustomerOrderImport(Document):
 		for w in dict.fromkeys(warnings):
 			issues.append(w.as_dict() if isinstance(w, Issue) else {"message": str(w), "code": "READ_NOTE", "level": "Warning"})
 		for sheet in sheets:
+			if sheet.get("totals_checked") and sheet.get("file_totals"):
+				# Not a check: the file's own totals, for the Order Summary's quantity view.
+				issues.append({"message": _("Totals stated in sheet {0}.").format(sheet["name"]), "code": "READ_FILE_TOTALS",
+					"level": "Info", "sheet": sheet["name"], **sheet["file_totals"]})
 			if sheet.get("totals_checked") == 0 and any(i.get("sheet") == sheet["name"] for i in items):
 				issues.append({"message": _("Sheet {0} gives no total to check the quantities against.").format(sheet["name"]),
 					"code": "READ_NO_FILE_TOTAL", "level": "Info", "sheet": sheet["name"]})

@@ -66,8 +66,11 @@ class GenerateOnSite(SiteCase):
 	def generate(self, doc):
 		get_doc = self.frappe.get_doc
 
-		def same_object(doctype, name=None, *args, **kwargs):
-			return doc if doctype == "Customer Order Import" and name == doc.name else get_doc(doctype, name, *args, **kwargs)
+		def same_object(*args, **kwargs):
+			# the test's own import object (with learn turned off); anything else, e.g. a Comment, as usual
+			if args[:2] == ("Customer Order Import", doc.name):
+				return doc
+			return get_doc(*args, **kwargs)
 
 		from unittest import mock
 

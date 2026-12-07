@@ -922,6 +922,8 @@ def extract_sheet(sheet, header_row, columns, defaults=None, read_hidden=False):
 	row_mismatches, mismatch_cells = [], []
 	read_all = read_since_total = 0
 	totals_checked = 0
+	# What the file states as totals, kept so the review can show them next to what was read.
+	file_totals = {"total_rows": [], "row_totals_stated": 0, "row_totals_read": 0, "rows_with_total": 0}
 
 	carried = {}
 	seen_materials = set()
@@ -949,6 +951,7 @@ def extract_sheet(sheet, header_row, columns, defaults=None, read_hidden=False):
 				stated = to_number(row[single["qty"]]) if "qty" in single and single["qty"] < len(row) else None
 			if stated is not None:
 				totals_checked += 1
+				file_totals["total_rows"].append({"row_no": r + 1, "stated": stated, "read": read_since_total, "read_all": read_all})
 			if stated is not None and stated not in (read_since_total, read_all):
 				warnings.append(Issue(
 					f"Sheet {name} row {r + 1}: the file's total is {fmt_number(stated)} but "
@@ -1010,6 +1013,9 @@ def extract_sheet(sheet, header_row, columns, defaults=None, read_hidden=False):
 			stated = to_number(row[total_col]) if total_col is not None and total_col < len(row) else None
 			if stated is not None and row_qty:
 				totals_checked += 1
+				file_totals["row_totals_stated"] += stated
+				file_totals["row_totals_read"] += row_qty
+				file_totals["rows_with_total"] += 1
 			if stated is not None and row_qty and stated != row_qty:
 				row_mismatches.append(f"row {r + 1}: sizes {fmt_number(row_qty)}, total {fmt_number(stated)}")
 				mismatch_cells.append((r, stated, row_qty))
@@ -1106,9 +1112,11 @@ def extract_sheet(sheet, header_row, columns, defaults=None, read_hidden=False):
 			"QTY_SIZE_TOTAL_MISMATCH", "Critical", sheet=name, cell=cell_ref(first[0], total_col), row_no=first[0] + 1,
 			expected=fmt_number(sum(m[1] for m in mismatch_cells)), actual=fmt_number(sum(m[2] for m in mismatch_cells)),
 			action="Correct the sizes or the TOTAL in the file, or the column mapping, and read the file again.",
+			rows=[{"row_no": m[0] + 1, "expected": m[1], "actual": m[2]} for m in mismatch_cells[:5000]],
 		))
 	# How many totals of the file the quantities read were checked against (0: the file gives none).
 	sheet["totals_checked"] = totals_checked
+	sheet["file_totals"] = file_totals
 	return items, materials, unmapped, warnings
 
 

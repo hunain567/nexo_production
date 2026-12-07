@@ -27,6 +27,9 @@ frappe.ui.form.on("Customer Order Import", {
 	},
 
 	refresh(frm) {
+		if (!frm.is_new() && (frm.doc.items || []).length) {
+			frm.add_custom_button(__("Order Summary"), () => open_order_summary(frm));
+		}
 		show_warnings(frm);
 		render_summary(frm);
 		check_formatters(frm);
@@ -142,7 +145,10 @@ function run(frm, action) {
 			})
 			.then((r) => {
 				const res = r.message || {};
-				if (res.done) {
+				if (res.done && action === "analyze") {
+					// After Analyze the order is reviewed in the Order Summary.
+					frm.reload_doc().then(() => open_order_summary(frm));
+				} else if (res.done) {
 					frm.reload_doc().then(() => show_summary(res.summary));
 				} else if (res.message) {
 					frappe.show_alert({ message: res.message, indicator: "blue" }, 10);
@@ -738,4 +744,8 @@ function check_formatters(frm) {
 		df.formatter = (value) =>
 			value ? `<span class="indicator-pill ${LEVEL_COLOR[value] || "gray"}">${frappe.utils.escape_html(__(value))}</span>` : "";
 	}
+}
+
+function open_order_summary(frm) {
+	frappe.set_route("order-summary", frm.doc.name);
 }

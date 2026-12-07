@@ -132,7 +132,8 @@ class CheckList:
 			"issue_code": code,
 			"category": category,
 			"blocks_generation": 1 if level in BLOCKING else 0,
-			**{k: (str(v)[:140] if k not in ("item_row",) else v) for k, v in details.items() if v not in (None, "") and k in DETAIL_FIELDS},
+			# action is a sentence (Small Text); the others are short Data fields
+			**{k: (v if k == "item_row" else str(v)[:1000] if k == "action" else str(v)[:140]) for k, v in details.items() if v not in (None, "") and k in DETAIL_FIELDS},
 		})
 
 
