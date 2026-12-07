@@ -176,7 +176,7 @@ def readiness(imp, checks):
 	items = [
 		item("file", _("Source file is the one that was read"), not problems(FILE_CODES),
 			short(problems(FILE_CODES), _("SHA-256 {0}… matches.").format((imp.file_hash or "")[:12]) if imp.file_hash else _("No file fingerprint."))),
-		item("duplicate", _("No Customer Order exists for this PO"), not problems(DUPLICATE_CODES), short(problems(DUPLICATE_CODES), _("Checked now."))),
+		item("duplicate", _("No other Customer Order has this PO"), not problems(DUPLICATE_CODES), short(problems(DUPLICATE_CODES), _("Checked now."))),
 		item("quantity", _("Quantities and rows are consistent"), not problems(QUANTITY_CODES), short(problems(QUANTITY_CODES), _("No differences, no repeated rows."))),
 		item("mapping", _("Styles, colors, sizes and teams are linked"), not problems(MAPPING_CODES), short(problems(MAPPING_CODES), _("All rows are linked."))),
 		item("critical", _("No other critical checks"), not other, short(other, _("None."))),
