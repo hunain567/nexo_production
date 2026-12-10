@@ -235,7 +235,7 @@ function bind_production(frm, $wrapper) {
 	});
 }
 
-// Add Items: pick the customer, one of its styles, the colors and sizes, and enter all the quantities in one grid.
+// Add Style: pick the customer, one of its styles, the colors and sizes, and enter all the quantities in one grid.
 // Each quantity becomes a Style Detail row. Edit in the size table opens the same window for a style of the order.
 function can_edit_items(frm) {
 	return !["Shipped", "Cancelled"].includes(frm.doc.status) && frm.has_perm("write");
@@ -243,7 +243,7 @@ function can_edit_items(frm) {
 
 function add_items_button(frm) {
 	if (!can_edit_items(frm)) return;
-	const label = __("Add Items");
+	const label = __("Add Style");
 	frm.add_custom_button(label, () => open_add_items(frm));
 	if (!(frm.doc.items || []).some((r) => r.style)) frm.change_custom_button_type(label, null, "primary");
 	frm.get_field("items").grid.add_custom_button(label, () => open_add_items(frm));
@@ -319,17 +319,15 @@ function on_paste_photo(dialog, name, save) {
 	dialog.$wrapper.on("hidden.bs.modal", () => $(document).off(event));
 }
 
-// Uploads the picture, to a Style when it is made already. Returns its address.
+// Uploads the picture to the Style. Returns its address.
 function upload_photo(file, style) {
 	const form = new FormData();
 	const ext = (file.type.split("/")[1] || "png").replace("jpeg", "jpg").replace("svg+xml", "svg");
 	form.append("file", file, `pasted-${Date.now()}.${ext}`);
 	form.append("is_private", 1);
-	if (style) {
-		form.append("doctype", "Style");
-		form.append("docname", style);
-		form.append("fieldname", "image");
-	}
+	form.append("doctype", "Style");
+	form.append("docname", style);
+	form.append("fieldname", "image");
 	frappe.dom.freeze(__("Uploading..."));
 	return fetch("/api/method/upload_file", {
 		method: "POST",
@@ -366,7 +364,7 @@ class AddItemsDialog {
 		// with a PLM made for it, the style stays; its colors, sizes and quantities can change
 		const has_plm = (this.frm.doc.styles || []).some((r) => r.style === edit && r.plm);
 		this.dialog = new frappe.ui.Dialog({
-			title: edit ? __("Edit Style {0}", [edit]) : __("Add Items"),
+			title: edit ? __("Edit Style {0}", [edit]) : __("Add Style"),
 			size: "extra-large",
 			static: true,
 			no_submit_on_enter: true,
@@ -581,7 +579,7 @@ class AddItemsDialog {
 				{ fieldtype: "Column Break" },
 				{ fieldname: "dress_category", fieldtype: "Link", label: __("Dress Category"), options: "Dress Category", reqd: 1, only_select: 1 },
 				{ fieldname: "gender", fieldtype: "Select", label: __("Gender"), options: ["", "Men", "Women", "Kids", "Unisex"] },
-				{ fieldname: "image", fieldtype: "Attach Image", label: __("Photo"), description: __("Or paste it with Ctrl + V") },
+				{ fieldname: "image", fieldtype: "Attach Image", label: __("Photo") },
 			],
 			primary_action_label: __("Create"),
 			primary_action: (values) =>
@@ -599,9 +597,6 @@ class AddItemsDialog {
 					}),
 		});
 		dialog.get_close_btn().show();
-		on_paste_photo(dialog, "new_style_photo", (file) =>
-			upload_photo(file).then((url) => url && dialog.set_value("image", url))
-		);
 		dialog.show();
 	}
 
@@ -899,7 +894,7 @@ class AddItemsDialog {
 		const frm = this.frm;
 		const style = this.style;
 		if (frm.doc.name !== this.docname) {
-			frappe.msgprint(__("Another Customer Order is open now. Close this window and click Add Items again."));
+			frappe.msgprint(__("Another Customer Order is open now. Close this window and click Add Style again."));
 			return;
 		}
 		if (!style) {

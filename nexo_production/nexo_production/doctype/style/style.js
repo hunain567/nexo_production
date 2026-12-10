@@ -8,7 +8,7 @@ frappe.ui.form.on("Style", {
 					frappe.msgprint(__("Enter the Customer of this style first."));
 					return;
 				}
-				// the new order opens its Add Items window on this style
+				// the new order opens its Add Style window on this style
 				frappe.nexo_order_style = frm.doc.name;
 				frappe.new_doc("Customer Order", { customer: frm.doc.customer });
 			},
