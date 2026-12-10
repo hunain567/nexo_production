@@ -1,0 +1,25 @@
+{
+ "content": null,
+ "creation": "2026-12-10 14:20:00",
+ "docstatus": 0,
+ "doctype": "Page",
+ "idx": 0,
+ "modified": "2026-12-10 14:20:00",
+ "modified_by": "Administrator",
+ "module": "Nexo Production",
+ "name": "order-status",
+ "owner": "Administrator",
+ "page_name": "order-status",
+ "roles": [
+  {"role": "System Manager"},
+  {"role": "Manufacturing Manager"},
+  {"role": "Sales Manager"},
+  {"role": "Sales User"},
+  {"role": "Manufacturing User"}
+ ],
+ "script": null,
+ "standard": "Yes",
+ "style": null,
+ "system_page": 0,
+ "title": "Order Status"
+}
