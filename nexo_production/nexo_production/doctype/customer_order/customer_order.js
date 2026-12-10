@@ -55,16 +55,7 @@ frappe.ui.form.on("Customer Order", {
 		const pending = (frm.doc.styles || []).filter((r) => !r.plm).map((r) => r.style);
 		if (frm.is_dirty() || !open || !pending.length) return;
 
-		frm.add_custom_button(__("Create PLM"), () => {
-			const make = (style) => frappe.new_doc("PLM", { customer_order: frm.doc.name, style });
-			if (pending.length === 1) return make(pending[0]);
-			frappe.prompt(
-				{ fieldname: "style", fieldtype: "Select", label: __("Style"), options: pending, reqd: 1 },
-				(v) => make(v.style),
-				__("Create PLM"),
-				__("Create")
-			);
-		});
+		frm.add_custom_button(__("Create PLM"), () => create_plms(frm));
 	},
 });
 
@@ -77,6 +68,34 @@ frappe.ui.form.on("Customer Order Item", {
 	team: (frm) => show_size_detail(frm),
 	size: (frm) => show_size_detail(frm),
 });
+
+// One click makes the PLM of every style that has none yet.
+function create_plms(frm) {
+	frm.call({ method: "create_plms", doc: frm.doc, freeze: true, freeze_message: __("Creating PLMs...") }).then((r) => {
+		const { made, skipped } = r.message;
+		// a single style opens on its PLM, or on a new one to fill by hand
+		if (made.length + skipped.length === 1) {
+			if (made.length) frappe.set_route("Form", "PLM", made[0].plm);
+			else {
+				frappe.new_doc("PLM", { customer_order: frm.doc.name, style: skipped[0].style });
+				frappe.show_alert({ message: frappe.utils.escape_html(skipped[0].reason), indicator: "orange" }, 10);
+			}
+			return;
+		}
+		const esc = frappe.utils.escape_html;
+		const row = (style, text) => `<tr><td><b>${esc(style)}</b></td><td>${text}</td></tr>`;
+		const link = (doctype, name) => `<a href="/app/${doctype}/${encodeURIComponent(name)}">${esc(name)}</a>`;
+		frappe.msgprint({
+			title: __("{0} PLMs created, {1} not created", [made.length, skipped.length]),
+			indicator: skipped.length ? "orange" : "green",
+			message: `<table class="table table-bordered table-sm" style="margin:0"><tbody>
+				${made.map((m) => row(m.style, link("plm", m.plm))).join("")}
+				${skipped.map((m) => row(m.style, `<span class="text-danger">${esc(m.reason)}</span> · <a href="/app/style/${encodeURIComponent(m.style)}" target="_blank" rel="noopener">${__("Open Style")}</a>`)).join("")}
+			</tbody></table>`,
+		});
+		frm.reload_doc();
+	});
+}
 
 function update_total(frm) {
 	frm.set_value("order_qty", (frm.doc.items || []).reduce((s, r) => s + (r.qty || 0), 0));

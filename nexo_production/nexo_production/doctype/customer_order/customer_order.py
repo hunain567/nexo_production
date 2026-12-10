@@ -138,6 +138,43 @@ class CustomerOrder(Document):
 
 
 	@frappe.whitelist()
+	def create_plms(self):
+		"""A PLM for every style that has none yet, filled with the style's own data. A style that can't be
+		made is left out with its reason; the others are still made."""
+		from nexo_production.nexo_production.doctype.plm.style_loader import get_style_data
+
+		self.check_permission("write")
+		if self.status not in OPEN_STATUSES:
+			frappe.throw(_("Confirm the order before making its PLMs."))
+		made, skipped = [], []
+		muted = frappe.flags.mute_messages
+		# the messages of each PLM are for its own form
+		frappe.flags.mute_messages = True
+		try:
+			for row in self.styles:
+				if row.plm:
+					continue
+				frappe.db.savepoint("create_plm")
+				try:
+					data = get_style_data(row.style)
+					if not data["parts"]:
+						skipped.append({"style": row.style, "reason": _("Add the Parts in the Style first.")})
+						continue
+					plm = frappe.get_doc(
+						{"doctype": "PLM", "customer_order": self.name, "style": row.style, **data}
+					).insert()
+					made.append({"style": row.style, "plm": plm.name})
+				except frappe.PermissionError:
+					raise
+				except Exception as e:
+					frappe.db.rollback(save_point="create_plm")
+					frappe.log_error(title=f"PLM of {self.name} / {row.style}")
+					skipped.append({"style": row.style, "reason": frappe.utils.strip_html(str(e))})
+		finally:
+			frappe.flags.mute_messages = muted
+		return {"made": made, "skipped": skipped}
+
+	@frappe.whitelist()
 	def create_sales_order(self):
 		"""One draft Sales Order for the whole order: the finished SKUs of every style,
 		at the customer's qty and the style rate."""
