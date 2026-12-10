@@ -92,7 +92,7 @@ nexo_production.CuttingPlanDialog = class CuttingPlanDialog {
 		this.customer = customer;
 		const field = this.dialog.get_field("customer_order");
 		if (field.$input) field.$input.cache = {};
-		if (this.order && this.order_customer !== customer) this.dialog.set_value("customer_order", "");
+		if (customer && this.order && this.order_customer !== customer) this.dialog.set_value("customer_order", "");
 	}
 
 	order_changed() {
@@ -106,6 +106,7 @@ nexo_production.CuttingPlanDialog = class CuttingPlanDialog {
 		this.order = order;
 		this.styles = [];
 		if (!order) {
+			this.dialog.set_title(__("Cutting Plan"));
 			this.draw_styles();
 			return this.load_style("");
 		}
@@ -113,6 +114,11 @@ nexo_production.CuttingPlanDialog = class CuttingPlanDialog {
 			if (order !== this.order) return;
 			this.styles = r.styles;
 			this.order_customer = r.customer;
+			// the order brings its customer; from here the list of orders is this customer's
+			this.customer = r.customer;
+			this.dialog.set_value("customer", r.customer);
+			const field = this.dialog.get_field("customer_order");
+			if (field.$input) field.$input.cache = {};
 			this.dialog.set_title(`${this.plan ? __("Edit {0}", [this.plan.doc.name]) : __("Cutting Plan")} · ${r.customer} · PO ${r.po}`);
 			const ready = this.styles.filter((s) => s.plm);
 			const start = ready.find((s) => s.plm === this.plm) || (ready.length === 1 ? ready[0] : null);
