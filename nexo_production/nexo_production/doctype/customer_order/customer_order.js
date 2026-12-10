@@ -12,7 +12,13 @@ frappe.ui.form.on("Customer Order", {
 	refresh(frm) {
 		show_production(frm);
 		add_items_button(frm);
+		frm.style_info = {};
 		show_size_detail(frm, true);
+		if (frappe.nexo_order_style && frm.is_new()) {
+			// came from Create > Customer Order in a Style
+			open_add_items(frm, "", frappe.nexo_order_style);
+			delete frappe.nexo_order_style;
+		}
 		const open = ["Confirmed", "In Production"].includes(frm.doc.status);
 		// A confirmed order's Style Detail is changed only through Revise Order, with a reason.
 		const locked = open && !frm.revising;
@@ -243,10 +249,32 @@ function add_items_button(frm) {
 	frm.get_field("items").grid.add_custom_button(label, () => open_add_items(frm));
 }
 
-function open_add_items(frm, style) {
+function open_add_items(frm, style, new_style) {
 	frappe.db
 		.get_list("Size", { filters: { disabled: 0 }, fields: ["name"], order_by: "sort_order asc, name asc", limit: 0 })
-		.then((sizes) => new AddItemsDialog(frm, sizes.map((s) => s.name), style));
+		.then((sizes) => new AddItemsDialog(frm, sizes.map((s) => s.name), style, new_style));
+}
+
+// Photo, name and category of the styles, fetched once and kept on the form.
+function load_style_info(frm, styles) {
+	frm.style_info = frm.style_info || {};
+	const info = frm.style_info;
+	const missing = styles.filter((s) => s && !info[s]);
+	if (!missing.length) return Promise.resolve(false);
+	missing.forEach((s) => (info[s] = {}));
+	return frappe.db
+		.get_list("Style", { filters: { name: ["in", missing] }, fields: ["name", "style_name", "dress_category", "gender", "image"], limit: 0 })
+		.then((rows) => {
+			rows.forEach((r) => Object.assign(info[r.name], r));
+			return true;
+		});
+}
+
+function style_photo(frm, style, px) {
+	const { image } = (frm.style_info || {})[style] || {};
+	if (!image) return "";
+	const url = frappe.utils.escape_html(image);
+	return `<a href="${url}" target="_blank" rel="noopener" title="${__("Open photo")}"><img src="${url}" alt="" style="width:${px}px;height:${px}px;object-fit:contain;background:#fff;border:1px solid var(--border-color);border-radius:6px"></a>`;
 }
 
 function remove_style(frm, style, done) {
@@ -274,11 +302,52 @@ function items_changed(frm, added, updated, removed) {
 	frappe.show_alert({ message, indicator: "green" });
 }
 
+// Ctrl + V of a picture while this dialog is on top. Text goes into the fields as usual, even when
+// the clipboard (a copy of Excel cells) holds a picture of it too.
+function on_paste_photo(dialog, name, save) {
+	const event = `paste.${name}`;
+	$(document)
+		.off(event)
+		.on(event, (e) => {
+			const data = e.originalEvent.clipboardData;
+			if (!data || window.cur_dialog !== dialog || data.getData("text/plain").trim()) return;
+			const file = [...data.files].find((f) => f.type.startsWith("image/"));
+			if (!file) return;
+			e.preventDefault();
+			save(file);
+		});
+	dialog.$wrapper.on("hidden.bs.modal", () => $(document).off(event));
+}
+
+// Uploads the picture, to a Style when it is made already. Returns its address.
+function upload_photo(file, style) {
+	const form = new FormData();
+	const ext = (file.type.split("/")[1] || "png").replace("jpeg", "jpg").replace("svg+xml", "svg");
+	form.append("file", file, `pasted-${Date.now()}.${ext}`);
+	form.append("is_private", 1);
+	if (style) {
+		form.append("doctype", "Style");
+		form.append("docname", style);
+		form.append("fieldname", "image");
+	}
+	frappe.dom.freeze(__("Uploading..."));
+	return fetch("/api/method/upload_file", {
+		method: "POST",
+		headers: { "X-Frappe-CSRF-Token": frappe.csrf_token, Accept: "application/json" },
+		body: form,
+	})
+		.then((r) => (r.ok ? r.json() : Promise.reject()))
+		.then((r) => r.message.file_url)
+		.catch(() => frappe.msgprint(__("The photo could not be uploaded.")) && null)
+		.finally(() => frappe.dom.unfreeze());
+}
+
 class AddItemsDialog {
-	constructor(frm, all_sizes, edit_style) {
+	constructor(frm, all_sizes, edit_style, new_style) {
 		this.frm = frm;
 		this.docname = frm.doc.name;
 		this.edit_style = edit_style || "";
+		this.start_style = new_style || "";
 		// a size switched off later can still be in this order
 		const used = (frm.doc.items || []).map((r) => r.size).filter(Boolean);
 		this.all_sizes = [...new Set([...all_sizes, ...used])];
@@ -325,6 +394,7 @@ class AddItemsDialog {
 					get_route_options_for_new_doc: () => ({ customer: this.frm.doc.customer }),
 					onchange: () => this.style_changed(),
 				},
+				{ fieldname: "style_preview", fieldtype: "HTML" },
 				{ fieldtype: "Column Break" },
 				{
 					fieldname: "color", fieldtype: "Link", label: __("Color"), options: "Color",
@@ -377,13 +447,21 @@ class AddItemsDialog {
 			.add-items-dialog .ai-grid .ai-total { font-weight: 600; }
 		</style>`).appendTo(this.dialog.$body);
 		this.bind();
+		on_paste_photo(this.dialog, "add_items_photo", (file) => this.paste_photo(file));
 		// a click outside doesn't close the window and lose the entry; the close button does
 		this.dialog.get_close_btn().show();
 		this.dialog.show();
+		// Create a new Style in the list of styles opens the short window, not the full form
+		this.dialog.get_field("style").new_doc = () => this.new_style(this.dialog.get_field("style").get_input_value());
+		this.draw_style();
+		if (this.start_style) this.dialog.set_value("style", this.start_style);
 		if (edit) {
 			this.last_style = edit;
 			this.load_rows(edit);
-			this.dialog.set_value("style", edit).then(() => this.draw());
+			this.dialog.set_value("style", edit).then(() => {
+				this.draw();
+				this.draw_style();
+			});
 		}
 		this.draw();
 		this.set_size_type();
@@ -418,11 +496,121 @@ class AddItemsDialog {
 		return (this.frm.doc.items || []).filter((r) => style && r.style === style);
 	}
 
+	// The style's photo and details, with what can be done about them without leaving the window.
+	draw_style() {
+		const style = this.style;
+		const esc = frappe.utils.escape_html;
+		const button = (action, label) => `<button type="button" class="btn btn-default btn-xs" data-style-action="${action}">${label}</button>`;
+		const show = () => {
+			if (style !== this.style) return;
+			const d = (this.frm.style_info || {})[style] || {};
+			const details = [d.style_name, d.dress_category, d.gender].filter(Boolean).map(esc).join(" · ");
+			const actions = [
+				style && frappe.model.can_write("Style") ? button("photo", d.image ? __("Change Photo") : __("Add Photo")) : "",
+				style ? `<a class="btn btn-default btn-xs" target="_blank" rel="noopener" href="/app/style/${encodeURIComponent(style)}">${__("Open Style")}</a>` : "",
+				!style && !this.edit_style && this.frm.doc.customer && frappe.model.can_create("Style") ? button("new", __("New Style")) : "",
+			].join(" ");
+			this.wrapper("style_preview").html(
+				actions || style
+					? `<div style="display:flex;gap:12px;align-items:center;margin-bottom:10px">${style_photo(this.frm, style, 72)}
+						<div>${details ? `<div style="margin-bottom:6px">${details}</div>` : ""}${actions}${style && frappe.model.can_write("Style") ? `<div class="text-muted small" style="margin-top:4px">${__("A photo can be pasted with Ctrl + V")}</div>` : ""}</div></div>`
+					: ""
+			);
+		};
+		show();
+		if (style) load_style_info(this.frm, [style]).then((fetched) => fetched && show());
+	}
+
+	add_photo() {
+		const style = this.style;
+		new frappe.ui.FileUploader({
+			doctype: "Style",
+			docname: style,
+			fieldname: "image",
+			allow_multiple: false,
+			restrictions: { allowed_file_types: ["image/*"] },
+			on_success: (file) => this.save_photo(style, file.file_url),
+		});
+	}
+
+	save_photo(style, url) {
+		return frappe.db.set_value("Style", style, "image", url).then(() => {
+			delete this.frm.style_info[style];
+			this.draw_style();
+			load_style_info(this.frm, [style]).then(() => show_size_detail(this.frm));
+		});
+	}
+
+	paste_photo(file) {
+		const style = this.style;
+		if (!style) {
+			frappe.show_alert({ message: __("Select the Style first, then paste its photo."), indicator: "orange" });
+			return;
+		}
+		if (!frappe.model.can_write("Style")) return;
+		const save = () => upload_photo(file, style).then((url) => url && this.save_photo(style, url));
+		if ((this.frm.style_info[style] || {}).image) {
+			frappe.confirm(__("Replace the photo of style {0}?", [frappe.utils.escape_html(style)]), save);
+		} else {
+			save();
+		}
+	}
+
+	new_style(style_code) {
+		const customer = this.frm.doc.customer;
+		const dialog = new frappe.ui.Dialog({
+			title: __("New Style"),
+			static: true,
+			no_submit_on_enter: true,
+			fields: [
+				{ fieldname: "style_code", fieldtype: "Data", label: __("Style Code"), reqd: 1, default: style_code || "" },
+				{ fieldname: "style_name", fieldtype: "Data", label: __("Style Name") },
+				{
+					fieldname: "copy_from", fieldtype: "Link", label: __("Copy From"), options: "Style", only_select: 1,
+					description: __("A similar style: its parts, markers, accessories, packing and route are taken over"),
+					get_query: () => ({ filters: { disabled: 0, customer } }),
+					onchange: () => {
+						const source = dialog.get_value("copy_from");
+						if (!source) return;
+						frappe.db.get_value("Style", source, ["dress_category", "gender"]).then(({ message }) => {
+							if (!dialog.get_value("dress_category")) dialog.set_value("dress_category", message.dress_category);
+							if (!dialog.get_value("gender")) dialog.set_value("gender", message.gender);
+						});
+					},
+				},
+				{ fieldtype: "Column Break" },
+				{ fieldname: "dress_category", fieldtype: "Link", label: __("Dress Category"), options: "Dress Category", reqd: 1, only_select: 1 },
+				{ fieldname: "gender", fieldtype: "Select", label: __("Gender"), options: ["", "Men", "Women", "Kids", "Unisex"] },
+				{ fieldname: "image", fieldtype: "Attach Image", label: __("Photo"), description: __("Or paste it with Ctrl + V") },
+			],
+			primary_action_label: __("Create"),
+			primary_action: (values) =>
+				frappe
+					.call({
+						method: "nexo_production.nexo_production.doctype.style.style.create_style",
+						args: { ...values, customer },
+						freeze: true,
+					})
+					.then((r) => {
+						dialog.hide();
+						this.dialog.get_field("style").$input.cache = {};
+						this.dialog.set_value("style", r.message);
+						frappe.show_alert({ message: __("Style {0} made.", [frappe.utils.escape_html(r.message)]), indicator: "green" });
+					}),
+		});
+		dialog.get_close_btn().show();
+		on_paste_photo(dialog, "new_style_photo", (file) =>
+			upload_photo(file).then((url) => url && dialog.set_value("image", url))
+		);
+		dialog.show();
+	}
+
 	// The customer goes into the order; the style and Size Type of another customer are cleared.
 	customer_changed() {
 		const customer = this.dialog.get_value("customer") || "";
 		if (customer === (this.frm.doc.customer || "")) return;
 		this.frm.set_value("customer", customer);
+		this.draw_style();
 		// the lists already fetched are of the other customer
 		const fields = ["style", "size_type"].map((f) => this.dialog.get_field(f));
 		fields.forEach((f) => f.$input && (f.$input.cache = {}));
@@ -440,6 +628,7 @@ class AddItemsDialog {
 
 	style_changed() {
 		const style = this.style;
+		this.draw_style();
 		if (style === this.last_style) return;
 		if (this.edit_style) {
 			// another style for the same lines
@@ -656,6 +845,9 @@ class AddItemsDialog {
 			else this.sizes = new Set(action === "all" ? this.shown_sizes() : []);
 			this.draw();
 		});
+		$body.on("click", "[data-style-action]", (e) =>
+			$(e.currentTarget).attr("data-style-action") === "new" ? this.new_style() : this.add_photo()
+		);
 		$body.on("click", ".ai-add-size", () => this.add_size());
 		$body.on("click", ".ai-copy", () => {
 			for (let y = 1; y < this.lines.length; y++) {
@@ -690,9 +882,11 @@ class AddItemsDialog {
 			(last ? this.input(0, x + 1) : this.input(y + step, x)).trigger("focus");
 		});
 		$body.on("paste", ".ai-qty", (e) => {
+			const text = e.originalEvent.clipboardData.getData("text").replace(/\r/g, "").replace(/\n+$/, "");
+			// a picture is for the photo of the style
+			if (!text) return;
 			e.preventDefault();
 			const [y, x] = cell(e.currentTarget);
-			const text = e.originalEvent.clipboardData.getData("text").replace(/\r/g, "").replace(/\n+$/, "");
 			text.split("\n").forEach((line, dy) =>
 				line.split("\t").forEach((value, dx) => this.set_qty(y + dy, x + dx, value))
 			);
@@ -781,8 +975,9 @@ function show_size_detail(frm, set_rows) {
 	}
 	const rows = (frm.doc.items || []).filter((r) => r.style && r.color && r.size && r.qty > 0);
 	$detail.toggle(rows.length > 0);
-	$detail.find(".co-matrix").html(rows.length ? size_detail_html(rows, frm.size_order || {}, can_edit_items(frm)) : "");
+	$detail.find(".co-matrix").html(rows.length ? size_detail_html(frm, rows, frm.size_order || {}, can_edit_items(frm)) : "");
 	if (set_rows || !rows.length) open_rows(frm);
+	load_style_info(frm, [...new Set(rows.map((r) => r.style))]).then((fetched) => fetched && show_size_detail(frm));
 
 	if (!frm.size_order) {
 		frm.size_order = {};
@@ -804,7 +999,7 @@ function open_rows(frm) {
 		.html(`${__("Rows")} (${items.length}) ${frappe.utils.icon(open ? "up-line" : "down", "sm")}`);
 }
 
-function size_detail_html(rows, size_order, can_edit) {
+function size_detail_html(frm, rows, size_order, can_edit) {
 	const esc = (v) => frappe.utils.escape_html(v || "");
 	// sizes with the same Sort Order stay in the order of the rows
 	const sizes = [...new Set(rows.map((r) => r.size))].sort((a, b) => (size_order[a] || 0) - (size_order[b] || 0));
@@ -839,7 +1034,7 @@ function size_detail_html(rows, size_order, can_edit) {
 			const html = keys
 				.map((key, i) => {
 					const [color, colorway, team] = JSON.parse(key);
-					return `<tr>${i ? "" : `<td rowspan="${keys.length}"><b>${esc(style)}</b>${buttons(style)}</td>`}
+					return `<tr>${i ? "" : `<td rowspan="${keys.length}"><div style="display:flex;gap:10px">${style_photo(frm, style, 48)}<div><b>${esc(style)}</b>${buttons(style)}</div></div></td>`}
 						<td><b>${esc(color)}</b></td><td>${esc(colorway)}</td><td>${esc(team)}</td>${cells(lines[key])}</tr>`;
 				})
 				.join("");
