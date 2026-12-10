@@ -12,6 +12,7 @@ frappe.ui.form.on("Customer Order", {
 	refresh(frm) {
 		show_production(frm);
 		add_items_button(frm);
+		show_size_detail(frm, true);
 		const open = ["Confirmed", "In Production"].includes(frm.doc.status);
 		// A confirmed order's Style Detail is changed only through Revise Order, with a reason.
 		const locked = open && !frm.revising;
@@ -64,10 +65,16 @@ frappe.ui.form.on("Customer Order", {
 frappe.ui.form.on("Customer Order Item", {
 	qty: (frm) => update_total(frm),
 	items_remove: (frm) => update_total(frm),
+	style: (frm) => show_size_detail(frm),
+	color: (frm) => show_size_detail(frm),
+	colorway: (frm) => show_size_detail(frm),
+	team: (frm) => show_size_detail(frm),
+	size: (frm) => show_size_detail(frm),
 });
 
 function update_total(frm) {
 	frm.set_value("order_qty", (frm.doc.items || []).reduce((s, r) => s + (r.qty || 0), 0));
+	show_size_detail(frm);
 }
 
 // Connections tab: production status of the whole order and, per style, how far each operation is and
@@ -508,10 +515,18 @@ class AddItemsDialog {
 		$body.on("focus", ".ai-grid input", (e) => e.currentTarget.select());
 		$body.on("keydown", ".ai-grid input", (e) => {
 			const step = { Enter: 1, ArrowDown: 1, ArrowUp: -1 }[e.key];
-			if (!step) return;
+			const side = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+			if (!step && !side) return;
 			e.preventDefault();
 			e.stopPropagation();
 			const [y, x] = cell(e.currentTarget);
+			if (side) {
+				// past the last size goes to the next row, before the first size to the row above
+				const width = this.grid_sizes.length;
+				const next = y * width + x + side;
+				if (next >= 0) this.input(Math.floor(next / width), next % width).trigger("focus");
+				return;
+			}
 			// Enter on the last row goes to the top of the next size
 			const last = e.key === "Enter" && y === this.grid_rows.length - 1;
 			(last ? this.input(0, x + 1) : this.input(y + step, x)).trigger("focus");
@@ -567,6 +582,7 @@ class AddItemsDialog {
 		}
 		frm.refresh_field("items");
 		update_total(frm);
+		show_size_detail(frm, true);
 		let message = __("{0} rows added, {1} updated, {2} removed.", [add.length, update.length, remove.length]);
 		if (revise) message += " " + __("Enter the Revision Reason and save.");
 		frappe.show_alert({ message, indicator: "green" });
@@ -582,4 +598,92 @@ class AddItemsDialog {
 		this.draw();
 		this.dialog.get_field("style").$input.trigger("focus");
 	}
+}
+
+// Style Detail as a table of sizes, one line per style, color, colorway and team, like Size Detail in the PLM.
+// The rows themselves are under "Rows", open while they are being filled in or revised.
+function show_size_detail(frm, set_rows) {
+	const field = frm.get_field("items");
+	const $section = field.$wrapper.parent();
+	let $detail = $section.children(".co-size-detail");
+	if (!$detail.length) {
+		$detail = $(`<div class="co-size-detail" style="margin-bottom:15px">
+			<div class="co-matrix"></div>
+			<a class="co-rows" role="button" tabindex="0" style="display:inline-block;margin-top:12px;font-weight:600"></a>
+		</div>`).insertBefore(field.$wrapper);
+		$detail.on("click keydown", ".co-rows", (e) => {
+			if (e.type === "keydown" && e.key !== "Enter") return;
+			e.preventDefault();
+			frm.rows_open = { doc: frm.doc.name, open: field.$wrapper.css("display") === "none" };
+			open_rows(frm);
+		});
+	}
+	const rows = (frm.doc.items || []).filter((r) => r.style && r.color && r.size && r.qty > 0);
+	$detail.toggle(rows.length > 0);
+	$detail.find(".co-matrix").html(rows.length ? size_detail_html(rows, frm.size_order || {}) : "");
+	if (set_rows || !rows.length) open_rows(frm);
+
+	if (!frm.size_order) {
+		frm.size_order = {};
+		frappe.db.get_list("Size", { fields: ["name", "sort_order"], limit: 0 }).then((sizes) => {
+			sizes.forEach((z) => (frm.size_order[z.name] = z.sort_order || 0));
+			show_size_detail(frm);
+		});
+	}
+}
+
+function open_rows(frm) {
+	const items = frm.doc.items || [];
+	const filling = !items.length || items.some((r) => !r.style || !r.color || !r.size || !(r.qty > 0));
+	const chosen = frm.rows_open && frm.rows_open.doc === frm.doc.name ? frm.rows_open.open : frm.revising;
+	const open = Boolean(filling || chosen);
+	const $wrapper = frm.get_field("items").$wrapper;
+	$wrapper.toggle(open);
+	$wrapper.siblings(".co-size-detail").find(".co-rows")
+		.html(`${__("Rows")} (${items.length}) ${frappe.utils.icon(open ? "up-line" : "down", "sm")}`);
+}
+
+function size_detail_html(rows, size_order) {
+	const esc = (v) => frappe.utils.escape_html(v || "");
+	// sizes with the same Sort Order stay in the order of the rows
+	const sizes = [...new Set(rows.map((r) => r.size))].sort((a, b) => (size_order[a] || 0) - (size_order[b] || 0));
+	const styles = [...new Set(rows.map((r) => r.style))];
+	const total = (list, size) => list.reduce((t, r) => t + (!size || r.size === size ? r.qty : 0), 0);
+	const cells = (list, bold) =>
+		[...sizes, null]
+			.map((size) => {
+				const qty = total(list, size);
+				const strong = bold || !size ? "font-weight:600" : "";
+				return qty ? `<td class="text-right" style="${strong}">${qty}</td>` : `<td class="text-right text-muted">-</td>`;
+			})
+			.join("");
+
+	const body = styles
+		.map((style) => {
+			const in_style = rows.filter((r) => r.style === style);
+			const lines = {};
+			in_style.forEach((r) => {
+				const key = JSON.stringify([r.color, (r.colorway || "").trim(), r.team || ""]);
+				(lines[key] = lines[key] || []).push(r);
+			});
+			const keys = Object.keys(lines);
+			const html = keys
+				.map((key, i) => {
+					const [color, colorway, team] = JSON.parse(key);
+					return `<tr>${i ? "" : `<td rowspan="${keys.length}"><b>${esc(style)}</b></td>`}
+						<td><b>${esc(color)}</b></td><td>${esc(colorway)}</td><td>${esc(team)}</td>${cells(lines[key])}</tr>`;
+				})
+				.join("");
+			// a subtotal only helps when there is more than one style and line
+			return styles.length > 1 && keys.length > 1
+				? `${html}<tr style="background:var(--subtle-fg)"><td colspan="4">${__("Total")} ${esc(style)}</td>${cells(in_style, true)}</tr>`
+				: html;
+		})
+		.join("");
+
+	return `<div style="overflow-x:auto"><table class="table table-bordered table-sm" style="margin:0">
+		<thead><tr><th>${__("Style")}</th><th>${__("Color")}</th><th>${__("Colorway")}</th><th>${__("Team")}</th>
+			${sizes.map((z) => `<th class="text-right">${esc(z)}</th>`).join("")}<th class="text-right">${__("Total")}</th></tr></thead>
+		<tbody>${body}<tr style="background:var(--subtle-fg)"><td colspan="4"><b>${__("Total")}</b></td>${cells(rows, true)}</tr></tbody>
+	</table></div>`;
 }
