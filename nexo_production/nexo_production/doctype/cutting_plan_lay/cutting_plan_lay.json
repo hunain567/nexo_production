@@ -1,0 +1,71 @@
+{
+ "doctype": "DocType",
+ "name": "Cutting Plan Lay",
+ "module": "Nexo Production",
+ "custom": 0,
+ "engine": "InnoDB",
+ "creation": "2026-12-10 14:50:00",
+ "modified": "2026-12-10 14:50:00",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "fields": [
+  {
+   "fieldname": "color",
+   "fieldtype": "Link",
+   "label": "Color",
+   "options": "Color",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "team",
+   "fieldtype": "Link",
+   "label": "Team",
+   "options": "Team",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "ratio",
+   "fieldtype": "Small Text",
+   "label": "Size Ratio",
+   "in_list_view": 1,
+   "description": "Pieces of each size in one ply"
+  },
+  {
+   "fieldname": "plies",
+   "fieldtype": "Int",
+   "label": "Plies",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "pieces",
+   "fieldtype": "Int",
+   "label": "Pieces",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "cutting_entry",
+   "fieldtype": "Link",
+   "label": "Cutting Entry",
+   "options": "Cutting Entry",
+   "read_only": 1,
+   "no_copy": 1,
+   "in_list_view": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "permissions": [],
+ "istable": 1,
+ "editable_grid": 1,
+ "field_order": [
+  "color",
+  "team",
+  "ratio",
+  "plies",
+  "pieces",
+  "cutting_entry"
+ ]
+}

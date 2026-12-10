@@ -1,0 +1,205 @@
+{
+ "doctype": "DocType",
+ "name": "Cutting Plan",
+ "module": "Nexo Production",
+ "custom": 0,
+ "engine": "InnoDB",
+ "creation": "2026-12-10 14:50:00",
+ "modified": "2026-12-10 14:50:00",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "fields": [
+  {
+   "fieldname": "naming_series",
+   "fieldtype": "Select",
+   "label": "Series",
+   "options": "CP-.#####",
+   "default": "CP-.#####",
+   "hidden": 1
+  },
+  {
+   "fieldname": "customer_order",
+   "fieldtype": "Link",
+   "label": "Customer Order",
+   "options": "Customer Order",
+   "reqd": 1,
+   "in_standard_filter": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "plm",
+   "fieldtype": "Link",
+   "label": "PLM",
+   "options": "PLM",
+   "reqd": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "style",
+   "fieldtype": "Link",
+   "label": "Style",
+   "options": "Style",
+   "fetch_from": "plm.style",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "cutting_type",
+   "fieldtype": "Select",
+   "label": "Cutting Type",
+   "options": "Lay\nPanel",
+   "default": "Lay",
+   "reqd": 1,
+   "description": "Lay: fabric spread in plies and cut with a marker. Panel: printed panels cut piece by piece."
+  },
+  {
+   "fieldname": "max_plies",
+   "fieldtype": "Int",
+   "label": "Max Plies",
+   "default": "50",
+   "depends_on": "eval:doc.cutting_type=='Lay'",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "max_pieces",
+   "fieldtype": "Int",
+   "label": "Max Garments in Marker",
+   "default": "10",
+   "depends_on": "eval:doc.cutting_type=='Lay'",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "bundle_size",
+   "fieldtype": "Int",
+   "label": "Max Pcs per Bundle",
+   "default": "25",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "column_break_2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Draft\nPlanned\nIn Cutting\nCompleted",
+   "default": "Draft",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "planned_qty",
+   "fieldtype": "Int",
+   "label": "Planned Qty",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "cut_qty",
+   "fieldtype": "Int",
+   "label": "Cut Qty",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "section_lays",
+   "fieldtype": "Section Break",
+   "label": "Lays"
+  },
+  {
+   "fieldname": "lay_plan",
+   "fieldtype": "HTML",
+   "label": "Lay Plan"
+  },
+  {
+   "fieldname": "lays",
+   "fieldtype": "Table",
+   "label": "Lays",
+   "options": "Cutting Plan Lay",
+   "hidden": 1
+  },
+  {
+   "fieldname": "section_fabric",
+   "fieldtype": "Section Break",
+   "label": "Fabric"
+  },
+  {
+   "fieldname": "fabric_plan",
+   "fieldtype": "HTML",
+   "label": "Fabric Plan"
+  },
+  {
+   "fieldname": "section_notes",
+   "fieldtype": "Section Break",
+   "label": "Notes",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "Small Text",
+   "label": "Notes"
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "autoname": "naming_series:",
+ "title_field": "style",
+ "search_fields": "customer_order,style,status",
+ "track_changes": 1,
+ "permissions": [
+  {
+   "role": "Manufacturing Manager",
+   "delete": 1,
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Manufacturing User",
+   "delete": 0,
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  }
+ ],
+ "field_order": [
+  "naming_series",
+  "customer_order",
+  "plm",
+  "style",
+  "column_break_1",
+  "cutting_type",
+  "max_plies",
+  "max_pieces",
+  "bundle_size",
+  "column_break_2",
+  "status",
+  "planned_qty",
+  "cut_qty",
+  "section_lays",
+  "lay_plan",
+  "lays",
+  "section_fabric",
+  "fabric_plan",
+  "section_notes",
+  "notes"
+ ]
+}
