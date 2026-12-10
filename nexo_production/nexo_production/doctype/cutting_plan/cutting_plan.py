@@ -232,23 +232,26 @@ def get_styles(customer_order):
 		s.name: s
 		for s in frappe.get_all("Style", filters={"name": ["in", [r.style for r in order.styles] or [""]]}, fields=["name", "style_name", "image"])
 	}
+	left = {r.plm: sum(row["left"] for row in size_rows(r.plm)[0]) for r in order.styles if r.plm}
 	return {
 		"po": order.customer_po_number,
 		"customer": order.customer,
 		"styles": [
-			{"style": r.style, "plm": r.plm, "qty": r.total_qty, "style_name": (info.get(r.style) or {}).get("style_name"), "image": (info.get(r.style) or {}).get("image")}
+			{"style": r.style, "plm": r.plm, "qty": r.total_qty, "left": left.get(r.plm, 0), "style_name": (info.get(r.style) or {}).get("style_name"), "image": (info.get(r.style) or {}).get("image")}
 			for r in order.styles
 		],
 	}
 
 
-@frappe.whitelist()
-def get_plan_data(plm, cutting_plan=None):
-	"""Colors and sizes of the PLM with what is left to plan, and the fabric one piece takes."""
-	doc = frappe.get_doc("PLM", plm)
-	doc.check_permission("read")
+def size_rows(plm, cutting_plan=None):
+	"""Colors and sizes of the PLM with what is left to plan, and the other plans not completed yet."""
 	planned = {}
-	open_plans = frappe.get_all("Cutting Plan", filters={"plm": plm, "status": ["!=", "Completed"], "name": ["!=", cutting_plan or ""]}, pluck="name")
+	open_plans = frappe.get_all(
+		"Cutting Plan",
+		filters={"plm": plm, "status": ["!=", "Completed"], "name": ["!=", cutting_plan or ""]},
+		pluck="name",
+		order_by="creation asc",
+	)
 	for r in frappe.get_all("Cutting Plan Item", filters={"parent": ["in", open_plans or [""]]}, fields=["color", "team", "size", "qty"]):
 		key = (r.color, r.team or "", r.size)
 		planned[key] = planned.get(key, 0) + cint(r.qty)
@@ -259,11 +262,20 @@ def get_plan_data(plm, cutting_plan=None):
 			{"color": r.color, "team": r.team or "", "size": r.size, "order": cint(r.planned_qty), "cut": cut, "planned": in_plans,
 			"left": max(cint(r.planned_qty) - cut - in_plans, 0)}
 		)
+	return rows, open_plans
+
+
+@frappe.whitelist()
+def get_plan_data(plm, cutting_plan=None):
+	"""Colors and sizes of the PLM with what is left to plan, and the fabric one piece takes."""
+	doc = frappe.get_doc("PLM", plm)
+	doc.check_permission("read")
+	rows, plans = size_rows(plm, cutting_plan)
 	fabrics = fabric_per_piece(doc)
 	stock = {}
 	for item in {f["fabric"] for f in fabrics}:
 		stock[item] = stock_of(item)
-	return {"rows": rows, "fabrics": fabrics, "stock": stock}
+	return {"rows": rows, "plans": plans, "fabrics": fabrics, "stock": stock}
 
 
 @frappe.whitelist()
@@ -312,7 +324,16 @@ def save_plan(plm, items, cutting_plan=None):
 	else:
 		doc.insert()
 	problem = doc.send_demand()
-	return {"name": doc.name, "material_request": doc.material_request, "problem": problem}
+	return {"name": doc.name, "style": doc.style, "material_request": doc.material_request, "problem": problem}
+
+
+@frappe.whitelist()
+def save_plans(plans, cutting_plan=None):
+	"""A Cutting Plan for each style picked in the window; all of them are saved, or none."""
+	plans = frappe.parse_json(plans)
+	if cutting_plan and len(plans) != 1:
+		frappe.throw(_("Only one style can be edited at a time."))
+	return [save_plan(p["plm"], p["items"], cutting_plan) for p in plans]
 
 
 def update_from_entry(entry, unlink=False):
