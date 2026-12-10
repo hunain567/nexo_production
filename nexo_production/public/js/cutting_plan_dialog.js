@@ -174,7 +174,7 @@ nexo_production.CuttingPlanDialog = class CuttingPlanDialog {
 					const on = s.plm && this.picked.includes(s.plm);
 					const note = !s.plm ? __("Make the PLM first") : s.left ? __("{0} pcs left", [s.left]) : __("All planned");
 					return `<button type="button" class="cpd-style ${on ? "on" : ""}" ${s.plm ? `data-plm="${encodeURIComponent(s.plm)}" aria-pressed="${on}"` : "disabled"} title="${esc(s.style_name || "")}">
-						${s.plm && !this.plan ? `<input type="checkbox" tabindex="-1" style="pointer-events:none;margin:0" ${on ? "checked" : ""}>` : ""}
+						${s.plm && !this.plan ? `<input type="checkbox" tabindex="-1" style="pointer-events:none;margin:0;flex-shrink:0" ${on ? "checked" : ""}>` : ""}
 						${s.image ? `<img src="${esc(s.image)}" alt="">` : `<span class="cpd-nophoto"></span>`}
 						<span class="cpd-text"><b>${esc(s.style)}</b><br><span class="text-muted">${esc(s.style_name || "")}</span><br><span class="${s.plm && !s.left ? "cpd-done" : "text-muted"}">${note}</span></span></button>`;
 				})
