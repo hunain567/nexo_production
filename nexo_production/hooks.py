@@ -30,4 +30,10 @@ doc_events = {
 # events are kept.
 ignore_links_on_delete = ["Customer Order Import Learning Event"]
 
-doctype_js = {"Production Plan": "public/js/production_plan.js", "Sales Order": "public/js/sales_order.js"}
+doctype_js = {
+	'Production Plan': 'public/js/production_plan.js',
+	'Sales Order': 'public/js/sales_order.js',
+	'Customer Order': 'public/js/cutting_plan_dialog.js',
+	'PLM': 'public/js/cutting_plan_dialog.js',
+	'Cutting Plan': 'public/js/cutting_plan_dialog.js',
+}

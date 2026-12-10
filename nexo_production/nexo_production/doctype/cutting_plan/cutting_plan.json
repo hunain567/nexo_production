@@ -5,7 +5,7 @@
  "custom": 0,
  "engine": "InnoDB",
  "creation": "2026-12-10 14:50:00",
- "modified": "2026-12-10 14:50:00",
+ "modified": "2026-12-10 17:00:00",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "fields": [
@@ -23,8 +23,18 @@
    "label": "Customer Order",
    "options": "Customer Order",
    "reqd": 1,
+   "read_only": 1,
    "in_standard_filter": 1,
    "in_list_view": 1
+  },
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "label": "Customer",
+   "options": "Customer",
+   "fetch_from": "customer_order.customer",
+   "read_only": 1,
+   "in_standard_filter": 1
   },
   {
    "fieldname": "plm",
@@ -32,7 +42,7 @@
    "label": "PLM",
    "options": "PLM",
    "reqd": 1,
-   "set_only_once": 1
+   "read_only": 1
   },
   {
    "fieldname": "style",
@@ -49,91 +59,78 @@
    "fieldtype": "Column Break"
   },
   {
-   "fieldname": "cutting_type",
-   "fieldtype": "Select",
-   "label": "Cutting Type",
-   "options": "Lay\nPanel",
-   "default": "Lay",
-   "reqd": 1,
-   "description": "Lay: fabric spread in plies and cut with a marker. Panel: printed panels cut piece by piece."
-  },
-  {
-   "fieldname": "max_plies",
-   "fieldtype": "Int",
-   "label": "Max Plies",
-   "default": "50",
-   "depends_on": "eval:doc.cutting_type=='Lay'",
-   "non_negative": 1
-  },
-  {
-   "fieldname": "max_pieces",
-   "fieldtype": "Int",
-   "label": "Max Garments in Marker",
-   "default": "10",
-   "depends_on": "eval:doc.cutting_type=='Lay'",
-   "non_negative": 1
-  },
-  {
-   "fieldname": "bundle_size",
-   "fieldtype": "Int",
-   "label": "Max Pcs per Bundle",
-   "default": "25",
-   "non_negative": 1
-  },
-  {
-   "fieldname": "column_break_2",
-   "fieldtype": "Column Break"
+   "fieldname": "posting_date",
+   "fieldtype": "Date",
+   "label": "Date",
+   "default": "Today",
+   "reqd": 1
   },
   {
    "fieldname": "status",
    "fieldtype": "Select",
    "label": "Status",
-   "options": "Draft\nPlanned\nIn Cutting\nCompleted",
-   "default": "Draft",
+   "options": "Planned\nIn Cutting\nCompleted",
+   "default": "Planned",
    "read_only": 1,
    "in_list_view": 1,
    "in_standard_filter": 1
   },
   {
-   "fieldname": "planned_qty",
+   "fieldname": "total_qty",
    "fieldtype": "Int",
-   "label": "Planned Qty",
+   "label": "Total Qty",
    "read_only": 1,
    "in_list_view": 1
   },
   {
-   "fieldname": "cut_qty",
-   "fieldtype": "Int",
-   "label": "Cut Qty",
+   "fieldname": "material_request",
+   "fieldtype": "Link",
+   "label": "Material Request",
+   "options": "Material Request",
    "read_only": 1,
-   "in_list_view": 1
+   "no_copy": 1
   },
   {
-   "fieldname": "section_lays",
+   "fieldname": "cutting_entry",
+   "fieldtype": "Link",
+   "label": "Cutting Entry",
+   "options": "Cutting Entry",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "section_items",
    "fieldtype": "Section Break",
-   "label": "Lays"
+   "label": "Sizes to Cut"
   },
   {
-   "fieldname": "lay_plan",
+   "fieldname": "size_plan",
    "fieldtype": "HTML",
-   "label": "Lay Plan"
+   "label": "Size Plan"
   },
   {
-   "fieldname": "lays",
+   "fieldname": "items",
    "fieldtype": "Table",
-   "label": "Lays",
-   "options": "Cutting Plan Lay",
+   "label": "Sizes",
+   "options": "Cutting Plan Item",
    "hidden": 1
   },
   {
    "fieldname": "section_fabric",
    "fieldtype": "Section Break",
-   "label": "Fabric"
+   "label": "Fabric Required"
   },
   {
    "fieldname": "fabric_plan",
    "fieldtype": "HTML",
    "label": "Fabric Plan"
+  },
+  {
+   "fieldname": "fabrics",
+   "fieldtype": "Table",
+   "label": "Fabrics",
+   "options": "Cutting Plan Fabric",
+   "hidden": 1
   },
   {
    "fieldname": "section_notes",
@@ -178,27 +175,38 @@
    "print": 1,
    "email": 1,
    "share": 1
+  },
+  {
+   "role": "Stock User",
+   "read": 1,
+   "report": 1,
+   "print": 1
+  },
+  {
+   "role": "Stock Manager",
+   "read": 1,
+   "report": 1,
+   "print": 1
   }
  ],
  "field_order": [
   "naming_series",
   "customer_order",
+  "customer",
   "plm",
   "style",
   "column_break_1",
-  "cutting_type",
-  "max_plies",
-  "max_pieces",
-  "bundle_size",
-  "column_break_2",
+  "posting_date",
   "status",
-  "planned_qty",
-  "cut_qty",
-  "section_lays",
-  "lay_plan",
-  "lays",
+  "total_qty",
+  "material_request",
+  "cutting_entry",
+  "section_items",
+  "size_plan",
+  "items",
   "section_fabric",
   "fabric_plan",
+  "fabrics",
   "section_notes",
   "notes"
  ]

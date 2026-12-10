@@ -1,83 +1,124 @@
-import json
-
 import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint, flt, nowdate
 
 from nexo_production.nexo_production.doctype.cutting_entry.cutting_entry import cutting_plan as plm_sizes
-
-MAX_LAYS = 20
+from nexo_production.nexo_production.doctype.plm.plm import color_of
+from nexo_production.production import item_warehouse
 
 
 class CuttingPlan(Document):
-	"""How one PLM's pieces are cut: lays, each with the pieces of every size in one ply and the number of
-	plies. A lay becomes a Cutting Entry, with its bundles, when it is cut. What has to be cut always comes
-	from the PLM, so a revised order shows its new quantities here."""
+	"""The sizes of one style that are cut next, and the fabric they take. Saving it sends the store a
+	Material Request for that fabric; cutting it makes a Cutting Entry. A style can have several plans."""
 
 	def validate(self):
-		plm = frappe.db.get_value("PLM", self.plm, ["customer_order", "style"], as_dict=True)
+		plm = frappe.get_doc("PLM", self.plm)
 		self.customer_order, self.style = plm.customer_order, plm.style
-		other = frappe.db.get_value("Cutting Plan", {"plm": self.plm, "name": ("!=", self.name or "")})
-		if other:
-			frappe.throw(_("Cutting Plan {0} already exists for {1}.").format(other, self.plm))
-		self.validate_lays()
+		self.validate_items(plm)
+		self.set_fabrics(plm)
 		self.set_status()
+		if self.cutting_entry and self.changed_items():
+			frappe.throw(_("{0} is made from this plan already. Change the pieces there.").format(self.cutting_entry))
 
-	def validate_lays(self):
+	def validate_items(self, plm):
+		known = {(q.color, q.team or "", q.size) for q in plm.quantities}
+		seen = set()
+		for row in self.items:
+			key = (row.color, row.team or "", row.size)
+			if cint(row.qty) <= 0:
+				frappe.throw(_("{0} {1}: enter the Qty.").format(row.color, row.size))
+			if key not in known:
+				frappe.throw(_("{0} {1} is not in {2}.").format(row.color, row.size, self.plm))
+			if key in seen:
+				frappe.throw(_("{0} {1} is entered twice.").format(row.color, row.size))
+			seen.add(key)
+		if not self.items:
+			frappe.throw(_("Enter the quantity of at least one size."))
+		self.total_qty = sum(cint(row.qty) for row in self.items)
+
+	def changed_items(self):
 		before = self.get_doc_before_save()
-		old = {row.name: row for row in before.lays} if before else {}
-		for row in self.lays:
-			ratio = read_ratio(row.ratio)
-			if self.cutting_type == "Panel":
-				row.plies = 1
-			if not ratio:
-				frappe.throw(_("Lay {0} ({1}): enter the pieces of at least one size, or remove it.").format(row.idx, row.color))
-			if cint(row.plies) <= 0:
-				frappe.throw(_("Lay {0} ({1}): enter the Plies.").format(row.idx, row.color))
-			if self.cutting_type == "Lay" and cint(self.max_plies) and cint(row.plies) > cint(self.max_plies) and not row.cutting_entry:
-				frappe.throw(_("Lay {0} ({1}): {2} plies is more than Max Plies {3}.").format(row.idx, row.color, row.plies, self.max_plies))
-			row.ratio = json.dumps(ratio)
-			row.pieces = sum(ratio.values()) * cint(row.plies)
-		# a lay that went to a Cutting Entry stays as it is
-		now = {row.name: row for row in self.lays}
-		for name, row in old.items():
-			if not row.cutting_entry:
-				continue
-			same = now.get(name)
-			if not same or (same.color, same.team or "", cint(same.plies), read_ratio(same.ratio)) != (
-				row.color, row.team or "", cint(row.plies), read_ratio(row.ratio)
-			):
-				frappe.throw(_("Lay {0} is in {1} already. Change the pieces there.").format(row.idx, row.cutting_entry))
-			same.cutting_entry = row.cutting_entry
+		pieces = lambda doc: sorted((r.color, r.team or "", r.size, cint(r.qty)) for r in doc.items)
+		return bool(before) and pieces(before) != pieces(self)
+
+	def set_fabrics(self, plm):
+		rate = fabric_per_piece(plm)
+		need = {}
+		for row in self.items:
+			for f in rate:
+				if (f["color"], f["team"]) == (row.color, row.team or "") and f["per_piece"]:
+					found = need.setdefault((f["fabric"], f["fabric_color"]), {**f, "required_qty": 0})
+					found["required_qty"] += f["per_piece"] * cint(row.qty)
+		self.set("fabrics", [])
+		for f in need.values():
+			self.append(
+				"fabrics",
+				{
+					"fabric": f["fabric"],
+					"fabric_name": f["fabric_name"],
+					"fabric_color": f["fabric_color"],
+					"required_qty": flt(f["required_qty"], 3),
+					"uom": f["uom"],
+				},
+			)
 
 	def set_status(self):
-		rows = plm_sizes(self.plm)
-		self.planned_qty = sum(cint(r.planned_qty) for r in rows)
-		self.cut_qty = sum(cint(r.cut_before) for r in rows)
-		if rows and all(cint(r.cut_before) >= cint(r.planned_qty) for r in rows):
-			self.status = "Completed"
-		elif self.cut_qty:
-			self.status = "In Cutting"
-		else:
-			self.status = "Planned" if self.lays else "Draft"
+		docstatus = frappe.db.get_value("Cutting Entry", self.cutting_entry, "docstatus") if self.cutting_entry else None
+		self.status = {0: "In Cutting", 1: "Completed"}.get(docstatus, "Planned")
+
+	def on_trash(self):
+		self.withdraw_demand()
+
+	# ---- demand to the store ----
+
+	def withdraw_demand(self):
+		"""Takes the Material Request back, as long as the store has not issued anything against it."""
+		if not self.material_request:
+			return
+		mr = frappe.get_doc("Material Request", self.material_request)
+		if mr.docstatus == 1:
+			if flt(mr.per_ordered) or flt(mr.get("per_received")):
+				frappe.throw(_("The store has already worked on {0}. Make a new Cutting Plan for the change.").format(mr.name))
+			# the plan is what lets this be withdrawn, whoever planned the cutting
+			mr.flags.ignore_permissions = True
+			mr.cancel()
+		self.material_request = None
+		if not self.is_new():
+			self.db_set("material_request", None)
+
+	def send_demand(self):
+		"""Sends the store a Material Request for the fabric. Returns a message when it could not."""
+		if not self.fabrics:
+			return _("No demand was sent: enter the Parts and consumption in the PLM first.")
+		frappe.db.savepoint("cutting_demand")
+		try:
+			self.material_request = make_material_request(self)
+		except frappe.ValidationError as e:
+			frappe.db.rollback(save_point="cutting_demand")
+			frappe.clear_messages()
+			return _("No demand was sent: {0}").format(frappe.utils.strip_html(str(e)))
+		self.db_set("material_request", self.material_request)
+		notify_store(self)
 
 	@frappe.whitelist()
-	def create_cutting_entry(self, lays):
-		"""A draft Cutting Entry from the chosen lays, with their bundles filled in."""
+	def request_material(self):
 		self.check_permission("write")
-		names = frappe.parse_json(lays)
-		rows = [row for row in self.lays if row.name in names and not row.cutting_entry]
-		if not rows:
-			frappe.throw(_("These lays have a Cutting Entry already."))
-		bundles = []
-		for row in rows:
-			for size, count in read_ratio(row.ratio).items():
-				# a panel lay is all pieces in one stack; a fabric lay is a stack of plies for every piece in the marker
-				stacks = [count] if self.cutting_type == "Panel" else [cint(row.plies)] * count
-				for stack in stacks:
-					for qty in split(stack, cint(self.bundle_size)):
-						bundles.append({"color": row.color, "team": row.team, "size": size, "qty": qty})
+		if self.material_request:
+			frappe.throw(_("{0} is already sent to the store.").format(self.material_request))
+		# the PLM may have got its parts and consumption since
+		self.save()
+		problem = self.send_demand()
+		if problem:
+			frappe.throw(problem)
+		return self.material_request
+
+	@frappe.whitelist()
+	def create_cutting_entry(self):
+		"""A draft Cutting Entry of the plan's pieces; Enter Bundles in it splits them into bundles."""
+		self.check_permission("write")
+		if self.cutting_entry:
+			return self.cutting_entry
 		entry = frappe.get_doc(
 			{
 				"doctype": "Cutting Entry",
@@ -85,143 +126,200 @@ class CuttingPlan(Document):
 				"plm": self.plm,
 				"style": self.style,
 				"posting_date": nowdate(),
-				"bundles": bundles,
+				"bundles": [{"color": r.color, "team": r.team, "size": r.size, "qty": r.qty} for r in self.items],
 			}
 		).insert()
-		for row in rows:
-			row.db_set("cutting_entry", entry.name)
+		self.db_set({"cutting_entry": entry.name, "status": "In Cutting"})
 		return entry.name
 
 
-def read_ratio(ratio):
-	"""{size: pieces in one ply}, without the sizes left empty."""
-	data = frappe.parse_json(ratio) if ratio else {}
-	return {size: cint(n) for size, n in (data or {}).items() if cint(n) > 0}
+def fabric_per_piece(plm):
+	"""Every marker's fabric for each garment color and team, with what one piece takes (yield included)."""
+	colors = plm.marker_color_map()
+	yields = {r.fabric: flt(r.yield_percent) or 100 for r in plm.fabric_calculation}
+	out = []
+	for color, team in dict.fromkeys((q.color, q.team or "") for q in plm.quantities):
+		for m in plm.markers:
+			out.append(
+				{
+					"color": color,
+					"team": team,
+					"fabric": m.fabric,
+					"fabric_name": m.fabric_name or m.fabric,
+					"fabric_color": color_of(colors, color, team, m.marker) or color,
+					"per_piece": flt(m.consumption) * 100 / yields.get(m.fabric, 100),
+					"uom": m.uom or frappe.get_cached_value("Item", m.fabric, "stock_uom"),
+				}
+			)
+	return out
 
 
-def split(pieces, most):
-	"""Even bundles of at most that many pieces: 60 with 25 is 20 + 20 + 20."""
-	if pieces <= 0:
-		return []
-	count = -(-pieces // most) if most > 0 else 1
-	return [pieces // count + (1 if i < pieces % count else 0) for i in range(count)]
+def make_material_request(plan):
+	from nexo_production.production_demands import default_wip_warehouse
+
+	company = frappe.defaults.get_user_default("Company") or frappe.db.get_single_value("Global Defaults", "default_company")
+	target = default_wip_warehouse(company)
+	if not target:
+		frappe.throw(_("Set the Work In Progress warehouse in Manufacturing Settings."))
+	production_plan = frappe.db.get_value("Customer Order", plan.customer_order, "production_plan")
+	po = frappe.db.get_value("Customer Order", plan.customer_order, "customer_po_number")
+	items = []
+	for f in plan.fabrics:
+		items.append(
+			{
+				"item_code": f.fabric,
+				"qty": f.required_qty,
+				"uom": f.uom,
+				"schedule_date": plan.posting_date,
+				"from_warehouse": item_warehouse(f.fabric),
+				"warehouse": target,
+				"description": f"{f.fabric_name} - {f.fabric_color}\n{plan.name} / {plan.style} / PO {po}",
+				# so Production Demands counts it as requested
+				"production_plan": production_plan,
+			}
+		)
+	mr = frappe.get_doc(
+		{
+			"doctype": "Material Request",
+			"material_request_type": "Material Transfer",
+			"title": f"{plan.name} - {plan.style}",
+			"company": company,
+			"transaction_date": nowdate(),
+			"schedule_date": max(str(plan.posting_date), nowdate()),
+			"items": [{**item, "schedule_date": max(str(plan.posting_date), nowdate())} for item in items],
+		}
+	)
+	# who may plan the cutting may ask the store for its fabric
+	mr.flags.ignore_permissions = True
+	mr.insert()
+	mr.submit()
+	return mr.name
+
+
+def notify_store(plan):
+	"""A notification (the bell) for the users of the store."""
+	from frappe.desk.doctype.notification_log.notification_log import enqueue_create_notification
+
+	users = frappe.get_all(
+		"Has Role",
+		filters={"role": ["in", ("Stock User", "Stock Manager")], "parenttype": "User", "parent": ["not in", ("Administrator", "Guest")]},
+		pluck="parent",
+		distinct=True,
+	)
+	users = frappe.get_all("User", filters={"name": ["in", users or [""]], "enabled": 1}, pluck="name")
+	if users:
+		enqueue_create_notification(
+			users,
+			{
+				"type": "Alert",
+				"document_type": "Material Request",
+				"document_name": plan.material_request,
+				"subject": _("Fabric needed for cutting: {0} ({1} pcs)").format(plan.style, plan.total_qty),
+				"from_user": frappe.session.user,
+			},
+		)
+
+
+# ---- what the window and the form read ----
 
 
 @frappe.whitelist()
-def get_data(plm, cutting_plan=None):
-	"""What the plan shows beside its lays: the sizes to cut, the fabric per piece, and which Cutting
-	Entries of its lays are submitted."""
-	doc = frappe.get_doc("PLM", plm)
-	doc.check_permission("read")
-	entries = frappe.get_all("Cutting Plan Lay", filters={"parent": cutting_plan or "", "cutting_entry": ["is", "set"]}, pluck="cutting_entry")
-	colors = doc.marker_color_map()
-	fabrics = []
-	for m in doc.markers:
-		for color, team in dict.fromkeys((q.color, q.team or "") for q in doc.quantities):
-			fabrics.append(
-				{
-					"fabric": m.fabric,
-					"fabric_name": m.fabric_name or m.fabric,
-					"fabric_color": colors.get((color, team, m.marker)) or colors.get((color, "", m.marker)) or color,
-					"color": color,
-					"team": team,
-					"per_piece": flt(m.consumption),
-					"uom": m.uom,
-				}
-			)
+def get_styles(customer_order):
+	"""The order's styles for the window, each with its PLM when it has one."""
+	order = frappe.get_doc("Customer Order", customer_order)
+	order.check_permission("read")
+	info = {
+		s.name: s
+		for s in frappe.get_all("Style", filters={"name": ["in", [r.style for r in order.styles] or [""]]}, fields=["name", "style_name", "image"])
+	}
 	return {
-		"sizes": plm_sizes(plm),
-		"fabrics": fabrics,
-		"entries": dict(
-			frappe.get_all("Cutting Entry", filters={"name": ["in", entries or [""]]}, fields=["name", "docstatus"], as_list=True)
-		),
+		"po": order.customer_po_number,
+		"customer": order.customer,
+		"styles": [
+			{"style": r.style, "plm": r.plm, "qty": r.total_qty, "style_name": (info.get(r.style) or {}).get("style_name"), "image": (info.get(r.style) or {}).get("image")}
+			for r in order.styles
+		],
 	}
 
 
 @frappe.whitelist()
-def suggest_lays(plm, cutting_type="Lay", max_plies=50, max_pieces=10, drafts=None):
-	"""Lays for what is left to cut. drafts: {"color|team|size" as a JSON list: pieces} already in draft Cutting Entries."""
-	drafts = frappe.parse_json(drafts) if drafts else {}
-	groups = {}
+def get_plan_data(plm, cutting_plan=None):
+	"""Colors and sizes of the PLM with what is left to plan, and the fabric one piece takes."""
+	doc = frappe.get_doc("PLM", plm)
+	doc.check_permission("read")
+	planned = {}
+	open_plans = frappe.get_all("Cutting Plan", filters={"plm": plm, "status": ["!=", "Completed"], "name": ["!=", cutting_plan or ""]}, pluck="name")
+	for r in frappe.get_all("Cutting Plan Item", filters={"parent": ["in", open_plans or [""]]}, fields=["color", "team", "size", "qty"]):
+		key = (r.color, r.team or "", r.size)
+		planned[key] = planned.get(key, 0) + cint(r.qty)
+	rows = []
 	for r in plm_sizes(plm):
-		team = r.team or ""
-		left = cint(r.planned_qty) - cint(r.cut_before) - cint(drafts.get(json.dumps([r.color, team, r.size], separators=(",", ":"), ensure_ascii=False)))
-		if left > 0:
-			groups.setdefault((r.color, team), {})[r.size] = left
-	lays = []
-	for (color, team), left in groups.items():
-		if cutting_type == "Panel":
-			found = [(1, left)]
-		else:
-			found = fit_lays(left, max(cint(max_plies), 1), max(cint(max_pieces), 1))
-		for plies, ratio in found:
-			lays.append({"color": color, "team": team or None, "plies": plies, "ratio": json.dumps(ratio)})
-	return lays
-
-
-def fit_lays(left, max_plies, max_pieces):
-	"""Few lays that cut the pieces exactly. Each time the lay that cuts the most pieces without going over any
-	size is taken; of two that cut the same, the one with fewer garments in its marker."""
-	left = dict(left)
-	lays = []
-	while any(left.values()) and len(lays) < MAX_LAYS:
-		best = None
-		for plies in range(1, min(max_plies, max(left.values())) + 1):
-			ratio, room = {}, max_pieces
-			for size, qty in sorted(left.items(), key=lambda x: -x[1]):
-				n = min(qty // plies, room)
-				if n:
-					ratio[size] = n
-					room -= n
-			pieces = plies * sum(ratio.values())
-			score = (pieces, plies)
-			if ratio and (best is None or score > best[0]):
-				best = (score, plies, ratio)
-		_score, plies, ratio = best
-		for size, n in ratio.items():
-			left[size] -= n * plies
-		# sizes in the order they came
-		lays.append((plies, {size: ratio[size] for size in left if size in ratio}))
-	return lays
-
-
-def guess_type(plm):
-	"""Panel when the fabric is heat transferred (sublimation) before Cutting."""
-	names = [op.operation.lower() for op, stage in zip(plm.operations, plm.sku_stages()) if stage == "fabric"]
-	return "Panel" if any("heat transfer" in n or "sublimation" in n for n in names) else "Lay"
+		cut, in_plans = cint(r.cut_before), planned.get((r.color, r.team or "", r.size), 0)
+		rows.append(
+			{"color": r.color, "team": r.team or "", "size": r.size, "order": cint(r.planned_qty), "cut": cut, "planned": in_plans,
+			"left": max(cint(r.planned_qty) - cut - in_plans, 0)}
+		)
+	fabrics = fabric_per_piece(doc)
+	stock = {}
+	for item in {f["fabric"] for f in fabrics}:
+		stock[item] = stock_of(item)
+	return {"rows": rows, "fabrics": fabrics, "stock": stock}
 
 
 @frappe.whitelist()
-def make_cutting_plan(plm):
-	"""The PLM's Cutting Plan: the one it has, or a new one with lays suggested."""
-	existing = frappe.db.get_value("Cutting Plan", {"plm": plm})
-	if existing:
-		return existing
-	plm = frappe.get_doc("PLM", plm)
-	plm.check_permission("read")
-	doc = frappe.new_doc("Cutting Plan")
-	doc.update({"customer_order": plm.customer_order, "plm": plm.name, "cutting_type": guess_type(plm)})
-	for lay in suggest_lays(plm.name, doc.cutting_type, doc.max_plies, doc.max_pieces):
-		doc.append("lays", lay)
-	return doc.insert().name
+def get_stock(cutting_plan):
+	"""For the form: stock of the plan's fabrics in their store, and how far the store is with the demand."""
+	plan = frappe.get_doc("Cutting Plan", cutting_plan)
+	plan.check_permission("read")
+	style = frappe.db.get_value("Style", plan.style, ["style_name", "image"], as_dict=True) or {}
+	return {
+		"stock": {item: stock_of(item) for item in {f.fabric for f in plan.fabrics}},
+		"demand_status": frappe.db.get_value("Material Request", plan.material_request, "status") if plan.material_request else None,
+		"image": style.get("image"),
+		"style_name": style.get("style_name"),
+	}
+
+
+def stock_of(item):
+	"""In the store it is issued from; None when no store is set up."""
+	try:
+		warehouse = item_warehouse(item)
+	except frappe.ValidationError:
+		frappe.clear_messages()
+		return None
+	return flt(frappe.db.get_value("Bin", {"item_code": item, "warehouse": warehouse}, "actual_qty"))
 
 
 @frappe.whitelist()
-def make_for_order(customer_order):
-	"""A Cutting Plan for every PLM of the order."""
-	plms = frappe.get_all("PLM", filters={"customer_order": customer_order}, pluck="name", order_by="creation asc")
-	if not plms:
-		frappe.throw(_("Make the PLMs first."))
-	return [make_cutting_plan(plm) for plm in plms]
+def save_plan(plm, items, cutting_plan=None):
+	"""Saves the window's quantities as a Cutting Plan and sends the store its demand."""
+	if cutting_plan:
+		doc = frappe.get_doc("Cutting Plan", cutting_plan)
+		doc.check_permission("write")
+	else:
+		doc = frappe.new_doc("Cutting Plan")
+		doc.plm = plm
+		doc.customer_order = frappe.db.get_value("PLM", plm, "customer_order")
+	doc.set("items", [])
+	for row in frappe.parse_json(items):
+		if cint(row.get("qty")) > 0:
+			doc.append("items", {"color": row["color"], "team": row.get("team") or None, "size": row["size"], "qty": cint(row["qty"])})
+	if cutting_plan:
+		if doc.cutting_entry:
+			frappe.throw(_("{0} is made from this plan already. Change the pieces there.").format(doc.cutting_entry))
+		doc.withdraw_demand()
+		doc.save()
+	else:
+		doc.insert()
+	problem = doc.send_demand()
+	return {"name": doc.name, "material_request": doc.material_request, "problem": problem}
 
 
 def update_from_entry(entry, unlink=False):
-	"""Called by the Cutting Entry: when it is cancelled or deleted its lays are free again."""
-	if unlink:
-		for name in frappe.get_all("Cutting Plan Lay", filters={"cutting_entry": entry.name}, pluck="name"):
-			frappe.db.set_value("Cutting Plan Lay", name, "cutting_entry", None)
-	name = frappe.db.get_value("Cutting Plan", {"plm": entry.plm})
-	if name:
+	"""Called by the Cutting Entry: submitting it completes its plan; cancelling or deleting it frees the plan."""
+	for name in frappe.get_all("Cutting Plan", filters={"cutting_entry": entry.name}, pluck="name"):
 		plan = frappe.get_doc("Cutting Plan", name)
+		if unlink:
+			plan.cutting_entry = None
 		plan.set_status()
-		plan.db_set({"status": plan.status, "planned_qty": plan.planned_qty, "cut_qty": plan.cut_qty})
+		plan.db_set({"cutting_entry": plan.cutting_entry, "status": plan.status})
