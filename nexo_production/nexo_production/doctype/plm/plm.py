@@ -741,6 +741,8 @@ class PLM(Document):
 	def check_ready_for_skus(self):
 		if self.is_new():
 			frappe.throw(_("Save the PLM before creating SKUs."))
+		if not self.parts:
+			frappe.throw(_("Add Parts before creating SKUs."))
 		if not self.operations:
 			frappe.throw(_("Add operations in the Operations tab before creating SKUs."))
 		missing = [m.marker for m in self.markers if flt(m.consumption) <= 0]
