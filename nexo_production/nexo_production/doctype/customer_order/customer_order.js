@@ -230,54 +230,86 @@ function bind_production(frm, $wrapper) {
 }
 
 // Add Items: pick a style, its colors, teams and sizes, and enter all the quantities in one grid.
-// Each quantity becomes a Style Detail row; rows already in the order show up filled in and are updated.
+// Each quantity becomes a Style Detail row. Edit in the size table opens the same window for a style of the order.
+function can_edit_items(frm) {
+	return !["Shipped", "Cancelled"].includes(frm.doc.status) && frm.has_perm("write");
+}
+
 function add_items_button(frm) {
-	if (["Shipped", "Cancelled"].includes(frm.doc.status) || !frm.has_perm("write")) return;
+	if (!can_edit_items(frm)) return;
 	const label = __("Add Items");
 	frm.add_custom_button(label, () => open_add_items(frm));
 	if (!(frm.doc.items || []).some((r) => r.style)) frm.change_custom_button_type(label, null, "primary");
 	frm.get_field("items").grid.add_custom_button(label, () => open_add_items(frm));
 }
 
-function open_add_items(frm) {
+function open_add_items(frm, style) {
 	frappe.db
 		.get_list("Size", { filters: { disabled: 0 }, fields: ["name"], order_by: "sort_order asc, name asc", limit: 0 })
-		.then((sizes) => new AddItemsDialog(frm, sizes.map((s) => s.name)));
+		.then((sizes) => new AddItemsDialog(frm, sizes.map((s) => s.name), style));
+}
+
+function remove_style(frm, style, done) {
+	const rows = (frm.doc.items || []).filter((r) => r.style === style);
+	frappe.confirm(__("Remove style {0} and its {1} rows from this order?", [frappe.utils.escape_html(style), rows.length]), () => {
+		rows.forEach((r) => frappe.model.clear_doc(r.doctype, r.name));
+		items_changed(frm, 0, 0, rows.length);
+		if (done) done();
+	});
+}
+
+// After the window changed Style Detail: a confirmed order goes into Revise Order.
+function items_changed(frm, added, updated, removed) {
+	const revise = ["Confirmed", "In Production"].includes(frm.doc.status);
+	frm.dirty();
+	if (revise && !frm.revising) {
+		frm.revising = true;
+		frm.refresh();
+	}
+	frm.refresh_field("items");
+	update_total(frm);
+	show_size_detail(frm, true);
+	let message = __("{0} rows added, {1} updated, {2} removed.", [added, updated, removed]);
+	if (revise) message += " " + __("Enter the Revision Reason and save.");
+	frappe.show_alert({ message, indicator: "green" });
 }
 
 class AddItemsDialog {
-	constructor(frm, all_sizes) {
+	constructor(frm, all_sizes, edit_style) {
 		this.frm = frm;
 		this.docname = frm.doc.name;
+		this.edit_style = edit_style || "";
 		// a size switched off later can still be in this order
 		const used = (frm.doc.items || []).map((r) => r.size).filter(Boolean);
 		this.all_sizes = [...new Set([...all_sizes, ...used])];
-		this.colors = [];
-		this.teams = [];
 		this.sizes = new Set();
-		this.typed = {};
+		this.teams = [];
+		// one line per color, colorway and team; qty by size, and the order's own rows by size
+		this.lines = [];
 		this.make();
 	}
 
 	make() {
+		const edit = this.edit_style;
+		// with a PLM made for it, the style stays; its colors, sizes and quantities can change
+		const has_plm = (this.frm.doc.styles || []).some((r) => r.style === edit && r.plm);
 		this.dialog = new frappe.ui.Dialog({
-			title: __("Add Items"),
+			title: edit ? __("Edit Style {0}", [edit]) : __("Add Items"),
 			size: "extra-large",
 			static: true,
 			no_submit_on_enter: true,
 			fields: [
 				{
 					fieldname: "style", fieldtype: "Link", label: __("Style"), options: "Style", reqd: 1,
+					read_only: edit && has_plm ? 1 : 0,
 					get_query: () => ({ filters: { disabled: 0 } }),
 					onchange: () => this.style_changed(),
 				},
-				{ fieldtype: "Column Break" },
-				{ fieldname: "colorway", fieldtype: "Data", label: __("Colorway"), onchange: () => this.colorway_changed() },
 				{ fieldtype: "Section Break" },
 				{
 					fieldname: "color", fieldtype: "Link", label: __("Color"), options: "Color",
 					description: __("Select one or more colors"),
-					onchange: () => this.pick("color", this.colors),
+					onchange: () => this.pick("color", (v) => this.add_color(v)),
 				},
 				{ fieldname: "color_list", fieldtype: "HTML" },
 				{ fieldtype: "Column Break" },
@@ -285,7 +317,7 @@ class AddItemsDialog {
 					fieldname: "team", fieldtype: "Link", label: __("Team"), options: "Team",
 					description: __("Optional"),
 					get_query: () => ({ filters: { disabled: 0 } }),
-					onchange: () => this.pick("team", this.teams),
+					onchange: () => this.pick("team", (v) => this.add_team(v)),
 				},
 				{ fieldname: "team_list", fieldtype: "HTML" },
 				{ fieldtype: "Section Break", label: __("Size") },
@@ -293,15 +325,18 @@ class AddItemsDialog {
 				{ fieldtype: "Section Break", label: __("Qty") },
 				{ fieldname: "qty_grid", fieldtype: "HTML" },
 			],
-			primary_action_label: __("Add to Order"),
-			primary_action: () => this.apply() && this.dialog.hide(),
-			secondary_action_label: __("Add and Next Style"),
-			secondary_action: () => this.apply() && this.next_style(),
+			primary_action_label: edit ? __("Update") : __("Add to Order"),
+			primary_action: () => this.apply(() => this.dialog.hide()),
+			secondary_action_label: edit ? __("Remove Style") : __("Add and Next Style"),
+			secondary_action: () =>
+				edit
+					? remove_style(this.frm, edit, () => this.dialog.hide())
+					: this.apply(() => this.next_style()),
 		});
 		this.dialog.$wrapper.addClass("add-items-dialog").on("hidden.bs.modal", () => this.dialog.$wrapper.remove());
 		$(`<style>
 			.add-items-dialog .ai-chip { display: inline-flex; align-items: center; gap: 6px; margin: 0 6px 6px 0; padding: 2px 4px 2px 10px; border: 1px solid var(--border-color); border-radius: 12px; background: var(--subtle-fg); font-size: 13px; }
-			.add-items-dialog .ai-chip button { border: 0; background: none; padding: 0 4px; line-height: 1; color: var(--text-muted); }
+			.add-items-dialog .ai-chip button, .add-items-dialog .ai-act button { border: 0; background: none; padding: 0 4px; line-height: 1; color: var(--text-muted); }
 			.add-items-dialog .ai-sizes { display: grid; grid-template-columns: repeat(auto-fill, minmax(90px, 1fr)); gap: 4px 12px; max-height: 190px; overflow-y: auto; }
 			.add-items-dialog .ai-sizes label { display: flex; align-items: center; margin: 0; padding: 3px 0; cursor: pointer; }
 			.add-items-dialog .ai-links { margin-bottom: 8px; font-size: 12px; }
@@ -310,81 +345,140 @@ class AddItemsDialog {
 			.add-items-dialog .ai-grid { border-collapse: collapse; }
 			.add-items-dialog .ai-grid th, .add-items-dialog .ai-grid td { border: 1px solid var(--border-color); padding: 4px 6px; text-align: right; white-space: nowrap; font-size: 13px; }
 			.add-items-dialog .ai-grid th { background: var(--subtle-fg); font-weight: 500; }
-			.add-items-dialog .ai-grid .ai-name { position: sticky; left: 0; text-align: left; min-width: 150px; background: var(--fg-color); z-index: 1; }
+			.add-items-dialog .ai-grid .ai-name { position: sticky; left: 0; text-align: left; min-width: 130px; background: var(--fg-color); z-index: 1; }
+			.add-items-dialog .ai-grid .ai-left { text-align: left; }
 			.add-items-dialog .ai-grid td.ai-cell { padding: 0; }
 			.add-items-dialog .ai-grid input { width: 64px; height: 32px; border: 0; padding: 0 6px; text-align: right; background: transparent; color: var(--text-color); }
+			.add-items-dialog .ai-grid input.ai-colorway { width: 170px; text-align: left; }
 			.add-items-dialog .ai-grid input:focus { outline: 2px solid var(--primary); outline-offset: -2px; }
 			.add-items-dialog .ai-grid .ai-total { font-weight: 600; }
 		</style>`).appendTo(this.dialog.$body);
 		this.bind();
-		this.draw();
 		// a click outside doesn't close the window and lose the entry; the close button does
 		this.dialog.get_close_btn().show();
 		this.dialog.show();
+		if (edit) {
+			this.last_style = edit;
+			this.load_rows(edit);
+			this.dialog.set_value("style", edit).then(() => this.draw());
+		}
+		this.draw();
 	}
 
 	get style() {
 		return this.dialog.get_value("style") || "";
 	}
 
-	get colorway() {
-		return (this.dialog.get_value("colorway") || "").trim();
-	}
-
 	wrapper(fieldname) {
 		return this.dialog.get_field(fieldname).$wrapper;
 	}
 
-	// rows of this style and colorway already in the order
-	order_rows() {
-		return (this.frm.doc.items || []).filter(
-			(r) => this.style && r.style === this.style && (r.colorway || "").trim() === this.colorway
-		);
+	style_rows(style) {
+		return (this.frm.doc.items || []).filter((r) => style && r.style === style);
+	}
+
+	unique(field) {
+		return [...new Set(this.lines.map((l) => l[field]).filter(Boolean))];
 	}
 
 	style_changed() {
-		if (this.style === this.last_style) return;
-		this.last_style = this.style;
-		this.typed = {};
-		this.load_rows(true);
-	}
-
-	colorway_changed() {
-		if (this.colorway === this.last_colorway) return;
-		this.last_colorway = this.colorway;
-		this.load_rows();
-	}
-
-	// Show what the order already has. For a new style the selection made for the last one is kept.
-	load_rows(replace) {
-		const rows = this.order_rows();
-		if (rows.length) {
-			const values = (field, selected) => [
-				...new Set([...(replace ? [] : selected), ...rows.map((r) => r[field]).filter(Boolean)]),
-			];
-			this.colors = values("color", this.colors);
-			this.teams = values("team", this.teams);
-			this.sizes = new Set(values("size", [...this.sizes]));
+		const style = this.style;
+		if (style === this.last_style) return;
+		if (this.edit_style) {
+			// another style for the same lines
+			if (style && style !== this.edit_style && this.style_rows(style).length) {
+				frappe.msgprint(__("Style {0} is already in this order.", [frappe.utils.escape_html(style)]));
+				this.last_style = this.edit_style;
+				this.dialog.set_value("style", this.edit_style).then(() => this.draw());
+			} else {
+				this.last_style = style;
+			}
+		} else {
+			this.last_style = style;
+			if (this.style_rows(style).length) {
+				this.load_rows(style);
+			} else {
+				// a new style keeps the selection; quantities that came from another style are left out
+				this.lines.forEach((l) => {
+					if (Object.keys(l.rows).length) Object.assign(l, { qty: {}, rows: {} });
+				});
+			}
 		}
 		this.draw();
 	}
 
-	// the picked color or team moves from the field to the list below it
-	pick(fieldname, list) {
+	// What the order already has of this style.
+	load_rows(style) {
+		this.lines = [];
+		this.sizes = new Set();
+		this.style_rows(style).forEach((r) => {
+			const colorway = (r.colorway || "").trim();
+			const team = r.team || "";
+			const same = (l) => l.color === r.color && l.colorway === colorway && l.team === team && !l.rows[r.size];
+			const line = this.lines.find(same) || this.add_line(r.color, team, colorway);
+			line.rows[r.size] = r;
+			line.qty[r.size] = cint(r.qty);
+			if (r.size) this.sizes.add(r.size);
+		});
+		this.teams = this.unique("team");
+	}
+
+	// the picked color or team moves from the field into the lines
+	pick(fieldname, add) {
 		const value = this.dialog.get_value(fieldname);
 		if (!value) return;
-		if (!list.includes(value)) list.push(value);
+		add(value);
 		this.dialog.set_value(fieldname, "");
 		this.draw();
+	}
+
+	// a new line goes below the other lines of its color
+	add_line(color, team, colorway, after) {
+		const line = { color, team: team || "", colorway: colorway || "", qty: {}, rows: {} };
+		let at = after ? this.lines.indexOf(after) : this.lines.map((l) => l.color).lastIndexOf(color);
+		if (at < 0) at = this.lines.length - 1;
+		this.lines.splice(at + 1, 0, line);
+		return line;
+	}
+
+	add_color(color) {
+		(this.teams.length ? this.teams : [""]).forEach((team) => {
+			if (!this.lines.some((l) => l.color === color && l.team === team)) this.add_line(color, team);
+		});
+	}
+
+	add_team(team) {
+		if (!this.teams.includes(team)) this.teams.push(team);
+		this.unique("color").forEach((color) => {
+			const lines = this.lines.filter((l) => l.color === color);
+			if (lines.some((l) => l.team === team)) return;
+			const empty = lines.find((l) => !l.team && !this.has_qty(l));
+			if (empty) empty.team = team;
+			else this.add_line(color, team);
+		});
+	}
+
+	remove_team(team) {
+		const colors = this.unique("color");
+		this.teams = this.teams.filter((t) => t !== team);
+		this.lines = this.lines.filter((l) => l.team !== team);
+		// without its last team a color stays, with no team
+		colors.forEach((color) => {
+			if (!this.lines.some((l) => l.color === color)) this.add_line(color);
+		});
+	}
+
+	has_qty(line) {
+		return Object.values(line.qty).some((q) => cint(q));
 	}
 
 	draw() {
 		const esc = frappe.utils.escape_html;
 		const chips = (field, list) =>
 			this.wrapper(`${field}_list`).html(
-				list.map((v, i) => `<span class="ai-chip">${esc(v)}<button type="button" data-field="${field}" data-i="${i}" title="${__("Remove")}">&times;</button></span>`).join("")
+				list.map((v) => `<span class="ai-chip">${esc(v)}<button type="button" data-field="${field}" data-value="${encodeURIComponent(v)}" title="${__("Remove")}">&times;</button></span>`).join("")
 			);
-		chips("color", this.colors);
+		chips("color", this.unique("color"));
 		chips("team", this.teams);
 		this.wrapper("size_list").html(
 			`<div class="ai-links"><a data-sizes="all">${__("Select All")}</a><a data-sizes="none">${__("Clear")}</a></div>
@@ -398,63 +492,46 @@ class AddItemsDialog {
 	draw_grid() {
 		const esc = frappe.utils.escape_html;
 		const $grid = this.wrapper("qty_grid");
+		const lines = this.lines;
 		this.grid_sizes = this.all_sizes.filter((s) => this.sizes.has(s));
-		this.existing = {};
-		const no_team = new Set();
-		this.order_rows().forEach((r) => {
-			this.existing[this.key(r.color, r.team, r.size)] = r;
-			if (!r.team) no_team.add(r.color);
-		});
-		this.grid_rows = [];
-		this.colors.forEach((color) => {
-			if (!this.teams.length || no_team.has(color)) this.grid_rows.push({ color, team: "" });
-			this.teams.forEach((team) => this.grid_rows.push({ color, team }));
-		});
-		if (!this.style || !this.grid_rows.length || !this.grid_sizes.length) {
-			this.grid_rows = [];
+		if (!this.style || !lines.length || !this.grid_sizes.length) {
 			$grid.html(`<div class="text-muted">${__("Select Style, Color and Size to enter the quantities.")}</div>`);
 			return;
 		}
+		const label = (l, s) => esc([l.color, l.team, s].filter(Boolean).join(" "));
 		$grid.html(`
-			${this.grid_rows.length > 1 ? `<div class="ai-links"><a class="ai-copy">${__("Copy first row to all rows")}</a></div>` : ""}
+			${lines.length > 1 ? `<div class="ai-links"><a class="ai-copy">${__("Copy first row to all rows")}</a></div>` : ""}
 			<div class="ai-scroll"><table class="ai-grid">
-				<thead><tr><th class="ai-name">${__("Color")}${this.teams.length ? " / " + __("Team") : ""}</th>
-					${this.grid_sizes.map((s) => `<th>${esc(s)}</th>`).join("")}<th>${__("Total")}</th></tr></thead>
-				<tbody>${this.grid_rows
-					.map((r, y) => `<tr><td class="ai-name">${esc([r.color, r.team].filter(Boolean).join(" / "))}</td>
+				<thead><tr><th class="ai-name">${__("Color")}</th><th class="ai-left">${__("Colorway")}</th><th class="ai-left">${__("Team")}</th>
+					${this.grid_sizes.map((s) => `<th>${esc(s)}</th>`).join("")}<th>${__("Total")}</th><th></th></tr></thead>
+				<tbody>${lines
+					.map((l, y) => `<tr><td class="ai-name">${esc(l.color)}</td>
+						<td class="ai-cell"><input class="ai-colorway" type="text" autocomplete="off" maxlength="140" data-y="${y}" value="${esc(l.colorway)}" aria-label="${label(l, __("Colorway"))}"></td>
+						<td class="ai-left">${esc(l.team)}</td>
 						${this.grid_sizes
-							.map((s, x) => `<td class="ai-cell"><input type="text" inputmode="numeric" autocomplete="off" data-y="${y}" data-x="${x}" value="${this.qty(y, x) || ""}" aria-label="${esc([r.color, r.team, s].filter(Boolean).join(" "))}"></td>`)
-							.join("")}<td class="ai-total" data-row-total="${y}"></td></tr>`)
+							.map((s, x) => `<td class="ai-cell"><input class="ai-qty" type="text" inputmode="numeric" autocomplete="off" data-y="${y}" data-x="${x}" value="${this.qty(y, x) || ""}" aria-label="${label(l, s)}"></td>`)
+							.join("")}<td class="ai-total" data-row-total="${y}"></td>
+						<td class="ai-act"><button type="button" class="ai-add-line" data-y="${y}" title="${__("Add another colorway")}">+</button><button type="button" class="ai-remove-line" data-y="${y}" title="${__("Remove")}">&times;</button></td></tr>`)
 					.join("")}</tbody>
-				<tfoot><tr><td class="ai-name ai-total">${__("Total")}</td>
-					${this.grid_sizes.map((s, x) => `<td class="ai-total" data-col-total="${x}"></td>`).join("")}<td class="ai-total" data-grand-total></td></tr></tfoot>
+				<tfoot><tr><td class="ai-name ai-total">${__("Total")}</td><td></td><td></td>
+					${this.grid_sizes.map((s, x) => `<td class="ai-total" data-col-total="${x}"></td>`).join("")}<td class="ai-total" data-grand-total></td><td></td></tr></tfoot>
 			</table></div>
-			<div class="text-muted small" style="margin-top:8px">${__("Quantities can be pasted from Excel. Clear a quantity to remove its row from the order.")}</div>`);
+			<div class="text-muted small" style="margin-top:8px">${__("Quantities can be pasted from Excel. A color, team or size taken out here is removed from this style in the order.")}</div>`);
 		this.show_totals();
 	}
 
-	key(color, team, size) {
-		return JSON.stringify([color, team || "", size]);
-	}
-
-	cell_key(y, x) {
-		const r = this.grid_rows[y];
-		return this.key(r.color, r.team, this.grid_sizes[x]);
-	}
-
 	qty(y, x) {
-		const key = this.cell_key(y, x);
-		return cint(key in this.typed ? this.typed[key] : this.existing[key] && this.existing[key].qty);
+		return cint(this.lines[y].qty[this.grid_sizes[x]]);
 	}
 
 	input(y, x) {
-		return this.wrapper("qty_grid").find(`input[data-y="${y}"][data-x="${x}"]`);
+		return this.wrapper("qty_grid").find(`.ai-qty[data-y="${y}"][data-x="${x}"]`);
 	}
 
 	set_qty(y, x, value) {
-		if (!this.grid_rows[y] || x >= this.grid_sizes.length) return;
+		if (!this.lines[y] || x >= this.grid_sizes.length) return;
 		const qty = this.clean(value);
-		this.typed[this.cell_key(y, x)] = qty;
+		this.lines[y].qty[this.grid_sizes[x]] = qty;
 		this.input(y, x).val(qty);
 	}
 
@@ -468,7 +545,7 @@ class AddItemsDialog {
 		const $grid = this.wrapper("qty_grid");
 		const cols = this.grid_sizes.map(() => 0);
 		let grand = 0;
-		this.grid_rows.forEach((r, y) => {
+		this.lines.forEach((l, y) => {
 			let total = 0;
 			this.grid_sizes.forEach((s, x) => {
 				const qty = this.qty(y, x);
@@ -486,9 +563,24 @@ class AddItemsDialog {
 		const $body = this.dialog.$body;
 		const cell = (el) => [cint($(el).attr("data-y")), cint($(el).attr("data-x"))];
 		$body.on("click", ".ai-chip button", (e) => {
-			const list = $(e.currentTarget).attr("data-field") === "color" ? this.colors : this.teams;
-			list.splice(cint($(e.currentTarget).attr("data-i")), 1);
+			const value = decodeURIComponent($(e.currentTarget).attr("data-value"));
+			if ($(e.currentTarget).attr("data-field") === "color") this.lines = this.lines.filter((l) => l.color !== value);
+			else this.remove_team(value);
 			this.draw();
+		});
+		$body.on("click", ".ai-remove-line", (e) => {
+			this.lines.splice(cell(e.currentTarget)[0], 1);
+			this.teams = this.teams.filter((t) => this.lines.some((l) => l.team === t));
+			this.draw();
+		});
+		$body.on("click", ".ai-add-line", (e) => {
+			const line = this.lines[cell(e.currentTarget)[0]];
+			const added = this.add_line(line.color, line.team, "", line);
+			this.draw();
+			this.wrapper("qty_grid").find(`.ai-colorway[data-y="${this.lines.indexOf(added)}"]`).trigger("focus");
+		});
+		$body.on("input", ".ai-colorway", (e) => {
+			this.lines[cell(e.currentTarget)[0]].colorway = e.currentTarget.value;
 		});
 		$body.on("change", ".ai-sizes input", (e) => {
 			const size = this.all_sizes[cint($(e.currentTarget).attr("data-i"))];
@@ -500,20 +592,20 @@ class AddItemsDialog {
 			this.draw();
 		});
 		$body.on("click", ".ai-copy", () => {
-			for (let y = 1; y < this.grid_rows.length; y++) {
+			for (let y = 1; y < this.lines.length; y++) {
 				this.grid_sizes.forEach((s, x) => this.set_qty(y, x, this.qty(0, x)));
 			}
 			this.show_totals();
 		});
-		$body.on("input", ".ai-grid input", (e) => {
+		$body.on("input", ".ai-qty", (e) => {
 			const [y, x] = cell(e.currentTarget);
 			const digits = e.currentTarget.value.replace(/\D/g, "");
 			if (digits !== e.currentTarget.value) e.currentTarget.value = digits;
-			this.typed[this.cell_key(y, x)] = digits;
+			this.lines[y].qty[this.grid_sizes[x]] = digits;
 			this.show_totals();
 		});
-		$body.on("focus", ".ai-grid input", (e) => e.currentTarget.select());
-		$body.on("keydown", ".ai-grid input", (e) => {
+		$body.on("focus", ".ai-qty", (e) => e.currentTarget.select());
+		$body.on("keydown", ".ai-qty", (e) => {
 			const step = { Enter: 1, ArrowDown: 1, ArrowUp: -1 }[e.key];
 			const side = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
 			if (!step && !side) return;
@@ -528,10 +620,10 @@ class AddItemsDialog {
 				return;
 			}
 			// Enter on the last row goes to the top of the next size
-			const last = e.key === "Enter" && y === this.grid_rows.length - 1;
+			const last = e.key === "Enter" && y === this.lines.length - 1;
 			(last ? this.input(0, x + 1) : this.input(y + step, x)).trigger("focus");
 		});
-		$body.on("paste", ".ai-grid input", (e) => {
+		$body.on("paste", ".ai-qty", (e) => {
 			e.preventDefault();
 			const [y, x] = cell(e.currentTarget);
 			const text = e.originalEvent.clipboardData.getData("text").replace(/\r/g, "").replace(/\n+$/, "");
@@ -542,60 +634,67 @@ class AddItemsDialog {
 		});
 	}
 
-	// Write the grid into Style Detail. Only rows shown in the grid are touched.
-	apply() {
+	// Bring the style's rows in Style Detail in line with the grid.
+	apply(done) {
 		const frm = this.frm;
+		const style = this.style;
 		if (frm.doc.name !== this.docname) {
 			frappe.msgprint(__("Another Customer Order is open now. Close this window and click Add Items again."));
-			return false;
+			return;
 		}
-		if (!this.grid_rows.length) {
-			frappe.msgprint(__("Select Style, Color and Size, and enter the quantities."));
-			return false;
+		if (!style) {
+			frappe.msgprint(__("Select the Style."));
+			return;
 		}
-		const add = [], update = [], remove = [];
-		this.grid_rows.forEach((r, y) =>
-			this.grid_sizes.forEach((size, x) => {
-				const qty = this.qty(y, x);
-				const row = this.existing[this.cell_key(y, x)];
-				if (row && !qty) remove.push(row);
-				else if (row && qty !== row.qty) update.push([row, qty]);
-				else if (!row && qty) add.push({ style: this.style, colorway: this.colorway, team: r.team, color: r.color, size, qty });
-			})
-		);
-		if (!add.length && !update.length && !remove.length) {
-			if (Object.keys(this.existing).length) return true;
-			frappe.msgprint(__("Enter at least one quantity."));
-			return false;
+		const old_rows = this.style_rows(this.edit_style || style);
+		const add = [], update = [], keep = new Set(), seen = {};
+		for (const l of this.lines) {
+			const sizes = (this.grid_sizes || []).filter((s) => cint(l.qty[s]));
+			if (!sizes.length) continue;
+			const colorway = l.colorway.trim();
+			const key = JSON.stringify([l.color, colorway, l.team]);
+			if (seen[key]) {
+				frappe.msgprint(__("{0} is in the grid twice. Enter a different Colorway or remove one line.", [
+					frappe.utils.escape_html([l.color, colorway, l.team].filter(Boolean).join(" / ")),
+				]));
+				return;
+			}
+			seen[key] = 1;
+			sizes.forEach((size) => {
+				const values = { style, colorway, team: l.team, color: l.color, size, qty: cint(l.qty[size]) };
+				const row = l.rows[size];
+				if (!row || !old_rows.includes(row)) return add.push(values);
+				keep.add(row);
+				if (Object.keys(values).some((f) => (row[f] || "") !== (values[f] || ""))) update.push([row, values]);
+			});
 		}
-
-		const revise = ["Confirmed", "In Production"].includes(frm.doc.status);
-		// the empty first row of a new order
-		const blank = (frm.doc.items || []).filter((r) => !r.style && !r.color && !r.size && !r.qty);
-		[...blank, ...remove].forEach((r) => frappe.model.clear_doc(r.doctype, r.name));
-		update.forEach(([row, qty]) => (row.qty = qty));
-		add.forEach((values) => frm.add_child("items", values));
-		frm.dirty();
-		if (revise && !frm.revising) {
-			frm.revising = true;
-			frm.refresh();
+		if (!add.length && !keep.size) {
+			if (old_rows.length) remove_style(frm, this.edit_style || style, done);
+			else frappe.msgprint(__("Select Color and Size, and enter at least one quantity."));
+			return;
 		}
-		frm.refresh_field("items");
-		update_total(frm);
-		show_size_detail(frm, true);
-		let message = __("{0} rows added, {1} updated, {2} removed.", [add.length, update.length, remove.length]);
-		if (revise) message += " " + __("Enter the Revision Reason and save.");
-		frappe.show_alert({ message, indicator: "green" });
-		return true;
+		const remove = old_rows.filter((r) => !keep.has(r));
+		if (add.length || update.length || remove.length) {
+			// the empty first row of a new order
+			const blank = (frm.doc.items || []).filter((r) => !r.style && !r.color && !r.size && !r.qty);
+			[...blank, ...remove].forEach((r) => frappe.model.clear_doc(r.doctype, r.name));
+			update.forEach(([row, values]) => Object.assign(row, values));
+			add.forEach((values) => frm.add_child("items", values));
+			items_changed(frm, add.length, update.length, remove.length);
+		}
+		done();
 	}
 
 	// Sizes, colors and teams stay selected for the next style.
 	next_style() {
-		this.typed = {};
+		this.lines.forEach((l) => Object.assign(l, { qty: {}, rows: {}, colorway: "" }));
+		const seen = new Set();
+		this.lines = this.lines.filter((l) => {
+			const key = JSON.stringify([l.color, l.team]);
+			return !seen.has(key) && seen.add(key);
+		});
 		this.last_style = "";
-		this.last_colorway = "";
-		this.dialog.set_values({ style: "", colorway: "" });
-		this.draw();
+		this.dialog.set_value("style", "").then(() => this.draw());
 		this.dialog.get_field("style").$input.trigger("focus");
 	}
 }
@@ -617,10 +716,14 @@ function show_size_detail(frm, set_rows) {
 			frm.rows_open = { doc: frm.doc.name, open: field.$wrapper.css("display") === "none" };
 			open_rows(frm);
 		});
+		$detail.on("click", "button[data-style]", (e) => {
+			const style = decodeURIComponent($(e.currentTarget).attr("data-style"));
+			$(e.currentTarget).attr("data-action") === "edit" ? open_add_items(frm, style) : remove_style(frm, style);
+		});
 	}
 	const rows = (frm.doc.items || []).filter((r) => r.style && r.color && r.size && r.qty > 0);
 	$detail.toggle(rows.length > 0);
-	$detail.find(".co-matrix").html(rows.length ? size_detail_html(rows, frm.size_order || {}) : "");
+	$detail.find(".co-matrix").html(rows.length ? size_detail_html(rows, frm.size_order || {}, can_edit_items(frm)) : "");
 	if (set_rows || !rows.length) open_rows(frm);
 
 	if (!frm.size_order) {
@@ -643,7 +746,7 @@ function open_rows(frm) {
 		.html(`${__("Rows")} (${items.length}) ${frappe.utils.icon(open ? "up-line" : "down", "sm")}`);
 }
 
-function size_detail_html(rows, size_order) {
+function size_detail_html(rows, size_order, can_edit) {
 	const esc = (v) => frappe.utils.escape_html(v || "");
 	// sizes with the same Sort Order stay in the order of the rows
 	const sizes = [...new Set(rows.map((r) => r.size))].sort((a, b) => (size_order[a] || 0) - (size_order[b] || 0));
@@ -658,6 +761,14 @@ function size_detail_html(rows, size_order) {
 			})
 			.join("");
 
+	const buttons = (style) =>
+		can_edit
+			? `<div style="margin-top:6px;white-space:nowrap">
+				<button type="button" class="btn btn-default btn-xs" data-action="edit" data-style="${encodeURIComponent(style)}">${frappe.utils.icon("edit", "xs")} ${__("Edit")}</button>
+				<button type="button" class="btn btn-default btn-xs" data-action="remove" data-style="${encodeURIComponent(style)}" title="${__("Remove")}">${frappe.utils.icon("delete", "xs")}</button>
+			</div>`
+			: "";
+
 	const body = styles
 		.map((style) => {
 			const in_style = rows.filter((r) => r.style === style);
@@ -670,7 +781,7 @@ function size_detail_html(rows, size_order) {
 			const html = keys
 				.map((key, i) => {
 					const [color, colorway, team] = JSON.parse(key);
-					return `<tr>${i ? "" : `<td rowspan="${keys.length}"><b>${esc(style)}</b></td>`}
+					return `<tr>${i ? "" : `<td rowspan="${keys.length}"><b>${esc(style)}</b>${buttons(style)}</td>`}
 						<td><b>${esc(color)}</b></td><td>${esc(colorway)}</td><td>${esc(team)}</td>${cells(lines[key])}</tr>`;
 				})
 				.join("");
