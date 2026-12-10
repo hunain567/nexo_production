@@ -1,0 +1,58 @@
+{
+ "doctype": "DocType",
+ "name": "Cutting Plan Fabric",
+ "module": "Nexo Production",
+ "custom": 0,
+ "engine": "InnoDB",
+ "creation": "2026-12-10 14:50:00",
+ "modified": "2026-12-10 17:00:00",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "fields": [
+  {
+   "fieldname": "fabric",
+   "fieldtype": "Link",
+   "label": "Fabric",
+   "options": "Item",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "fabric_name",
+   "fieldtype": "Data",
+   "label": "Fabric Name"
+  },
+  {
+   "fieldname": "fabric_color",
+   "fieldtype": "Link",
+   "label": "Fabric Color",
+   "options": "Color",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "required_qty",
+   "fieldtype": "Float",
+   "label": "Required Qty",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "uom",
+   "fieldtype": "Link",
+   "label": "UOM",
+   "options": "UOM",
+   "in_list_view": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "permissions": [],
+ "istable": 1,
+ "editable_grid": 1,
+ "field_order": [
+  "fabric",
+  "fabric_name",
+  "fabric_color",
+  "required_qty",
+  "uom"
+ ]
+}

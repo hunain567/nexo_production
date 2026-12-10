@@ -53,7 +53,7 @@ frappe.ui.form.on("Customer Order", {
 			}
 		}
 		if (open && !frm.is_dirty() && (frm.doc.styles || []).some((r) => r.plm) && frappe.model.can_create("Cutting Plan")) {
-			frm.add_custom_button(__("Cutting Plan"), () => open_cutting_plans(frm), __("Create"));
+			frm.add_custom_button(__("Cutting Plan"), () => void new nexo_production.CuttingPlanDialog({ customer_order: frm.doc.name }), __("Create"));
 		}
 		const pending = (frm.doc.styles || []).filter((r) => !r.plm).map((r) => r.style);
 		if (frm.is_dirty() || !open || !pending.length) return;
@@ -98,20 +98,6 @@ function create_plms(frm) {
 		});
 		frm.reload_doc();
 	});
-}
-
-// The Cutting Plan of every PLM; one that is not there yet is made with its lays suggested.
-function open_cutting_plans(frm) {
-	frappe
-		.call({
-			method: "nexo_production.nexo_production.doctype.cutting_plan.cutting_plan.make_for_order",
-			args: { customer_order: frm.doc.name },
-			freeze: true,
-		})
-		.then((r) => {
-			if (r.message.length === 1) frappe.set_route("Form", "Cutting Plan", r.message[0]);
-			else frappe.set_route("List", "Cutting Plan", { customer_order: frm.doc.name });
-		});
 }
 
 function update_total(frm) {

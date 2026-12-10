@@ -26,4 +26,10 @@ doc_events = {
 	},
 }
 
-doctype_js = {"Production Plan": "public/js/production_plan.js", "Sales Order": "public/js/sales_order.js"}
+doctype_js = {
+	"Production Plan": "public/js/production_plan.js",
+	"Sales Order": "public/js/sales_order.js",
+	"Customer Order": "public/js/cutting_plan_dialog.js",
+	"PLM": "public/js/cutting_plan_dialog.js",
+	"Cutting Plan": "public/js/cutting_plan_dialog.js",
+}
