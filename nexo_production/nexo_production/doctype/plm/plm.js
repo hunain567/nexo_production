@@ -37,6 +37,15 @@ frappe.ui.form.on("PLM", {
 					run_plm_job(frm, "create_boms")
 				);
 			}
+			frm.add_custom_button(__("Cutting Plan"), () => {
+				frappe
+					.call({
+						method: "nexo_production.nexo_production.doctype.cutting_plan.cutting_plan.make_cutting_plan",
+						args: { plm: frm.doc.name },
+						freeze: true,
+					})
+					.then((r) => frappe.set_route("Form", "Cutting Plan", r.message));
+			});
 			check_order_revision(frm);
 			frm.add_custom_button(__("Customer Order"), () =>
 				frappe.set_route("Form", "Customer Order", frm.doc.customer_order)

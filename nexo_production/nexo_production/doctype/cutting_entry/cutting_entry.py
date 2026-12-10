@@ -102,6 +102,7 @@ class CuttingEntry(Document):
 			bundle.set_next_operation()
 			bundle.insert(ignore_permissions=True)
 			b.db_set("bundle", bundle.name)
+		self.update_cutting_plan()
 
 	def on_cancel(self):
 		bundles = frappe.get_all("Bundle", filters={"cutting_entry": self.name, "status": ["!=", "Cancelled"]}, pluck="name")
@@ -111,6 +112,15 @@ class CuttingEntry(Document):
 		cancel_stock_entries(frappe.get_all("Stock Entry", filters={"cutting_entry": self.name, "docstatus": 1}, pluck="name"))
 		for b in bundles:
 			frappe.db.set_value("Bundle", b, {"status": "Cancelled", "next_operation": None})
+		self.update_cutting_plan(unlink=True)
+
+	def on_trash(self):
+		self.update_cutting_plan(unlink=True)
+
+	def update_cutting_plan(self, unlink=False):
+		from nexo_production.nexo_production.doctype.cutting_plan.cutting_plan import update_from_entry
+
+		update_from_entry(self, unlink)
 
 
 @frappe.whitelist()
