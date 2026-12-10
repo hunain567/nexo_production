@@ -1,4 +1,4 @@
-// The Cutting Plan window: order, style, sizes and quantities in one place, like Add Style in the Customer Order.
+// The Cutting Plan window: order, styles, sizes and quantities in one place, like Add Style in the Customer Order.
 // Loaded with the Customer Order, PLM and Cutting Plan forms.
 frappe.provide("nexo_production");
 
@@ -31,8 +31,8 @@ nexo_production.CuttingPlanDialog = class CuttingPlanDialog {
 		this.plan = plan;
 		this.plm = plm || "";
 		this.styles = [];
-		this.qty = {};
-		this.sizes = new Set();
+		this.picked = [];
+		this.state = {};
 		const order = customer_order || "";
 		this.dialog = new frappe.ui.Dialog({
 			title: plan ? __("Edit {0}", [plan.doc.name]) : __("Cutting Plan"),
@@ -55,12 +55,10 @@ nexo_production.CuttingPlanDialog = class CuttingPlanDialog {
 					}),
 					onchange: () => this.order_changed(),
 				},
-				{ fieldtype: "Section Break", label: __("Style") },
+				{ fieldtype: "Section Break", label: __("Styles") },
 				{ fieldname: "style_list", fieldtype: "HTML" },
-				{ fieldtype: "Section Break", label: __("Size") },
-				{ fieldname: "size_list", fieldtype: "HTML" },
-				{ fieldtype: "Section Break", label: __("Qty to Cut") },
-				{ fieldname: "qty_grid", fieldtype: "HTML" },
+				{ fieldtype: "Section Break", label: __("Sizes to Cut") },
+				{ fieldname: "plans", fieldtype: "HTML" },
 				{ fieldtype: "Section Break", label: __("Fabric Required") },
 				{ fieldname: "fabric_list", fieldtype: "HTML" },
 			],
@@ -105,11 +103,15 @@ nexo_production.CuttingPlanDialog = class CuttingPlanDialog {
 	load_order(order) {
 		this.order = order;
 		this.styles = [];
+		this.picked = [];
+		this.state = {};
 		if (!order) {
 			this.dialog.set_title(__("Cutting Plan"));
 			this.draw_styles();
-			return this.load_style("");
+			return this.draw();
 		}
+		this.draw_styles();
+		this.draw();
 		return this.call("get_styles", { customer_order: order }).then((r) => {
 			if (order !== this.order) return;
 			this.styles = r.styles;
@@ -122,30 +124,28 @@ nexo_production.CuttingPlanDialog = class CuttingPlanDialog {
 			this.dialog.set_title(`${this.plan ? __("Edit {0}", [this.plan.doc.name]) : __("Cutting Plan")} · ${r.customer} · PO ${r.po}`);
 			const ready = this.styles.filter((s) => s.plm);
 			const start = ready.find((s) => s.plm === this.plm) || (ready.length === 1 ? ready[0] : null);
-			this.load_style(start ? start.plm : "");
+			this.pick(start ? [start.plm] : []);
 		});
 	}
 
-	load_style(plm) {
-		this.plm = plm;
-		this.data = null;
-		this.qty = {};
-		this.sizes = new Set();
+	// The styles being planned. Their sizes are read the first time, and what was typed stays when one is taken out.
+	pick(plms) {
+		this.picked = plms;
 		this.draw_styles();
 		this.draw();
-		if (!plm) return Promise.resolve();
-		return this.call("get_plan_data", { plm, cutting_plan: this.plan ? this.plan.doc.name : null }).then((data) => {
-			if (plm !== this.plm) return;
-			this.data = data;
-			// a new plan starts with everything that is left; editing starts with the plan's own pieces
-			if (this.plan) {
-				(this.plan.doc.items || []).forEach((r) => (this.qty[this.key(r.color, r.team, r.size)] = cint(r.qty)));
-				this.sizes = new Set((this.plan.doc.items || []).map((r) => r.size));
-			} else {
-				data.rows.forEach((r) => (this.qty[this.key(r.color, r.team, r.size)] = r.left));
-				this.sizes = new Set(data.rows.filter((r) => r.left).map((r) => r.size));
-			}
-			this.draw();
+		plms.filter((plm) => !this.state[plm]).forEach((plm) => {
+			const own = (this.state[plm] = { data: null, qty: {}, sizes: new Set() });
+			this.call("get_plan_data", { plm, cutting_plan: this.plan ? this.plan.doc.name : null }).then((data) => {
+				if (this.state[plm] !== own) return;
+				own.data = data;
+				// a new plan starts with everything that is left; editing starts with the plan's own pieces
+				const start = this.plan ? (this.plan.doc.items || []).map((r) => ({ ...r, left: cint(r.qty) })) : data.rows;
+				start.forEach((r) => {
+					own.qty[this.key(r.color, r.team, r.size)] = r.left;
+					if (r.left) own.sizes.add(r.size);
+				});
+				this.draw();
+			});
 		});
 	}
 
@@ -161,161 +161,223 @@ nexo_production.CuttingPlanDialog = class CuttingPlanDialog {
 
 	draw_styles() {
 		const esc = frappe.utils.escape_html;
-		const list = this.plan ? this.styles.filter((s) => s.plm === this.plm) : this.styles;
+		const list = this.plan ? this.styles.filter((s) => this.picked.includes(s.plm)) : this.styles;
+		if (!list.length) {
+			this.wrapper("style_list").html(`<div class="text-muted">${this.order ? __("Loading...") : __("Select the Customer Order.")}</div>`);
+			return;
+		}
+		const several = !this.plan && list.filter((s) => s.plm).length > 1;
 		this.wrapper("style_list").html(
-			list.length
-				? `<div class="cpd-styles">${list
-						.map(
-							(s) => `<button type="button" class="cpd-style ${s.plm && s.plm === this.plm ? "on" : ""}" ${s.plm ? `data-plm="${encodeURIComponent(s.plm)}" aria-pressed="${s.plm === this.plm}"` : "disabled"}>
-								${s.image ? `<img src="${esc(s.image)}" alt="">` : `<span class="cpd-nophoto"></span>`}
-								<span><b>${esc(s.style)}</b><br><span class="text-muted">${s.plm ? esc(s.style_name || "") : __("Make the PLM first")}</span></span></button>`
-						)
-						.join("")}</div>`
-				: `<div class="text-muted">${this.order ? __("Loading...") : __("Select the Customer Order.")}</div>`
+			`${several ? `<div class="cpd-links"><a data-styles="all">${__("Select All")}</a><a data-styles="none">${__("Clear")}</a></div>` : ""}
+			<div class="cpd-styles">${list
+				.map((s) => {
+					const on = s.plm && this.picked.includes(s.plm);
+					const note = !s.plm ? __("Make the PLM first") : s.left ? __("{0} pcs left", [s.left]) : __("All planned");
+					return `<button type="button" class="cpd-style ${on ? "on" : ""}" ${s.plm ? `data-plm="${encodeURIComponent(s.plm)}" aria-pressed="${on}"` : "disabled"} title="${esc(s.style_name || "")}">
+						${s.plm && !this.plan ? `<input type="checkbox" tabindex="-1" style="pointer-events:none;margin:0" ${on ? "checked" : ""}>` : ""}
+						${s.image ? `<img src="${esc(s.image)}" alt="">` : `<span class="cpd-nophoto"></span>`}
+						<span class="cpd-text"><b>${esc(s.style)}</b><br><span class="text-muted">${esc(s.style_name || "")}</span><br><span class="${s.plm && !s.left ? "cpd-done" : "text-muted"}">${note}</span></span></button>`;
+				})
+				.join("")}</div>`
 		);
 	}
 
 	draw() {
-		const esc = frappe.utils.escape_html;
-		if (!this.data) {
-			const text = this.plm ? __("Loading...") : __("Select the Style.");
-			this.wrapper("size_list").html(`<div class="text-muted">${text}</div>`);
-			["qty_grid", "fabric_list"].forEach((f) => this.wrapper(f).html(""));
-			return;
-		}
-		const sizes = [...new Set(this.data.rows.map((r) => r.size))];
-		const left = (size) => this.data.rows.filter((r) => r.size === size).reduce((t, r) => t + r.left, 0);
-		this.wrapper("size_list").html(
-			`<div class="cpd-links"><a data-sizes="all">${__("Select All")}</a><a data-sizes="none">${__("Clear")}</a></div>
-			<div class="cpd-sizes">${sizes
-				.map((s) => `<label><input type="checkbox" data-size="${encodeURIComponent(s)}" ${this.sizes.has(s) ? "checked" : ""}>${esc(s)}<span class="text-muted">&nbsp;(${left(s) ? __("{0} left", [left(s)]) : __("done")})</span></label>`)
-				.join("")}</div>`
+		this.wrapper("plans").html(
+			this.picked.length
+				? this.picked.map((plm, i) => `<div class="cpd-plan" data-plan="${i}"></div>`).join("")
+				: `<div class="text-muted">${this.order ? __("Select one or more styles.") : ""}</div>`
 		);
-		this.draw_grid();
+		this.picked.forEach((plm) => this.draw_plan(plm));
+		this.totals();
 	}
 
-	draw_grid() {
+	$plan(plm) {
+		return this.wrapper("plans").find(`[data-plan="${this.picked.indexOf(plm)}"]`);
+	}
+
+	draw_plan(plm) {
 		const esc = frappe.utils.escape_html;
-		this.grid_sizes = [...new Set(this.data.rows.map((r) => r.size))].filter((s) => this.sizes.has(s));
-		this.lines = [...new Set(this.data.rows.map((r) => JSON.stringify([r.color, r.team])))].map((l) => JSON.parse(l));
-		const $grid = this.wrapper("qty_grid");
-		if (!this.grid_sizes.length) {
-			$grid.html(`<div class="text-muted">${__("Select the sizes to cut.")}</div>`);
-			return this.totals();
-		}
-		const row_of = (line, size) => this.data.rows.find((r) => r.color === line[0] && r.team === line[1] && r.size === size);
-		$grid.html(`<div style="overflow-x:auto"><table class="cpd-grid"><thead><tr><th class="cpd-name">${__("Color")}</th>${this.grid_sizes.map((s) => `<th>${esc(s)}</th>`).join("")}<th>${__("Total")}</th></tr></thead>
-			<tbody>${this.lines
-				.map((line, y) => `<tr><td class="cpd-name">${line.filter(Boolean).map(esc).join(" · ")}</td>${this.grid_sizes
+		const own = this.state[plm];
+		const style = this.styles.find((s) => s.plm === plm) || {};
+		const head = `<div class="cpd-head"><b>${esc(style.style || "")}</b> <span class="text-muted">${esc(style.style_name || "")}</span></div>`;
+		if (!own || !own.data) return this.$plan(plm).html(`${head}<div class="text-muted">${__("Loading...")}</div>`);
+		const sizes = [...new Set(own.data.rows.map((r) => r.size))];
+		const of = (size) => own.data.rows.filter((r) => r.size === size);
+		const left = (size) => of(size).reduce((t, r) => t + r.left, 0);
+		const note = (size) => (left(size) ? __("{0} left", [left(size)]) : of(size).every((r) => r.cut >= r.order) ? __("cut") : __("planned"));
+		const plans = own.data.plans || [];
+		this.$plan(plm).html(
+			`${head}
+			${plans.length ? `<div class="cpd-plans">${__("Already in")}: ${plans.map((n) => `<a href="/app/cutting-plan/${encodeURIComponent(n)}" target="_blank" rel="noopener">${esc(n)}</a>`).join(", ")}</div>` : ""}
+			<div class="cpd-links"><a data-sizes="all">${__("Select All Sizes")}</a><a data-sizes="none">${__("Clear")}</a></div>
+			<div class="cpd-sizes">${sizes
+				.map((s) => `<label><input type="checkbox" data-size="${encodeURIComponent(s)}" ${own.sizes.has(s) ? "checked" : ""}>${esc(s)}<span class="text-muted">&nbsp;(${note(s)})</span></label>`)
+				.join("")}</div>
+			<div class="cpd-qty"></div>`
+		);
+		this.draw_grid(plm);
+	}
+
+	grid_of(plm) {
+		const own = this.state[plm];
+		if (!own || !own.data) return { sizes: [], lines: [] };
+		return {
+			sizes: [...new Set(own.data.rows.map((r) => r.size))].filter((s) => own.sizes.has(s)),
+			lines: [...new Set(own.data.rows.map((r) => JSON.stringify([r.color, r.team])))].map((l) => JSON.parse(l)),
+		};
+	}
+
+	row_of(plm, color, team, size) {
+		return this.state[plm].data.rows.find((r) => r.color === color && r.team === team && r.size === size);
+	}
+
+	draw_grid(plm) {
+		const esc = frappe.utils.escape_html;
+		const own = this.state[plm];
+		const { sizes, lines } = this.grid_of(plm);
+		const $qty = this.$plan(plm).find(".cpd-qty");
+		if (!sizes.length) return $qty.html(`<div class="text-muted">${__("Select the sizes to cut.")}</div>`);
+		$qty.html(`<div style="overflow-x:auto"><table class="cpd-grid"><thead><tr><th class="cpd-name">${__("Color")}</th>${sizes.map((s) => `<th>${esc(s)}</th>`).join("")}<th>${__("Total")}</th></tr></thead>
+			<tbody>${lines
+				.map(([color, team], y) => `<tr><td class="cpd-name">${[color, team].filter(Boolean).map(esc).join(" · ")}</td>${sizes
 					.map((s, x) => {
-						const r = row_of(line, s);
+						const r = this.row_of(plm, color, team, s);
 						return r
-							? `<td class="cpd-cell"><input type="text" inputmode="numeric" autocomplete="off" data-y="${y}" data-x="${x}" value="${this.qty[this.key(line[0], line[1], s)] || ""}" title="${__("Order {0}, cut {1}, in other plans {2}, left {3}", [r.order, r.cut, r.planned, r.left])}" aria-label="${esc([...line, s].filter(Boolean).join(" "))}"></td>`
+							? `<td class="cpd-cell"><input type="text" inputmode="numeric" autocomplete="off" data-y="${y}" data-x="${x}" value="${own.qty[this.key(color, team, s)] || ""}" title="${__("Order {0}, cut {1}, in other plans {2}, left {3}", [r.order, r.cut, r.planned, r.left])}" aria-label="${esc([color, team, s].filter(Boolean).join(" "))}"></td>`
 							: `<td class="text-muted">-</td>`;
 					})
 					.join("")}<td class="cpd-total" data-row="${y}"></td></tr>`)
 				.join("")}</tbody>
-			<tfoot><tr><td class="cpd-name cpd-total">${__("Total")}</td>${this.grid_sizes.map((s, x) => `<td class="cpd-total" data-col="${x}"></td>`).join("")}<td class="cpd-total" data-all></td></tr></tfoot></table></div>
+			<tfoot><tr><td class="cpd-name cpd-total">${__("Total")}</td>${sizes.map((s, x) => `<td class="cpd-total" data-col="${x}"></td>`).join("")}<td class="cpd-total" data-all></td></tr></tfoot></table></div>
 			<div class="cpd-over"></div>`);
-		this.totals();
 	}
 
-	// the pieces entered, of the ticked sizes
-	items() {
+	// the pieces entered for a style, of its ticked sizes
+	items(plm) {
+		const own = this.state[plm];
+		const { sizes, lines } = this.grid_of(plm);
 		const out = [];
-		(this.lines || []).forEach(([color, team]) =>
-			(this.grid_sizes || []).forEach((size) => {
-				const qty = cint(this.qty[this.key(color, team, size)]);
-				if (qty && this.data.rows.some((r) => r.color === color && r.team === team && r.size === size)) out.push({ color, team, size, qty });
+		lines.forEach(([color, team]) =>
+			sizes.forEach((size) => {
+				const qty = cint(own.qty[this.key(color, team, size)]);
+				if (qty && this.row_of(plm, color, team, size)) out.push({ color, team, size, qty });
 			})
 		);
 		return out;
 	}
 
 	totals() {
-		const items = this.items();
-		const $grid = this.wrapper("qty_grid");
 		const sum = (list) => list.reduce((t, i) => t + i.qty, 0) || "";
-		this.lines.forEach(([color, team], y) => $grid.find(`[data-row="${y}"]`).text(sum(items.filter((i) => i.color === color && i.team === team))));
-		this.grid_sizes.forEach((s, x) => $grid.find(`[data-col="${x}"]`).text(sum(items.filter((i) => i.size === s))));
-		$grid.find("[data-all]").text(sum(items));
+		const need = {}, stock = {};
+		let pieces = 0, rates = true;
+		this.picked.forEach((plm) => {
+			const own = this.state[plm];
+			if (!own || !own.data) return;
+			const items = this.items(plm);
+			const { sizes, lines } = this.grid_of(plm);
+			const $plan = this.$plan(plm);
+			lines.forEach(([color, team], y) => $plan.find(`[data-row="${y}"]`).text(sum(items.filter((i) => i.color === color && i.team === team))));
+			sizes.forEach((s, x) => $plan.find(`[data-col="${x}"]`).text(sum(items.filter((i) => i.size === s))));
+			$plan.find("[data-all]").text(sum(items));
+			const over = items.map((i) => ({ ...i, by: i.qty - this.row_of(plm, i.color, i.team, i.size).left })).filter((i) => i.by > 0);
+			$plan.find(".cpd-over").text(over.length ? __("More than what is left: {0}", [over.map((i) => `${i.color} ${i.size} +${i.by}`).join(", ")]) : "");
 
-		const over = items
-			.map((i) => ({ ...i, by: i.qty - this.data.rows.find((r) => r.color === i.color && r.team === i.team && r.size === i.size).left }))
-			.filter((i) => i.by > 0);
-		$grid.find(".cpd-over").text(over.length ? __("More than what is left: {0}", [over.map((i) => `${i.color} ${i.size} +${i.by}`).join(", ")]) : "");
-
-		const need = {};
-		items.forEach((i) =>
-			this.data.fabrics
-				.filter((f) => f.color === i.color && f.team === i.team && f.per_piece)
-				.forEach((f) => {
-					const key = JSON.stringify([f.fabric, f.fabric_color]);
-					need[key] = need[key] || { ...f, required_qty: 0 };
-					need[key].required_qty += f.per_piece * i.qty;
-				})
-		);
-		const has_rates = this.data.fabrics.some((f) => f.per_piece);
-		this.wrapper("fabric_list").html(items.length || !has_rates ? nexo_production.fabric_table(Object.values(need), this.data.stock) : "");
+			pieces += cint(sum(items));
+			Object.assign(stock, own.data.stock);
+			if (!own.data.fabrics.some((f) => f.per_piece)) rates = false;
+			items.forEach((i) =>
+				own.data.fabrics
+					.filter((f) => f.color === i.color && f.team === i.team && f.per_piece)
+					.forEach((f) => {
+						const key = JSON.stringify([f.fabric, f.fabric_color]);
+						need[key] = need[key] || { ...f, required_qty: 0 };
+						need[key].required_qty += f.per_piece * i.qty;
+					})
+			);
+		});
+		const fabrics = Object.values(need).sort((a, b) => a.fabric.localeCompare(b.fabric));
+		this.wrapper("fabric_list").html(pieces || !rates ? nexo_production.fabric_table(fabrics, stock) : "");
 	}
 
 	save() {
-		if (!this.data) return frappe.msgprint(this.order ? __("Select the Style.") : __("Select the Customer Order."));
-		const items = this.items();
-		if (!items.length) return frappe.msgprint(__("Enter the quantity of at least one size."));
-		this.call("save_plan", { plm: this.plm, items, cutting_plan: this.plan ? this.plan.doc.name : null }, true).then((r) => {
+		if (!this.picked.length) return frappe.msgprint(this.order ? __("Select one or more styles.") : __("Select the Customer Order."));
+		const plans = this.picked.map((plm) => ({ plm, items: this.items(plm) }));
+		const empty = plans.filter((p) => !p.items.length).map((p) => (this.styles.find((s) => s.plm === p.plm) || {}).style || p.plm);
+		if (empty.length) return frappe.msgprint(__("Enter the quantity of at least one size, or take out: {0}", [frappe.utils.escape_html(empty.join(", "))]));
+		this.call("save_plans", { plans, cutting_plan: this.plan ? this.plan.doc.name : null }, true).then((saved) => {
+			const order = this.order;
 			this.dialog.hide();
 			const done = () => {
-				if (r.problem) frappe.msgprint({ title: __("Plan saved"), message: frappe.utils.escape_html(r.problem), indicator: "orange" });
-				else frappe.show_alert({ message: __("Plan saved. {0} sent to the store.", [r.material_request]), indicator: "green" }, 7);
+				const problems = saved.filter((r) => r.problem);
+				if (problems.length) {
+					const list = problems.map((r) => `<li><b>${frappe.utils.escape_html(r.style)}</b>: ${frappe.utils.escape_html(r.problem)}</li>`).join("");
+					frappe.msgprint({ title: __("Plan saved"), message: `<ul>${list}</ul>`, indicator: "orange" });
+				} else {
+					frappe.show_alert({ message: __("Plan saved. {0} sent to the store.", [saved.map((r) => r.material_request).join(", ")]), indicator: "green" }, 7);
+				}
 			};
 			if (this.plan) this.plan.reload_doc().then(done);
-			else frappe.set_route("Form", "Cutting Plan", r.name).then(done);
+			else if (saved.length === 1) frappe.set_route("Form", "Cutting Plan", saved[0].name).then(done);
+			else frappe.set_route("List", "Cutting Plan", { customer_order: order }).then(done);
 		});
 	}
 
 	bind() {
 		const $body = this.dialog.$body;
+		const plm_of = (el) => this.picked[cint($(el).closest(".cpd-plan").attr("data-plan"))];
 		$body.on("click", "[data-plm]", (e) => {
+			if (this.plan) return;
 			const plm = decodeURIComponent(e.currentTarget.dataset.plm);
-			if (plm !== this.plm && !this.plan) this.load_style(plm);
+			this.pick(this.picked.includes(plm) ? this.picked.filter((p) => p !== plm) : [...this.picked, plm]);
+		});
+		$body.on("click", "[data-styles]", (e) => {
+			const ready = this.styles.filter((s) => s.plm);
+			// a style with nothing left has nothing to plan
+			const left = ready.filter((s) => s.left);
+			this.pick(e.currentTarget.dataset.styles === "all" ? (left.length ? left : ready).map((s) => s.plm) : []);
 		});
 		$body.on("change", ".cpd-sizes input", (e) => {
+			const plm = plm_of(e.currentTarget);
 			const size = decodeURIComponent(e.currentTarget.dataset.size);
-			e.currentTarget.checked ? this.sizes.add(size) : this.sizes.delete(size);
-			this.draw_grid();
+			e.currentTarget.checked ? this.state[plm].sizes.add(size) : this.state[plm].sizes.delete(size);
+			this.draw_grid(plm);
+			this.totals();
 		});
 		$body.on("click", "[data-sizes]", (e) => {
-			this.sizes = new Set(e.currentTarget.dataset.sizes === "all" ? this.data.rows.map((r) => r.size) : []);
-			this.draw();
+			const plm = plm_of(e.currentTarget);
+			const own = this.state[plm];
+			own.sizes = new Set(e.currentTarget.dataset.sizes === "all" ? own.data.rows.map((r) => r.size) : []);
+			this.draw_plan(plm);
+			this.totals();
 		});
-		const cell = (el) => [cint(el.dataset.y), cint(el.dataset.x)];
-		const set = (y, x, value) => {
-			const [color, team] = this.lines[y];
-			this.qty[this.key(color, team, this.grid_sizes[x])] = cint(value);
-		};
-		const input = (y, x) => $body.find(`.cpd-grid input[data-y="${y}"][data-x="${x}"]`);
+		const input = ($plan, y, x) => $plan.find(`.cpd-grid input[data-y="${y}"][data-x="${x}"]`);
 		$body.on("input", ".cpd-grid input", (e) => {
-			const digits = e.currentTarget.value.replace(/\D/g, "");
-			if (digits !== e.currentTarget.value) e.currentTarget.value = digits;
-			set(...cell(e.currentTarget), digits);
+			const el = e.currentTarget;
+			const digits = el.value.replace(/\D/g, "");
+			if (digits !== el.value) el.value = digits;
+			const plm = plm_of(el);
+			const { sizes, lines } = this.grid_of(plm);
+			const [color, team] = lines[cint(el.dataset.y)];
+			this.state[plm].qty[this.key(color, team, sizes[cint(el.dataset.x)])] = cint(digits);
 			this.totals();
 		});
 		$body.on("focus", ".cpd-grid input", (e) => e.currentTarget.select());
 		$body.on("keydown", ".cpd-grid input", (e) => {
-			const [y, x] = cell(e.currentTarget);
-			const width = this.grid_sizes.length;
 			const side = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
 			const step = { ArrowDown: 1, ArrowUp: -1, Enter: 1 }[e.key];
 			if (!side && !step) return;
 			e.preventDefault();
 			e.stopPropagation();
+			const $plan = $(e.currentTarget).closest(".cpd-plan");
+			const { sizes, lines } = this.grid_of(plm_of(e.currentTarget));
+			const [y, x] = [cint(e.currentTarget.dataset.y), cint(e.currentTarget.dataset.x)];
 			if (side) {
-				const next = y * width + x + side;
-				if (next >= 0) input(Math.floor(next / width), next % width).trigger("focus");
+				const next = y * sizes.length + x + side;
+				if (next >= 0) input($plan, Math.floor(next / sizes.length), next % sizes.length).trigger("focus");
 			} else {
-				const last = e.key === "Enter" && y === this.lines.length - 1;
-				(last ? input(0, x + 1) : input(y + step, x)).trigger("focus");
+				const last = e.key === "Enter" && y === lines.length - 1;
+				(last ? input($plan, 0, x + 1) : input($plan, y + step, x)).trigger("focus");
 			}
 		});
 	}
@@ -323,11 +385,15 @@ nexo_production.CuttingPlanDialog = class CuttingPlanDialog {
 
 var CP_STYLE = `<style>
 	.cutting-plan-dialog .cpd-styles { display: flex; flex-wrap: wrap; gap: 10px; }
-	.cutting-plan-dialog .cpd-style { display: flex; align-items: center; gap: 10px; min-width: 180px; padding: 8px 14px 8px 8px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--fg-color); color: var(--text-color); text-align: left; font-size: 13px; }
+	.cutting-plan-dialog .cpd-style { max-width: 340px; display: flex; align-items: center; gap: 10px; min-width: 180px; padding: 8px 14px 8px 8px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--fg-color); color: var(--text-color); text-align: left; font-size: 13px; }
 	.cutting-plan-dialog .cpd-style.on { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
 	.cutting-plan-dialog .cpd-style:disabled { opacity: .55; }
 	.cutting-plan-dialog .cpd-style img, .cutting-plan-dialog .cpd-nophoto { width: 52px; height: 52px; flex-shrink: 0; object-fit: contain; border-radius: 6px; background: var(--subtle-fg); }
 	.cutting-plan-dialog .cpd-style img { background: #fff; }
+	.cutting-plan-dialog .cpd-text { min-width: 0; overflow: hidden; } .cutting-plan-dialog .cpd-text span { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+	.cutting-plan-dialog .cpd-done { color: #16a34a; font-weight: 600; }
+	.cutting-plan-dialog .cpd-plan { padding: 12px 0 18px; } .cutting-plan-dialog .cpd-plan + .cpd-plan { border-top: 1px solid var(--border-color); }
+	.cutting-plan-dialog .cpd-head { font-size: 15px; margin-bottom: 8px; } .cutting-plan-dialog .cpd-plans { margin-bottom: 8px; font-size: 13px; } .cutting-plan-dialog .cpd-qty { margin-top: 10px; }
 	.cutting-plan-dialog .cpd-links { margin-bottom: 8px; font-size: 12px; } .cutting-plan-dialog .cpd-links a { margin-right: 12px; }
 	.cutting-plan-dialog .cpd-sizes { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 4px 12px; }
 	.cutting-plan-dialog .cpd-sizes label { display: flex; align-items: center; margin: 0; padding: 3px 0; cursor: pointer; }
