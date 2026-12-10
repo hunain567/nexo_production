@@ -229,7 +229,7 @@ function bind_production(frm, $wrapper) {
 	});
 }
 
-// Add Items: pick a style, its colors and sizes, and enter all the quantities in one grid.
+// Add Items: pick the customer, one of its styles, the colors and sizes, and enter all the quantities in one grid.
 // Each quantity becomes a Style Detail row. Edit in the size table opens the same window for a style of the order.
 function can_edit_items(frm) {
 	return !["Shipped", "Cancelled"].includes(frm.doc.status) && frm.has_perm("write");
@@ -301,9 +301,19 @@ class AddItemsDialog {
 			no_submit_on_enter: true,
 			fields: [
 				{
+					fieldname: "customer", fieldtype: "Link", label: __("Customer"), options: "Customer", reqd: 1, only_select: 1,
+					default: this.frm.doc.customer,
+					// an order with styles in it stays with its customer
+					read_only: this.frm.doc.customer && (this.frm.doc.items || []).some((r) => r.style) ? 1 : 0,
+					onchange: () => this.customer_changed(),
+				},
+				{
 					fieldname: "style", fieldtype: "Link", label: __("Style"), options: "Style", reqd: 1,
 					read_only: edit && has_plm ? 1 : 0,
-					get_query: () => ({ filters: { disabled: 0 } }),
+					depends_on: "eval:doc.customer",
+					description: __("Only the styles of this customer"),
+					get_query: () => ({ filters: { disabled: 0, customer: this.frm.doc.customer || "" } }),
+					get_route_options_for_new_doc: () => ({ customer: this.frm.doc.customer }),
 					onchange: () => this.style_changed(),
 				},
 				{ fieldtype: "Column Break" },
@@ -392,6 +402,21 @@ class AddItemsDialog {
 
 	style_rows(style) {
 		return (this.frm.doc.items || []).filter((r) => style && r.style === style);
+	}
+
+	// The customer goes into the order; the style and Size Type of another customer are cleared.
+	customer_changed() {
+		const customer = this.dialog.get_value("customer") || "";
+		if (customer === (this.frm.doc.customer || "")) return;
+		this.frm.set_value("customer", customer);
+		// the lists already fetched are of the other customer
+		const fields = ["style", "size_type"].map((f) => this.dialog.get_field(f));
+		fields.forEach((f) => f.$input && (f.$input.cache = {}));
+		this.dialog.set_value("style", "").then(() => {
+			const $style = fields[0].$input;
+			if ($style && $style.is(":focus")) $style.trigger("input");
+		});
+		this.dialog.set_value("size_type", "").then(() => this.set_size_type());
 	}
 
 	style_changed() {
