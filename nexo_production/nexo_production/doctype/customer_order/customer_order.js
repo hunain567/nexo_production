@@ -229,7 +229,7 @@ function bind_production(frm, $wrapper) {
 	});
 }
 
-// Add Items: pick a style, its colors, teams and sizes, and enter all the quantities in one grid.
+// Add Items: pick a style, its colors and sizes, and enter all the quantities in one grid.
 // Each quantity becomes a Style Detail row. Edit in the size table opens the same window for a style of the order.
 function can_edit_items(frm) {
 	return !["Shipped", "Cancelled"].includes(frm.doc.status) && frm.has_perm("write");
@@ -283,7 +283,8 @@ class AddItemsDialog {
 		const used = (frm.doc.items || []).map((r) => r.size).filter(Boolean);
 		this.all_sizes = [...new Set([...all_sizes, ...used])];
 		this.sizes = new Set();
-		this.teams = [];
+		// sizes of the chosen Size Type, in its order
+		this.type_sizes = [];
 		// one line per color, colorway and team; qty by size, and the order's own rows by size
 		this.lines = [];
 		this.make();
@@ -305,22 +306,22 @@ class AddItemsDialog {
 					get_query: () => ({ filters: { disabled: 0 } }),
 					onchange: () => this.style_changed(),
 				},
-				{ fieldtype: "Section Break" },
+				{ fieldtype: "Column Break" },
 				{
 					fieldname: "color", fieldtype: "Link", label: __("Color"), options: "Color",
 					description: __("Select one or more colors"),
-					onchange: () => this.pick("color", (v) => this.add_color(v)),
+					onchange: () => this.pick_color(),
 				},
 				{ fieldname: "color_list", fieldtype: "HTML" },
-				{ fieldtype: "Column Break" },
-				{
-					fieldname: "team", fieldtype: "Link", label: __("Team"), options: "Team",
-					description: __("Optional"),
-					get_query: () => ({ filters: { disabled: 0 } }),
-					onchange: () => this.pick("team", (v) => this.add_team(v)),
-				},
-				{ fieldname: "team_list", fieldtype: "HTML" },
 				{ fieldtype: "Section Break", label: __("Size") },
+				{
+					fieldname: "size_type", fieldtype: "Link", label: __("Size Type"), options: "Size Type", only_select: 1,
+					description: __("Shows only the sizes of this type"),
+					get_query: () => ({ filters: { disabled: 0, customer: ["in", [this.frm.doc.customer || "", ""]] } }),
+					onchange: () => this.size_type_changed(),
+				},
+				{ fieldtype: "Column Break" },
+				{ fieldtype: "Section Break", hide_border: 1 },
 				{ fieldname: "size_list", fieldtype: "HTML" },
 				{ fieldtype: "Section Break", label: __("Qty") },
 				{ fieldname: "qty_grid", fieldtype: "HTML" },
@@ -346,10 +347,8 @@ class AddItemsDialog {
 			.add-items-dialog .ai-grid th, .add-items-dialog .ai-grid td { border: 1px solid var(--border-color); padding: 4px 6px; text-align: right; white-space: nowrap; font-size: 13px; }
 			.add-items-dialog .ai-grid th { background: var(--subtle-fg); font-weight: 500; }
 			.add-items-dialog .ai-grid .ai-name { position: sticky; left: 0; text-align: left; min-width: 130px; background: var(--fg-color); z-index: 1; }
-			.add-items-dialog .ai-grid .ai-left { text-align: left; }
 			.add-items-dialog .ai-grid td.ai-cell { padding: 0; }
 			.add-items-dialog .ai-grid input { width: 64px; height: 32px; border: 0; padding: 0 6px; text-align: right; background: transparent; color: var(--text-color); }
-			.add-items-dialog .ai-grid input.ai-colorway { width: 170px; text-align: left; }
 			.add-items-dialog .ai-grid input:focus { outline: 2px solid var(--primary); outline-offset: -2px; }
 			.add-items-dialog .ai-grid .ai-total { font-weight: 600; }
 		</style>`).appendTo(this.dialog.$body);
@@ -363,6 +362,24 @@ class AddItemsDialog {
 			this.dialog.set_value("style", edit).then(() => this.draw());
 		}
 		this.draw();
+		this.set_size_type();
+	}
+
+	// Starts with the Size Type last used for this customer on this computer, or the customer's only one.
+	set_size_type() {
+		const customer = this.frm.doc.customer || "";
+		frappe.db
+			.get_list("Size Type", { filters: { disabled: 0, customer: ["in", [customer, ""]] }, fields: ["name", "customer"], limit: 0 })
+			.then((types) => {
+				const own = types.filter((t) => t.customer);
+				const last = localStorage.getItem(this.size_type_key());
+				const type = types.some((t) => t.name === last) ? last : own.length === 1 ? own[0].name : "";
+				if (type && !this.dialog.get_value("size_type")) this.dialog.set_value("size_type", type);
+			});
+	}
+
+	size_type_key() {
+		return `customer_order_size_type:${this.frm.doc.customer || ""}`;
 	}
 
 	get style() {
@@ -375,10 +392,6 @@ class AddItemsDialog {
 
 	style_rows(style) {
 		return (this.frm.doc.items || []).filter((r) => style && r.style === style);
-	}
-
-	unique(field) {
-		return [...new Set(this.lines.map((l) => l[field]).filter(Boolean))];
 	}
 
 	style_changed() {
@@ -420,70 +433,56 @@ class AddItemsDialog {
 			line.qty[r.size] = cint(r.qty);
 			if (r.size) this.sizes.add(r.size);
 		});
-		this.teams = this.unique("team");
 	}
 
-	// the picked color or team moves from the field into the lines
-	pick(fieldname, add) {
-		const value = this.dialog.get_value(fieldname);
-		if (!value) return;
-		add(value);
-		this.dialog.set_value(fieldname, "");
+	// Only the sizes of the type are shown. A ticked size of another type stays while it has a quantity.
+	size_type_changed() {
+		const type = this.dialog.get_value("size_type") || "";
+		if (type === this.last_type) return;
+		this.last_type = type;
+		if (type) localStorage.setItem(this.size_type_key(), type);
+		const show = (sizes) => {
+			if (type !== this.last_type) return;
+			this.type_sizes = sizes.filter((s) => this.all_sizes.includes(s));
+			if (type) this.sizes = new Set([...this.sizes].filter((s) => this.type_sizes.includes(s) || this.lines.some((l) => cint(l.qty[s]))));
+			this.draw();
+		};
+		if (!type) show([]);
+		else frappe.db.get_doc("Size Type", type).then((doc) => show(doc.sizes.map((r) => r.size)));
+	}
+
+	shown_sizes() {
+		if (!this.type_sizes.length) return this.all_sizes;
+		return [...this.type_sizes, ...this.all_sizes.filter((s) => this.sizes.has(s) && !this.type_sizes.includes(s))];
+	}
+
+	// the picked color moves from the field into the lines
+	pick_color() {
+		const color = this.dialog.get_value("color");
+		if (!color) return;
+		if (!this.lines.some((l) => l.color === color)) this.add_line(color);
+		this.dialog.set_value("color", "");
 		this.draw();
 	}
 
-	// a new line goes below the other lines of its color
-	add_line(color, team, colorway, after) {
+	// colorway and team come only from rows already in the order
+	add_line(color, team, colorway) {
 		const line = { color, team: team || "", colorway: colorway || "", qty: {}, rows: {} };
-		let at = after ? this.lines.indexOf(after) : this.lines.map((l) => l.color).lastIndexOf(color);
-		if (at < 0) at = this.lines.length - 1;
-		this.lines.splice(at + 1, 0, line);
+		this.lines.push(line);
 		return line;
-	}
-
-	add_color(color) {
-		(this.teams.length ? this.teams : [""]).forEach((team) => {
-			if (!this.lines.some((l) => l.color === color && l.team === team)) this.add_line(color, team);
-		});
-	}
-
-	add_team(team) {
-		if (!this.teams.includes(team)) this.teams.push(team);
-		this.unique("color").forEach((color) => {
-			const lines = this.lines.filter((l) => l.color === color);
-			if (lines.some((l) => l.team === team)) return;
-			const empty = lines.find((l) => !l.team && !this.has_qty(l));
-			if (empty) empty.team = team;
-			else this.add_line(color, team);
-		});
-	}
-
-	remove_team(team) {
-		const colors = this.unique("color");
-		this.teams = this.teams.filter((t) => t !== team);
-		this.lines = this.lines.filter((l) => l.team !== team);
-		// without its last team a color stays, with no team
-		colors.forEach((color) => {
-			if (!this.lines.some((l) => l.color === color)) this.add_line(color);
-		});
-	}
-
-	has_qty(line) {
-		return Object.values(line.qty).some((q) => cint(q));
 	}
 
 	draw() {
 		const esc = frappe.utils.escape_html;
-		const chips = (field, list) =>
-			this.wrapper(`${field}_list`).html(
-				list.map((v) => `<span class="ai-chip">${esc(v)}<button type="button" data-field="${field}" data-value="${encodeURIComponent(v)}" title="${__("Remove")}">&times;</button></span>`).join("")
-			);
-		chips("color", this.unique("color"));
-		chips("team", this.teams);
+		this.wrapper("color_list").html(
+			[...new Set(this.lines.map((l) => l.color))]
+				.map((v) => `<span class="ai-chip">${esc(v)}<button type="button" data-value="${encodeURIComponent(v)}" title="${__("Remove")}">&times;</button></span>`)
+				.join("")
+		);
 		this.wrapper("size_list").html(
 			`<div class="ai-links"><a data-sizes="all">${__("Select All")}</a><a data-sizes="none">${__("Clear")}</a></div>
-			<div class="ai-sizes">${this.all_sizes
-				.map((s, i) => `<label><input type="checkbox" data-i="${i}" ${this.sizes.has(s) ? "checked" : ""}>${esc(s)}</label>`)
+			<div class="ai-sizes">${this.shown_sizes()
+				.map((s) => `<label><input type="checkbox" data-size="${encodeURIComponent(s)}" ${this.sizes.has(s) ? "checked" : ""}>${esc(s)}</label>`)
 				.join("")}</div>`
 		);
 		this.draw_grid();
@@ -493,30 +492,28 @@ class AddItemsDialog {
 		const esc = frappe.utils.escape_html;
 		const $grid = this.wrapper("qty_grid");
 		const lines = this.lines;
-		this.grid_sizes = this.all_sizes.filter((s) => this.sizes.has(s));
+		this.grid_sizes = this.shown_sizes().filter((s) => this.sizes.has(s));
 		if (!this.style || !lines.length || !this.grid_sizes.length) {
 			$grid.html(`<div class="text-muted">${__("Select Style, Color and Size to enter the quantities.")}</div>`);
 			return;
 		}
-		const label = (l, s) => esc([l.color, l.team, s].filter(Boolean).join(" "));
+		const label = (l, s) => esc([l.color, l.colorway, l.team, s].filter(Boolean).join(" "));
 		$grid.html(`
 			${lines.length > 1 ? `<div class="ai-links"><a class="ai-copy">${__("Copy first row to all rows")}</a></div>` : ""}
 			<div class="ai-scroll"><table class="ai-grid">
-				<thead><tr><th class="ai-name">${__("Color")}</th><th class="ai-left">${__("Colorway")}</th><th class="ai-left">${__("Team")}</th>
+				<thead><tr><th class="ai-name">${__("Color")}</th>
 					${this.grid_sizes.map((s) => `<th>${esc(s)}</th>`).join("")}<th>${__("Total")}</th><th></th></tr></thead>
 				<tbody>${lines
-					.map((l, y) => `<tr><td class="ai-name">${esc(l.color)}</td>
-						<td class="ai-cell"><input class="ai-colorway" type="text" autocomplete="off" maxlength="140" data-y="${y}" value="${esc(l.colorway)}" aria-label="${label(l, __("Colorway"))}"></td>
-						<td class="ai-left">${esc(l.team)}</td>
+					.map((l, y) => `<tr><td class="ai-name">${esc(l.color)}${l.colorway || l.team ? `<div class="text-muted small">${esc([l.colorway, l.team].filter(Boolean).join(" / "))}</div>` : ""}</td>
 						${this.grid_sizes
 							.map((s, x) => `<td class="ai-cell"><input class="ai-qty" type="text" inputmode="numeric" autocomplete="off" data-y="${y}" data-x="${x}" value="${this.qty(y, x) || ""}" aria-label="${label(l, s)}"></td>`)
 							.join("")}<td class="ai-total" data-row-total="${y}"></td>
-						<td class="ai-act"><button type="button" class="ai-add-line" data-y="${y}" title="${__("Add another colorway")}">+</button><button type="button" class="ai-remove-line" data-y="${y}" title="${__("Remove")}">&times;</button></td></tr>`)
+						<td class="ai-act"><button type="button" class="ai-remove-line" data-y="${y}" title="${__("Remove")}">&times;</button></td></tr>`)
 					.join("")}</tbody>
-				<tfoot><tr><td class="ai-name ai-total">${__("Total")}</td><td></td><td></td>
+				<tfoot><tr><td class="ai-name ai-total">${__("Total")}</td>
 					${this.grid_sizes.map((s, x) => `<td class="ai-total" data-col-total="${x}"></td>`).join("")}<td class="ai-total" data-grand-total></td><td></td></tr></tfoot>
 			</table></div>
-			<div class="text-muted small" style="margin-top:8px">${__("Quantities can be pasted from Excel. A color, team or size taken out here is removed from this style in the order.")}</div>`);
+			<div class="text-muted small" style="margin-top:8px">${__("Quantities can be pasted from Excel. A color or size taken out here is removed from this style in the order.")}</div>`);
 		this.show_totals();
 	}
 
@@ -564,31 +561,20 @@ class AddItemsDialog {
 		const cell = (el) => [cint($(el).attr("data-y")), cint($(el).attr("data-x"))];
 		$body.on("click", ".ai-chip button", (e) => {
 			const value = decodeURIComponent($(e.currentTarget).attr("data-value"));
-			if ($(e.currentTarget).attr("data-field") === "color") this.lines = this.lines.filter((l) => l.color !== value);
-			else this.remove_team(value);
+			this.lines = this.lines.filter((l) => l.color !== value);
 			this.draw();
 		});
 		$body.on("click", ".ai-remove-line", (e) => {
 			this.lines.splice(cell(e.currentTarget)[0], 1);
-			this.teams = this.teams.filter((t) => this.lines.some((l) => l.team === t));
 			this.draw();
-		});
-		$body.on("click", ".ai-add-line", (e) => {
-			const line = this.lines[cell(e.currentTarget)[0]];
-			const added = this.add_line(line.color, line.team, "", line);
-			this.draw();
-			this.wrapper("qty_grid").find(`.ai-colorway[data-y="${this.lines.indexOf(added)}"]`).trigger("focus");
-		});
-		$body.on("input", ".ai-colorway", (e) => {
-			this.lines[cell(e.currentTarget)[0]].colorway = e.currentTarget.value;
 		});
 		$body.on("change", ".ai-sizes input", (e) => {
-			const size = this.all_sizes[cint($(e.currentTarget).attr("data-i"))];
+			const size = decodeURIComponent($(e.currentTarget).attr("data-size"));
 			e.currentTarget.checked ? this.sizes.add(size) : this.sizes.delete(size);
 			this.draw_grid();
 		});
 		$body.on("click", "[data-sizes]", (e) => {
-			this.sizes = new Set($(e.currentTarget).attr("data-sizes") === "all" ? this.all_sizes : []);
+			this.sizes = new Set($(e.currentTarget).attr("data-sizes") === "all" ? this.shown_sizes() : []);
 			this.draw();
 		});
 		$body.on("click", ".ai-copy", () => {
@@ -647,21 +633,11 @@ class AddItemsDialog {
 			return;
 		}
 		const old_rows = this.style_rows(this.edit_style || style);
-		const add = [], update = [], keep = new Set(), seen = {};
+		const add = [], update = [], keep = new Set();
 		for (const l of this.lines) {
 			const sizes = (this.grid_sizes || []).filter((s) => cint(l.qty[s]));
-			if (!sizes.length) continue;
-			const colorway = l.colorway.trim();
-			const key = JSON.stringify([l.color, colorway, l.team]);
-			if (seen[key]) {
-				frappe.msgprint(__("{0} is in the grid twice. Enter a different Colorway or remove one line.", [
-					frappe.utils.escape_html([l.color, colorway, l.team].filter(Boolean).join(" / ")),
-				]));
-				return;
-			}
-			seen[key] = 1;
 			sizes.forEach((size) => {
-				const values = { style, colorway, team: l.team, color: l.color, size, qty: cint(l.qty[size]) };
+				const values = { style, colorway: l.colorway, team: l.team, color: l.color, size, qty: cint(l.qty[size]) };
 				const row = l.rows[size];
 				if (!row || !old_rows.includes(row)) return add.push(values);
 				keep.add(row);
@@ -685,14 +661,11 @@ class AddItemsDialog {
 		done();
 	}
 
-	// Sizes, colors and teams stay selected for the next style.
+	// Size Type, sizes and colors stay selected for the next style.
 	next_style() {
-		this.lines.forEach((l) => Object.assign(l, { qty: {}, rows: {}, colorway: "" }));
-		const seen = new Set();
-		this.lines = this.lines.filter((l) => {
-			const key = JSON.stringify([l.color, l.team]);
-			return !seen.has(key) && seen.add(key);
-		});
+		const colors = new Set(this.lines.map((l) => l.color));
+		this.lines = [];
+		colors.forEach((color) => this.add_line(color));
 		this.last_style = "";
 		this.dialog.set_value("style", "").then(() => this.draw());
 		this.dialog.get_field("style").$input.trigger("focus");
