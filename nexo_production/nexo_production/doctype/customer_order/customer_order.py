@@ -157,13 +157,10 @@ class CustomerOrder(Document):
 				frappe.db.savepoint("create_plm")
 				try:
 					data = get_style_data(row.style)
-					if not data["parts"]:
-						skipped.append({"style": row.style, "reason": _("Add the Parts in the Style first.")})
-						continue
 					plm = frappe.get_doc(
 						{"doctype": "PLM", "customer_order": self.name, "style": row.style, **data}
 					).insert()
-					made.append({"style": row.style, "plm": plm.name})
+					made.append({"style": row.style, "plm": plm.name, "no_parts": not plm.parts})
 				except frappe.PermissionError:
 					raise
 				except Exception as e:

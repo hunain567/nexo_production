@@ -89,7 +89,7 @@ function create_plms(frm) {
 			title: __("{0} PLMs created, {1} not created", [made.length, skipped.length]),
 			indicator: skipped.length ? "orange" : "green",
 			message: `<table class="table table-bordered table-sm" style="margin:0"><tbody>
-				${made.map((m) => row(m.style, link("plm", m.plm))).join("")}
+				${made.map((m) => row(m.style, link("plm", m.plm) + (m.no_parts ? ` <span class="text-muted">· ${__("Parts to be added")}</span>` : ""))).join("")}
 				${skipped.map((m) => row(m.style, `<span class="text-danger">${esc(m.reason)}</span> · <a href="/app/style/${encodeURIComponent(m.style)}" target="_blank" rel="noopener">${__("Open Style")}</a>`)).join("")}
 			</tbody></table>`,
 		});
