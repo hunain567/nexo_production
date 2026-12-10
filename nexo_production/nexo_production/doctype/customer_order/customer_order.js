@@ -11,6 +11,7 @@ frappe.ui.form.on("Customer Order", {
 	},
 	refresh(frm) {
 		show_production(frm);
+		add_items_button(frm);
 		const open = ["Confirmed", "In Production"].includes(frm.doc.status);
 		// A confirmed order's Style Detail is changed only through Revise Order, with a reason.
 		const locked = open && !frm.revising;
@@ -219,4 +220,366 @@ function bind_production(frm, $wrapper) {
 		if (op) Object.assign(filters, { next_operation: op, status: ["not in", ["Completed", "Cancelled"]] });
 		frappe.set_route("List", "Bundle", filters);
 	});
+}
+
+// Add Items: pick a style, its colors, teams and sizes, and enter all the quantities in one grid.
+// Each quantity becomes a Style Detail row; rows already in the order show up filled in and are updated.
+function add_items_button(frm) {
+	if (["Shipped", "Cancelled"].includes(frm.doc.status) || !frm.has_perm("write")) return;
+	const label = __("Add Items");
+	frm.add_custom_button(label, () => open_add_items(frm));
+	if (!(frm.doc.items || []).some((r) => r.style)) frm.change_custom_button_type(label, null, "primary");
+	frm.get_field("items").grid.add_custom_button(label, () => open_add_items(frm));
+}
+
+function open_add_items(frm) {
+	frappe.db
+		.get_list("Size", { filters: { disabled: 0 }, fields: ["name"], order_by: "sort_order asc, name asc", limit: 0 })
+		.then((sizes) => new AddItemsDialog(frm, sizes.map((s) => s.name)));
+}
+
+class AddItemsDialog {
+	constructor(frm, all_sizes) {
+		this.frm = frm;
+		this.docname = frm.doc.name;
+		// a size switched off later can still be in this order
+		const used = (frm.doc.items || []).map((r) => r.size).filter(Boolean);
+		this.all_sizes = [...new Set([...all_sizes, ...used])];
+		this.colors = [];
+		this.teams = [];
+		this.sizes = new Set();
+		this.typed = {};
+		this.make();
+	}
+
+	make() {
+		this.dialog = new frappe.ui.Dialog({
+			title: __("Add Items"),
+			size: "extra-large",
+			static: true,
+			no_submit_on_enter: true,
+			fields: [
+				{
+					fieldname: "style", fieldtype: "Link", label: __("Style"), options: "Style", reqd: 1,
+					get_query: () => ({ filters: { disabled: 0 } }),
+					onchange: () => this.style_changed(),
+				},
+				{ fieldtype: "Column Break" },
+				{ fieldname: "colorway", fieldtype: "Data", label: __("Colorway"), onchange: () => this.colorway_changed() },
+				{ fieldtype: "Section Break" },
+				{
+					fieldname: "color", fieldtype: "Link", label: __("Color"), options: "Color",
+					description: __("Select one or more colors"),
+					onchange: () => this.pick("color", this.colors),
+				},
+				{ fieldname: "color_list", fieldtype: "HTML" },
+				{ fieldtype: "Column Break" },
+				{
+					fieldname: "team", fieldtype: "Link", label: __("Team"), options: "Team",
+					description: __("Optional"),
+					get_query: () => ({ filters: { disabled: 0 } }),
+					onchange: () => this.pick("team", this.teams),
+				},
+				{ fieldname: "team_list", fieldtype: "HTML" },
+				{ fieldtype: "Section Break", label: __("Size") },
+				{ fieldname: "size_list", fieldtype: "HTML" },
+				{ fieldtype: "Section Break", label: __("Qty") },
+				{ fieldname: "qty_grid", fieldtype: "HTML" },
+			],
+			primary_action_label: __("Add to Order"),
+			primary_action: () => this.apply() && this.dialog.hide(),
+			secondary_action_label: __("Add and Next Style"),
+			secondary_action: () => this.apply() && this.next_style(),
+		});
+		this.dialog.$wrapper.addClass("add-items-dialog").on("hidden.bs.modal", () => this.dialog.$wrapper.remove());
+		$(`<style>
+			.add-items-dialog .ai-chip { display: inline-flex; align-items: center; gap: 6px; margin: 0 6px 6px 0; padding: 2px 4px 2px 10px; border: 1px solid var(--border-color); border-radius: 12px; background: var(--subtle-fg); font-size: 13px; }
+			.add-items-dialog .ai-chip button { border: 0; background: none; padding: 0 4px; line-height: 1; color: var(--text-muted); }
+			.add-items-dialog .ai-sizes { display: grid; grid-template-columns: repeat(auto-fill, minmax(90px, 1fr)); gap: 4px 12px; max-height: 190px; overflow-y: auto; }
+			.add-items-dialog .ai-sizes label { display: flex; align-items: center; margin: 0; padding: 3px 0; cursor: pointer; }
+			.add-items-dialog .ai-links { margin-bottom: 8px; font-size: 12px; }
+			.add-items-dialog .ai-links a { margin-right: 12px; }
+			.add-items-dialog .ai-scroll { overflow-x: auto; }
+			.add-items-dialog .ai-grid { border-collapse: collapse; }
+			.add-items-dialog .ai-grid th, .add-items-dialog .ai-grid td { border: 1px solid var(--border-color); padding: 4px 6px; text-align: right; white-space: nowrap; font-size: 13px; }
+			.add-items-dialog .ai-grid th { background: var(--subtle-fg); font-weight: 500; }
+			.add-items-dialog .ai-grid .ai-name { position: sticky; left: 0; text-align: left; min-width: 150px; background: var(--fg-color); z-index: 1; }
+			.add-items-dialog .ai-grid td.ai-cell { padding: 0; }
+			.add-items-dialog .ai-grid input { width: 64px; height: 32px; border: 0; padding: 0 6px; text-align: right; background: transparent; color: var(--text-color); }
+			.add-items-dialog .ai-grid input:focus { outline: 2px solid var(--primary); outline-offset: -2px; }
+			.add-items-dialog .ai-grid .ai-total { font-weight: 600; }
+		</style>`).appendTo(this.dialog.$body);
+		this.bind();
+		this.draw();
+		// a click outside doesn't close the window and lose the entry; the close button does
+		this.dialog.get_close_btn().show();
+		this.dialog.show();
+	}
+
+	get style() {
+		return this.dialog.get_value("style") || "";
+	}
+
+	get colorway() {
+		return (this.dialog.get_value("colorway") || "").trim();
+	}
+
+	wrapper(fieldname) {
+		return this.dialog.get_field(fieldname).$wrapper;
+	}
+
+	// rows of this style and colorway already in the order
+	order_rows() {
+		return (this.frm.doc.items || []).filter(
+			(r) => this.style && r.style === this.style && (r.colorway || "").trim() === this.colorway
+		);
+	}
+
+	style_changed() {
+		if (this.style === this.last_style) return;
+		this.last_style = this.style;
+		this.typed = {};
+		this.load_rows(true);
+	}
+
+	colorway_changed() {
+		if (this.colorway === this.last_colorway) return;
+		this.last_colorway = this.colorway;
+		this.load_rows();
+	}
+
+	// Show what the order already has. For a new style the selection made for the last one is kept.
+	load_rows(replace) {
+		const rows = this.order_rows();
+		if (rows.length) {
+			const values = (field, selected) => [
+				...new Set([...(replace ? [] : selected), ...rows.map((r) => r[field]).filter(Boolean)]),
+			];
+			this.colors = values("color", this.colors);
+			this.teams = values("team", this.teams);
+			this.sizes = new Set(values("size", [...this.sizes]));
+		}
+		this.draw();
+	}
+
+	// the picked color or team moves from the field to the list below it
+	pick(fieldname, list) {
+		const value = this.dialog.get_value(fieldname);
+		if (!value) return;
+		if (!list.includes(value)) list.push(value);
+		this.dialog.set_value(fieldname, "");
+		this.draw();
+	}
+
+	draw() {
+		const esc = frappe.utils.escape_html;
+		const chips = (field, list) =>
+			this.wrapper(`${field}_list`).html(
+				list.map((v, i) => `<span class="ai-chip">${esc(v)}<button type="button" data-field="${field}" data-i="${i}" title="${__("Remove")}">&times;</button></span>`).join("")
+			);
+		chips("color", this.colors);
+		chips("team", this.teams);
+		this.wrapper("size_list").html(
+			`<div class="ai-links"><a data-sizes="all">${__("Select All")}</a><a data-sizes="none">${__("Clear")}</a></div>
+			<div class="ai-sizes">${this.all_sizes
+				.map((s, i) => `<label><input type="checkbox" data-i="${i}" ${this.sizes.has(s) ? "checked" : ""}>${esc(s)}</label>`)
+				.join("")}</div>`
+		);
+		this.draw_grid();
+	}
+
+	draw_grid() {
+		const esc = frappe.utils.escape_html;
+		const $grid = this.wrapper("qty_grid");
+		this.grid_sizes = this.all_sizes.filter((s) => this.sizes.has(s));
+		this.existing = {};
+		const no_team = new Set();
+		this.order_rows().forEach((r) => {
+			this.existing[this.key(r.color, r.team, r.size)] = r;
+			if (!r.team) no_team.add(r.color);
+		});
+		this.grid_rows = [];
+		this.colors.forEach((color) => {
+			if (!this.teams.length || no_team.has(color)) this.grid_rows.push({ color, team: "" });
+			this.teams.forEach((team) => this.grid_rows.push({ color, team }));
+		});
+		if (!this.style || !this.grid_rows.length || !this.grid_sizes.length) {
+			this.grid_rows = [];
+			$grid.html(`<div class="text-muted">${__("Select Style, Color and Size to enter the quantities.")}</div>`);
+			return;
+		}
+		$grid.html(`
+			${this.grid_rows.length > 1 ? `<div class="ai-links"><a class="ai-copy">${__("Copy first row to all rows")}</a></div>` : ""}
+			<div class="ai-scroll"><table class="ai-grid">
+				<thead><tr><th class="ai-name">${__("Color")}${this.teams.length ? " / " + __("Team") : ""}</th>
+					${this.grid_sizes.map((s) => `<th>${esc(s)}</th>`).join("")}<th>${__("Total")}</th></tr></thead>
+				<tbody>${this.grid_rows
+					.map((r, y) => `<tr><td class="ai-name">${esc([r.color, r.team].filter(Boolean).join(" / "))}</td>
+						${this.grid_sizes
+							.map((s, x) => `<td class="ai-cell"><input type="text" inputmode="numeric" autocomplete="off" data-y="${y}" data-x="${x}" value="${this.qty(y, x) || ""}" aria-label="${esc([r.color, r.team, s].filter(Boolean).join(" "))}"></td>`)
+							.join("")}<td class="ai-total" data-row-total="${y}"></td></tr>`)
+					.join("")}</tbody>
+				<tfoot><tr><td class="ai-name ai-total">${__("Total")}</td>
+					${this.grid_sizes.map((s, x) => `<td class="ai-total" data-col-total="${x}"></td>`).join("")}<td class="ai-total" data-grand-total></td></tr></tfoot>
+			</table></div>
+			<div class="text-muted small" style="margin-top:8px">${__("Quantities can be pasted from Excel. Clear a quantity to remove its row from the order.")}</div>`);
+		this.show_totals();
+	}
+
+	key(color, team, size) {
+		return JSON.stringify([color, team || "", size]);
+	}
+
+	cell_key(y, x) {
+		const r = this.grid_rows[y];
+		return this.key(r.color, r.team, this.grid_sizes[x]);
+	}
+
+	qty(y, x) {
+		const key = this.cell_key(y, x);
+		return cint(key in this.typed ? this.typed[key] : this.existing[key] && this.existing[key].qty);
+	}
+
+	input(y, x) {
+		return this.wrapper("qty_grid").find(`input[data-y="${y}"][data-x="${x}"]`);
+	}
+
+	set_qty(y, x, value) {
+		if (!this.grid_rows[y] || x >= this.grid_sizes.length) return;
+		const qty = this.clean(value);
+		this.typed[this.cell_key(y, x)] = qty;
+		this.input(y, x).val(qty);
+	}
+
+	// "1,200" and "1200.00" from Excel are 1200; anything else that is not a number is left empty
+	clean(value) {
+		const text = String(value == null ? "" : value).trim().replace(/,/g, "").replace(/\.0*$/, "");
+		return /^\d+$/.test(text) ? String(cint(text) || "") : "";
+	}
+
+	show_totals() {
+		const $grid = this.wrapper("qty_grid");
+		const cols = this.grid_sizes.map(() => 0);
+		let grand = 0;
+		this.grid_rows.forEach((r, y) => {
+			let total = 0;
+			this.grid_sizes.forEach((s, x) => {
+				const qty = this.qty(y, x);
+				total += qty;
+				cols[x] += qty;
+			});
+			grand += total;
+			$grid.find(`[data-row-total="${y}"]`).text(total || "");
+		});
+		cols.forEach((total, x) => $grid.find(`[data-col-total="${x}"]`).text(total || ""));
+		$grid.find("[data-grand-total]").text(grand || "");
+	}
+
+	bind() {
+		const $body = this.dialog.$body;
+		const cell = (el) => [cint($(el).attr("data-y")), cint($(el).attr("data-x"))];
+		$body.on("click", ".ai-chip button", (e) => {
+			const list = $(e.currentTarget).attr("data-field") === "color" ? this.colors : this.teams;
+			list.splice(cint($(e.currentTarget).attr("data-i")), 1);
+			this.draw();
+		});
+		$body.on("change", ".ai-sizes input", (e) => {
+			const size = this.all_sizes[cint($(e.currentTarget).attr("data-i"))];
+			e.currentTarget.checked ? this.sizes.add(size) : this.sizes.delete(size);
+			this.draw_grid();
+		});
+		$body.on("click", "[data-sizes]", (e) => {
+			this.sizes = new Set($(e.currentTarget).attr("data-sizes") === "all" ? this.all_sizes : []);
+			this.draw();
+		});
+		$body.on("click", ".ai-copy", () => {
+			for (let y = 1; y < this.grid_rows.length; y++) {
+				this.grid_sizes.forEach((s, x) => this.set_qty(y, x, this.qty(0, x)));
+			}
+			this.show_totals();
+		});
+		$body.on("input", ".ai-grid input", (e) => {
+			const [y, x] = cell(e.currentTarget);
+			const digits = e.currentTarget.value.replace(/\D/g, "");
+			if (digits !== e.currentTarget.value) e.currentTarget.value = digits;
+			this.typed[this.cell_key(y, x)] = digits;
+			this.show_totals();
+		});
+		$body.on("focus", ".ai-grid input", (e) => e.currentTarget.select());
+		$body.on("keydown", ".ai-grid input", (e) => {
+			const step = { Enter: 1, ArrowDown: 1, ArrowUp: -1 }[e.key];
+			if (!step) return;
+			e.preventDefault();
+			e.stopPropagation();
+			const [y, x] = cell(e.currentTarget);
+			// Enter on the last row goes to the top of the next size
+			const last = e.key === "Enter" && y === this.grid_rows.length - 1;
+			(last ? this.input(0, x + 1) : this.input(y + step, x)).trigger("focus");
+		});
+		$body.on("paste", ".ai-grid input", (e) => {
+			e.preventDefault();
+			const [y, x] = cell(e.currentTarget);
+			const text = e.originalEvent.clipboardData.getData("text").replace(/\r/g, "").replace(/\n+$/, "");
+			text.split("\n").forEach((line, dy) =>
+				line.split("\t").forEach((value, dx) => this.set_qty(y + dy, x + dx, value))
+			);
+			this.show_totals();
+		});
+	}
+
+	// Write the grid into Style Detail. Only rows shown in the grid are touched.
+	apply() {
+		const frm = this.frm;
+		if (frm.doc.name !== this.docname) {
+			frappe.msgprint(__("Another Customer Order is open now. Close this window and click Add Items again."));
+			return false;
+		}
+		if (!this.grid_rows.length) {
+			frappe.msgprint(__("Select Style, Color and Size, and enter the quantities."));
+			return false;
+		}
+		const add = [], update = [], remove = [];
+		this.grid_rows.forEach((r, y) =>
+			this.grid_sizes.forEach((size, x) => {
+				const qty = this.qty(y, x);
+				const row = this.existing[this.cell_key(y, x)];
+				if (row && !qty) remove.push(row);
+				else if (row && qty !== row.qty) update.push([row, qty]);
+				else if (!row && qty) add.push({ style: this.style, colorway: this.colorway, team: r.team, color: r.color, size, qty });
+			})
+		);
+		if (!add.length && !update.length && !remove.length) {
+			if (Object.keys(this.existing).length) return true;
+			frappe.msgprint(__("Enter at least one quantity."));
+			return false;
+		}
+
+		const revise = ["Confirmed", "In Production"].includes(frm.doc.status);
+		// the empty first row of a new order
+		const blank = (frm.doc.items || []).filter((r) => !r.style && !r.color && !r.size && !r.qty);
+		[...blank, ...remove].forEach((r) => frappe.model.clear_doc(r.doctype, r.name));
+		update.forEach(([row, qty]) => (row.qty = qty));
+		add.forEach((values) => frm.add_child("items", values));
+		frm.dirty();
+		if (revise && !frm.revising) {
+			frm.revising = true;
+			frm.refresh();
+		}
+		frm.refresh_field("items");
+		update_total(frm);
+		let message = __("{0} rows added, {1} updated, {2} removed.", [add.length, update.length, remove.length]);
+		if (revise) message += " " + __("Enter the Revision Reason and save.");
+		frappe.show_alert({ message, indicator: "green" });
+		return true;
+	}
+
+	// Sizes, colors and teams stay selected for the next style.
+	next_style() {
+		this.typed = {};
+		this.last_style = "";
+		this.last_colorway = "";
+		this.dialog.set_values({ style: "", colorway: "" });
+		this.draw();
+		this.dialog.get_field("style").$input.trigger("focus");
+	}
 }
