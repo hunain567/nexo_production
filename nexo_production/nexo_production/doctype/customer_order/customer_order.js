@@ -285,6 +285,8 @@ class AddItemsDialog {
 		this.sizes = new Set();
 		// sizes of the chosen Size Type, in its order
 		this.type_sizes = [];
+		this.last_type = "";
+		this.show_all = false;
 		// one line per color, colorway and team; qty by size, and the order's own rows by size
 		this.lines = [];
 		this.make();
@@ -307,6 +309,13 @@ class AddItemsDialog {
 					read_only: this.frm.doc.customer && (this.frm.doc.items || []).some((r) => r.style) ? 1 : 0,
 					onchange: () => this.customer_changed(),
 				},
+				{ fieldtype: "Column Break" },
+				{
+					fieldname: "customer_po_number", fieldtype: "Data", label: __("Customer PO Number"), reqd: 1,
+					default: this.frm.doc.customer_po_number,
+					onchange: () => this.set_po_number(),
+				},
+				{ fieldtype: "Section Break", hide_border: 1 },
 				{
 					fieldname: "style", fieldtype: "Link", label: __("Style"), options: "Style", reqd: 1,
 					read_only: edit && has_plm ? 1 : 0,
@@ -344,7 +353,12 @@ class AddItemsDialog {
 					? remove_style(this.frm, edit, () => this.dialog.hide())
 					: this.apply(() => this.next_style()),
 		});
-		this.dialog.$wrapper.addClass("add-items-dialog").on("hidden.bs.modal", () => this.dialog.$wrapper.remove());
+		this.dialog.$wrapper.addClass("add-items-dialog").on("hidden.bs.modal", () => {
+			$(document).off("hidden.bs.modal.add_items");
+			this.dialog.$wrapper.remove();
+		});
+		// a message or prompt closed on top of this window stops it from scrolling
+		$(document).on("hidden.bs.modal.add_items", () => $("body").addClass("modal-open"));
 		$(`<style>
 			.add-items-dialog .ai-chip { display: inline-flex; align-items: center; gap: 6px; margin: 0 6px 6px 0; padding: 2px 4px 2px 10px; border: 1px solid var(--border-color); border-radius: 12px; background: var(--subtle-fg); font-size: 13px; }
 			.add-items-dialog .ai-chip button, .add-items-dialog .ai-act button { border: 0; background: none; padding: 0 4px; line-height: 1; color: var(--text-muted); }
@@ -419,6 +433,11 @@ class AddItemsDialog {
 		this.dialog.set_value("size_type", "").then(() => this.set_size_type());
 	}
 
+	set_po_number() {
+		const po = (this.dialog.get_value("customer_po_number") || "").trim();
+		if (po && po !== (this.frm.doc.customer_po_number || "")) this.frm.set_value("customer_po_number", po);
+	}
+
 	style_changed() {
 		const style = this.style;
 		if (style === this.last_style) return;
@@ -468,17 +487,46 @@ class AddItemsDialog {
 		if (type) localStorage.setItem(this.size_type_key(), type);
 		const show = (sizes) => {
 			if (type !== this.last_type) return;
+			this.show_all = false;
 			this.type_sizes = sizes.filter((s) => this.all_sizes.includes(s));
-			if (type) this.sizes = new Set([...this.sizes].filter((s) => this.type_sizes.includes(s) || this.lines.some((l) => cint(l.qty[s]))));
+			this.sizes = new Set([...this.sizes].filter((s) => this.type_sizes.includes(s) || this.lines.some((l) => cint(l.qty[s]))));
 			this.draw();
 		};
 		if (!type) show([]);
 		else frappe.db.get_doc("Size Type", type).then((doc) => show(doc.sizes.map((r) => r.size)));
 	}
 
+	// Sizes of the Size Type and the ticked ones; all of them only when asked for.
 	shown_sizes() {
-		if (!this.type_sizes.length) return this.all_sizes;
+		if (this.show_all) return this.all_sizes;
 		return [...this.type_sizes, ...this.all_sizes.filter((s) => this.sizes.has(s) && !this.type_sizes.includes(s))];
+	}
+
+	add_size() {
+		const type = this.last_type;
+		frappe.prompt(
+			{
+				fieldname: "size", fieldtype: "Data", label: __("Size"), reqd: 1,
+				description: type ? __("Added to Size Type {0} too", [frappe.utils.escape_html(type)]) : "",
+			},
+			({ size }) =>
+				frappe
+					.call({
+						method: "nexo_production.nexo_production.doctype.size_type.size_type.add_size",
+						args: { size, size_type: type },
+						freeze: true,
+					})
+					.then((r) => {
+						const name = r.message;
+						if (!this.all_sizes.includes(name)) this.all_sizes.push(name);
+						if (type && type === this.last_type && !this.type_sizes.includes(name)) this.type_sizes.push(name);
+						this.sizes.add(name);
+						this.draw();
+						frappe.show_alert({ message: __("Size {0} added.", [frappe.utils.escape_html(name)]), indicator: "green" });
+					}),
+			__("Add Size"),
+			__("Add")
+		);
 	}
 
 	// the picked color moves from the field into the lines
@@ -504,11 +552,15 @@ class AddItemsDialog {
 				.map((v) => `<span class="ai-chip">${esc(v)}<button type="button" data-value="${encodeURIComponent(v)}" title="${__("Remove")}">&times;</button></span>`)
 				.join("")
 		);
+		const shown = this.shown_sizes();
+		const link = (action, label) => `<a data-sizes="${action}">${label}</a>`;
 		this.wrapper("size_list").html(
-			`<div class="ai-links"><a data-sizes="all">${__("Select All")}</a><a data-sizes="none">${__("Clear")}</a></div>
-			<div class="ai-sizes">${this.shown_sizes()
+			`${this.last_type || this.show_all ? "" : `<div class="text-muted" style="margin-bottom:6px">${__("Select a Size Type to see its sizes.")}</div>`}
+			<div class="ai-links">${shown.length ? link("all", __("Select All")) + link("none", __("Clear")) : ""}${this.show_all ? "" : link("show", __("Show All Sizes"))}</div>
+			<div class="ai-sizes">${shown
 				.map((s) => `<label><input type="checkbox" data-size="${encodeURIComponent(s)}" ${this.sizes.has(s) ? "checked" : ""}>${esc(s)}</label>`)
-				.join("")}</div>`
+				.join("")}</div>
+			${frappe.model.can_create("Size") ? `<button type="button" class="btn btn-default btn-xs ai-add-size" style="margin-top:8px">${frappe.utils.icon("add", "xs")} ${__("Add Size")}</button>` : ""}`
 		);
 		this.draw_grid();
 	}
@@ -599,9 +651,12 @@ class AddItemsDialog {
 			this.draw_grid();
 		});
 		$body.on("click", "[data-sizes]", (e) => {
-			this.sizes = new Set($(e.currentTarget).attr("data-sizes") === "all" ? this.shown_sizes() : []);
+			const action = $(e.currentTarget).attr("data-sizes");
+			if (action === "show") this.show_all = true;
+			else this.sizes = new Set(action === "all" ? this.shown_sizes() : []);
 			this.draw();
 		});
+		$body.on("click", ".ai-add-size", () => this.add_size());
 		$body.on("click", ".ai-copy", () => {
 			for (let y = 1; y < this.lines.length; y++) {
 				this.grid_sizes.forEach((s, x) => this.set_qty(y, x, this.qty(0, x)));
@@ -657,6 +712,11 @@ class AddItemsDialog {
 			frappe.msgprint(__("Select the Style."));
 			return;
 		}
+		if (!(this.dialog.get_value("customer_po_number") || "").trim()) {
+			frappe.msgprint(__("Enter the Customer PO Number."));
+			return;
+		}
+		this.set_po_number();
 		const old_rows = this.style_rows(this.edit_style || style);
 		const add = [], update = [], keep = new Set();
 		for (const l of this.lines) {
