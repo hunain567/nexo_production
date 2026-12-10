@@ -7,7 +7,7 @@ app_license = "MIT"
 required_apps = ["erpnext"]
 
 app_include_css = ["/assets/nexo_production/css/theme.css"]
-app_include_js = ["/assets/nexo_production/js/paste_upload.js", "/assets/nexo_production/js/background_submit.js"]
+app_include_js = ["/assets/nexo_production/js/paste_upload.js"]
 
 after_migrate = ["nexo_production.install.after_migrate"]
 
@@ -36,4 +36,6 @@ doctype_js = {
 	'Customer Order': 'public/js/cutting_plan_dialog.js',
 	'PLM': 'public/js/cutting_plan_dialog.js',
 	'Cutting Plan': 'public/js/cutting_plan_dialog.js',
+	'Cutting Entry': 'public/js/production_submit.js',
+	'Master Production Tool': 'public/js/production_submit.js',
 }

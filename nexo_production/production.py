@@ -1,6 +1,9 @@
 """Stores of the production flow: each operation puts its output in its own warehouse,
 raw materials (fabric, accessories, packing) come from the default store."""
 
+import time
+from contextlib import contextmanager
+
 import frappe
 from frappe import _
 from frappe.utils import flt
@@ -229,8 +232,10 @@ def book_work_order(work_order, qty, posting_date=None, **links):
 		se.posting_date = posting_date
 	se.update(links)
 	se.customer_order = frappe.db.get_value("Work Order", work_order, "customer_order")
-	se.insert()
+	# submitted as it is made: insert and then submit would validate it all twice
 	se.submit()
+	if frappe.flags.after_production_booking:
+		frappe.flags.after_production_booking()
 	return se.name
 
 
@@ -387,25 +392,51 @@ def allow_zero_rate_in_production(doc, method=None):
 
 
 BACKGROUND_SUBMIT = ("Cutting Entry", "Master Production Tool")
+SUBMIT_STOPPED_AFTER = 300  # seconds without a new Stock Entry
+
+
+def submit_job_id(doctype, name):
+	return f"production_submit||{doctype}||{name}"
+
+
+def submit_state_key(doctype, name):
+	return f"production_submit:{doctype}:{name}"
+
+
+def set_submit_state(doctype, name, **state):
+	state["at"] = time.time()
+	frappe.cache().set_value(submit_state_key(doctype, name), state, expires_in_sec=3600)
+
+
+def is_submitting(doctype, name, state):
+	"""Waiting or running. A worker that was killed leaves its job behind as running: when nothing has been
+	booked for a while it is taken as stopped (it saved nothing, and may be submitted again)."""
+	from frappe.utils.background_jobs import is_job_enqueued
+
+	if state.get("state") not in ("queued", "running") or not is_job_enqueued(submit_job_id(doctype, name)):
+		return False
+	return state["state"] == "queued" or time.time() - flt(state.get("at")) < SUBMIT_STOPPED_AFTER
 
 
 @frappe.whitelist()
 def submit_in_background(doctype, name):
-	"""Submit a production booking in the background: it makes many Stock Entries and would time out."""
+	"""Submit a production booking in the background: it makes many Stock Entries and would time out.
+	What can stop it (no Work Order, no stock) is checked here first, so the user sees it at once."""
 	if doctype not in BACKGROUND_SUBMIT:
 		frappe.throw(_("Background submit is not allowed for {0}.").format(doctype))
 	doc = frappe.get_doc(doctype, name)
 	doc.check_permission("submit")
 	if doc.docstatus != 0:
 		frappe.throw(_("{0} is already submitted.").format(name))
-	key = "bg_submit:{0}:{1}".format(doctype, name)
-	if frappe.cache().get_value(key):
+	if is_submitting(doctype, name, frappe.cache().get_value(submit_state_key(doctype, name)) or {}):
 		frappe.throw(_("{0} is already being submitted. Please wait.").format(name))
-	frappe.cache().set_value(key, 1, expires_in_sec=3600)
+	doc.run_method("before_submit")
+	set_submit_state(doctype, name, state="queued")
 	frappe.enqueue(
 		"nexo_production.production.run_background_submit",
 		queue="long",
 		timeout=3600,
+		job_id=submit_job_id(doctype, name),
 		enqueue_after_commit=True,
 		doctype=doctype,
 		name=name,
@@ -413,28 +444,85 @@ def submit_in_background(doctype, name):
 	return _("Submitting in the background. You can keep working; this page refreshes when it is done.")
 
 
+@frappe.whitelist()
+def get_submit_state(doctype, name):
+	"""How far a background submit is, for the form to show: queued / running / failed / done / lost / None."""
+	from frappe.utils.background_jobs import get_workers
+
+	if doctype not in BACKGROUND_SUBMIT:
+		frappe.throw(_("Background submit is not allowed for {0}.").format(doctype))
+	frappe.has_permission(doctype, "read", name, throw=True)
+	if frappe.db.get_value(doctype, name, "docstatus") != 0:
+		return {"state": "done"}
+	state = frappe.cache().get_value(submit_state_key(doctype, name)) or {}
+	if state.get("state") == "failed" and state.get("modified") != str(frappe.db.get_value(doctype, name, "modified")):
+		# changed since: the old reason may not hold any more
+		return {}
+	if state.get("state") in ("queued", "running"):
+		if not is_submitting(doctype, name, state):
+			# the worker was stopped in the middle; nothing of it was saved
+			return {"state": "lost"}
+		if state["state"] == "queued" and not get_workers():
+			return {"state": "no_worker"}
+	return state
+
+
 def run_background_submit(doctype, name):
-	key = "bg_submit:{0}:{1}".format(doctype, name)
+	done = {"entries": 0}
+
+	def count():
+		done["entries"] += 1
+		set_submit_state(doctype, name, state="running", done=done["entries"], total=total)
+
+	total = 0
 	try:
 		doc = frappe.get_doc(doctype, name)
-		doc.submit()
+		total = len(doc.bookings())
+		set_submit_state(doctype, name, state="running", done=0, total=total)
+		frappe.flags.after_production_booking = count
+		with production_plans_at_end():
+			doc.submit()
 		frappe.db.commit()
-		frappe.publish_realtime(
-			"nexo_bg_submit",
-			{"doctype": doctype, "name": name, "ok": 1, "message": _("{0} submitted.").format(name)},
-			user=frappe.session.user,
-		)
+		set_submit_state(doctype, name, state="done")
+		ok, message = 1, _("{0} submitted.").format(name)
 	except Exception as e:
 		frappe.db.rollback()
 		frappe.log_error(title="Background submit failed: " + name)
-		frappe.publish_realtime(
-			"nexo_bg_submit",
-			{"doctype": doctype, "name": name, "ok": 0,
-			 "message": _("{0} could not be submitted: {1}").format(name, frappe.utils.strip_html(str(e)))},
-			user=frappe.session.user,
+		ok, message = 0, _("{0} could not be submitted: {1}").format(name, frappe.utils.strip_html(str(e)))
+		set_submit_state(
+			doctype, name, state="failed", message=message, modified=str(frappe.db.get_value(doctype, name, "modified"))
 		)
 	finally:
-		frappe.cache().delete_value(key)
+		frappe.flags.after_production_booking = None
+	frappe.publish_realtime(
+		"nexo_bg_submit", {"doctype": doctype, "name": name, "ok": ok, "message": message}, user=frappe.session.user
+	)
+
+
+@contextmanager
+def production_plans_at_end():
+	"""Every Manufacture entry makes ERPNext load its whole Production Plan to refresh the plan's status, the
+	same for each sub-assembly. In a background submit that is done once per plan, after the last entry.
+	Only for background jobs: each runs in a process of its own."""
+	from erpnext.manufacturing.doctype.work_order.work_order import WorkOrder
+
+	original = WorkOrder.update_production_plan_status
+	waiting = {}
+
+	def later(work_order):
+		if work_order.production_plan_item:
+			# a finished item: its own row of the plan is updated
+			original(work_order)
+		else:
+			waiting[work_order.production_plan] = work_order.name
+
+	WorkOrder.update_production_plan_status = later
+	try:
+		yield
+	finally:
+		WorkOrder.update_production_plan_status = original
+	for work_order in waiting.values():
+		original(frappe.get_doc("Work Order", work_order))
 
 
 def set_style_markers(doc, method=None):

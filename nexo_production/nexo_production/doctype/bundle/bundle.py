@@ -18,7 +18,7 @@ class Bundle(Document):
 
 	def route(self):
 		"""Operations from Cutting on, in order."""
-		ops = plm_route(frappe.get_doc("PLM", self.plm))
+		ops = plm_route(frappe.get_cached_doc("PLM", self.plm))
 		start = next(i for i, r in enumerate(ops) if r.stage == "part")
 		return ops[start:]
 
