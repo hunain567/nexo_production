@@ -1,0 +1,349 @@
+// PLM: Parts, fabrics, markers, consumption and contrast colors entered in one window.
+frappe.provide("nexo_production");
+
+nexo_production.PartsDialog = class PartsDialog {
+	constructor(frm) {
+		this.frm = frm;
+		// one row per part; the other fields of a part already in the PLM are kept as they are
+		this.rows = (frm.doc.parts || []).map((p) => ({
+			part_name: p.part_name,
+			fabric: p.fabric || "",
+			marker: p.marker || "",
+			marker_typed: true,
+			flags: Object.fromEntries(PROCESSES.map(([f]) => [f, cint(p[f])])),
+		}));
+		this.consumption = {};
+		(frm.doc.markers || []).forEach((m) => (this.consumption[m.marker] = flt(m.consumption)));
+		this.colors = {};
+		(frm.doc.marker_colors || []).forEach((r) => (this.colors[color_key(r.garment_color, r.team, r.marker)] = r.fabric_color));
+		this.fabric_info = {};
+		this.make();
+	}
+
+	make() {
+		this.dialog = new frappe.ui.Dialog({
+			title: __("Parts and Fabric"),
+			size: "extra-large",
+			static: true,
+			no_submit_on_enter: true,
+			fields: [
+				{
+					fieldname: "part", fieldtype: "Link", options: "Part", label: __("Part"),
+					description: __("Select one or more parts"),
+					get_query: () => ({ filters: { disabled: 0, name: ["not in", this.rows.map((r) => r.part_name)] } }),
+				},
+				{ fieldtype: "Column Break" },
+				{
+					fieldname: "fabric_all", fieldtype: "Link", options: "Item", label: __("Fabric for All Parts"),
+					get_query: () => ({ filters: { disabled: 0 } }),
+					onchange: () => this.fabric_for_all(),
+				},
+				{ fieldtype: "Section Break", hide_border: 1 },
+				{ fieldname: "parts_html", fieldtype: "HTML" },
+				{ fieldtype: "Section Break", label: __("Markers") },
+				{ fieldname: "markers_html", fieldtype: "HTML" },
+				{ fieldtype: "Section Break", label: __("Fabric Colors"), collapsible: 1, collapsed: 1,
+					description: __("Change only where a part is cut in another color, e.g. white sleeves on a black body.") },
+				{ fieldname: "colors_html", fieldtype: "HTML" },
+			],
+			primary_action_label: __("Update"),
+			primary_action: () => this.apply(),
+		});
+		$(`<style>
+			.plm-parts-dialog table { width: 100%; border-collapse: collapse; }
+			.plm-parts-dialog th, .plm-parts-dialog td { border: 1px solid var(--border-color); padding: 4px 6px; vertical-align: middle; }
+			.plm-parts-dialog th { background: var(--subtle-fg); font-weight: 600; font-size: 12px; white-space: nowrap; }
+			.plm-parts-dialog td.c, .plm-parts-dialog th.c { text-align: center; }
+			.plm-parts-dialog td .frappe-control { margin: 0; }
+			.plm-parts-dialog td .form-group { margin: 0; }
+			.plm-parts-dialog td .help-box, .plm-parts-dialog td .control-label { display: none; }
+			.plm-parts-dialog input.pd-in { width: 100%; border: 0; background: var(--control-bg); border-radius: 4px; padding: 3px 6px; }
+			.plm-parts-dialog input.pd-num { text-align: right; }
+			.plm-parts-dialog .pd-x { border: 0; background: none; color: var(--text-muted); }
+			.plm-parts-dialog .text-muted { font-size: 12px; }
+			.plm-parts-dialog .pd-name { padding: 2px 4px 0; }
+		</style>`).appendTo(this.dialog.$body);
+		this.dialog.$wrapper.addClass("plm-parts-dialog");
+		this.dialog.get_close_btn().show();
+		this.pick_parts();
+		this.bind();
+		this.dialog.show();
+		this.load_fabrics(this.rows.map((r) => r.fabric)).then(() => this.draw());
+	}
+
+	// a part picked from the list is added at once and the list opens again for the next one
+	pick_parts() {
+		const field = this.dialog.get_field("part");
+		field.parse_validate_and_set_in_model = (value) => {
+			const text = cstr(value).trim();
+			field.$input.val("");
+			if (!text) return Promise.resolve();
+			return frappe.db.get_value("Part", text, "name").then((r) => {
+				const name = (r.message || {}).name;
+				if (!name) return frappe.show_alert({ message: __("Part {0} not found", [frappe.utils.escape_html(text)]), indicator: "orange" });
+				this.add_part(name);
+			});
+		};
+		field.new_doc = () => this.new_part(field.get_input_value());
+		field.$input.on("focus", () => (field.$input.cache = {}));
+		field.$input.on("awesomplete-selectcomplete", () => {
+			field.$input.val("");
+			field.$input.cache = {};
+			setTimeout(() => field.$input.is(":focus") && field.$input.trigger("input"), 300);
+		});
+	}
+
+	add_part(name) {
+		if (this.rows.some((r) => r.part_name === name)) return;
+		const fabric = this.dialog.get_value("fabric_all") || (this.rows[0] || {}).fabric || "";
+		this.rows.push({ part_name: name, fabric, marker: "", marker_typed: false, flags: {} });
+		this.draw();
+	}
+
+	new_part(name) {
+		const dialog = new frappe.ui.Dialog({
+			title: __("New Part"),
+			static: true,
+			fields: [{ fieldname: "part_name", fieldtype: "Data", label: __("Part Name"), reqd: 1, default: cstr(name).trim() }],
+			primary_action_label: __("Save"),
+			primary_action: (values) =>
+				frappe
+					.call({ method: "frappe.client.insert", args: { doc: { doctype: "Part", part_name: values.part_name.trim() } }, freeze: true })
+					.then((r) => {
+						dialog.hide();
+						const field = this.dialog.get_field("part");
+						field.$input.val("");
+						field.$input.cache = {};
+						this.add_part(r.message.name);
+					}),
+		});
+		dialog.get_close_btn().show();
+		dialog.show();
+	}
+
+	fabric_for_all() {
+		const fabric = this.dialog.get_value("fabric_all");
+		const field = this.dialog.get_field("fabric_all");
+		if (!fabric) return field.set_description("");
+		this.rows.forEach((r) => (r.fabric = fabric));
+		this.load_fabrics([fabric]).then(() => {
+			field.set_description(frappe.utils.escape_html((this.fabric_info[fabric] || {}).item_name || ""));
+			this.draw();
+		});
+	}
+
+	load_fabrics(fabrics) {
+		const missing = [...new Set(fabrics.filter((f) => f && !this.fabric_info[f]))];
+		if (!missing.length) return Promise.resolve();
+		return frappe.db
+			.get_list("Item", { filters: { name: ["in", missing] }, fields: ["name", "item_name", "stock_uom"], limit: 0 })
+			.then((items) => items.forEach((i) => (this.fabric_info[i.name] = i)));
+	}
+
+	// Parts of the same fabric share a marker, unless one was typed: M-01, M-02...
+	set_markers() {
+		const by_fabric = {};
+		const used = new Set(this.rows.filter((r) => r.marker_typed && r.marker).map((r) => r.marker));
+		this.rows.forEach((r) => {
+			if (r.marker_typed && r.marker) by_fabric[r.fabric] = by_fabric[r.fabric] || r.marker;
+		});
+		// new markers are named like the ones already there: M1, M2 or M-01, M-02
+		const sample = [...used].find((m) => /^M-?\d+$/i.test(m)) || "M-01";
+		const dash = sample.includes("-"), width = dash ? sample.split("-")[1].length : 1;
+		const name = (i) => (dash ? `M-${String(i).padStart(width, "0")}` : `M${i}`);
+		let n = 1;
+		const next = () => {
+			let m;
+			do m = name(n++);
+			while (used.has(m));
+			used.add(m);
+			return m;
+		};
+		this.rows.forEach((r) => {
+			if (r.marker_typed && r.marker) return;
+			r.marker = by_fabric[r.fabric] || (by_fabric[r.fabric] = next());
+		});
+	}
+
+	markers() {
+		const list = {};
+		this.rows.forEach((r) => {
+			const m = (list[r.marker] = list[r.marker] || { marker: r.marker, fabric: r.fabric, parts: [] });
+			m.parts.push(r.part_name);
+		});
+		return Object.values(list);
+	}
+
+	draw() {
+		this.set_markers();
+		const esc = frappe.utils.escape_html;
+		const $parts = this.dialog.fields_dict.parts_html.$wrapper;
+		if (!this.rows.length) {
+			$parts.html(`<div class="text-muted">${__("Select the parts of this garment above.")}</div>`);
+		} else {
+			$parts.html(`<table>
+				<thead><tr><th>${__("Part")}</th><th style="width:34%">${__("Fabric")}</th><th style="width:9%">${__("Marker")}</th>
+					${PROCESSES.map(([, label]) => `<th class="c">${__(label)}</th>`).join("")}<th></th></tr></thead>
+				<tbody>${this.rows
+					.map(
+						(r, i) => `<tr data-i="${i}"><td><b>${esc(r.part_name)}</b></td><td class="pd-fabric"></td>
+						<td><input class="pd-in pd-marker" value="${esc(r.marker)}"></td>
+						${PROCESSES.map(([f]) => `<td class="c"><input type="checkbox" data-flag="${f}" ${r.flags[f] ? "checked" : ""}></td>`).join("")}
+						<td class="c"><button type="button" class="pd-x pd-remove" title="${__("Remove")}">&times;</button></td></tr>`
+					)
+					.join("")}</tbody></table>`);
+			$parts.find("td.pd-fabric").each((i, td) => this.fabric_control(td, this.rows[i]));
+		}
+		this.draw_markers();
+		this.draw_colors();
+	}
+
+	fabric_control(td, row) {
+		const control = frappe.ui.form.make_control({
+			df: {
+				fieldtype: "Link", options: "Item", fieldname: "fabric",
+				get_query: () => ({ filters: { disabled: 0 } }),
+				onchange: () => {
+					const value = control.get_value();
+					if (!value || value === row.fabric) return;
+					row.fabric = value;
+					if (!row.marker_typed) row.marker = "";
+					this.load_fabrics([value]).then(() => this.draw());
+				},
+			},
+			parent: $(td),
+			render_input: true,
+		});
+		control.set_value(row.fabric);
+		// the fabric's name under its code
+		const name = (this.fabric_info[row.fabric] || {}).item_name;
+		if (name && name !== row.fabric) $(`<div class="text-muted pd-name"></div>`).text(name).appendTo(td);
+	}
+
+	draw_markers() {
+		const esc = frappe.utils.escape_html;
+		const markers = this.markers();
+		const $m = this.dialog.fields_dict.markers_html.$wrapper;
+		if (!markers.length) return $m.html(`<div class="text-muted">${__("Markers come from the parts.")}</div>`);
+		$m.html(`<table><thead><tr><th style="width:10%">${__("Marker")}</th><th>${__("Fabric")}</th><th>${__("Parts")}</th>
+			<th style="width:14%" class="c">${__("Consumption")}</th><th style="width:8%">${__("UOM")}</th></tr></thead>
+			<tbody>${markers
+				.map((m) => {
+					const info = this.fabric_info[m.fabric] || {};
+					return `<tr><td><b>${esc(m.marker)}</b></td><td>${esc(info.item_name || m.fabric || "")}</td><td>${esc(m.parts.join(", "))}</td>
+					<td><input class="pd-in pd-num pd-cons" data-marker="${esc(m.marker)}" inputmode="decimal" value="${this.consumption[m.marker] || ""}"></td>
+					<td>${esc(info.stock_uom || "")}</td></tr>`;
+				})
+				.join("")}</tbody></table>
+			<div class="text-muted" style="margin-top:4px">${__("Consumption per piece of each marker.")}</div>`);
+	}
+
+	combos() {
+		const seen = {};
+		(this.frm.doc.quantities || []).forEach((q) => (seen[JSON.stringify([q.color, q.team || ""])] = 1));
+		return Object.keys(seen).map((k) => JSON.parse(k));
+	}
+
+	draw_colors() {
+		const esc = frappe.utils.escape_html;
+		const $c = this.dialog.fields_dict.colors_html.$wrapper;
+		const markers = this.markers();
+		const combos = this.combos();
+		if (!markers.length || !combos.length) return $c.html(`<div class="text-muted">${__("Colors come from the order and the markers.")}</div>`);
+		$c.html(`<table><thead><tr><th>${__("Garment Color")}</th>${markers
+			.map((m) => `<th>${esc(m.marker)} <span class="text-muted">${esc(m.parts.join(", "))}</span></th>`)
+			.join("")}</tr></thead>
+			<tbody>${combos
+				.map(
+					([color, team], y) => `<tr><td><b>${esc(color)}</b>${team ? ` <span class="text-muted">${esc(team)}</span>` : ""}</td>
+					${markers.map((m, x) => `<td class="pd-color" data-y="${y}" data-x="${x}"></td>`).join("")}</tr>`
+				)
+				.join("")}</tbody></table>`);
+		$c.find("td.pd-color").each((i, td) => {
+			const [color, team] = combos[cint(td.dataset.y)];
+			const marker = markers[cint(td.dataset.x)].marker;
+			const key = color_key(color, team, marker);
+			const control = frappe.ui.form.make_control({
+				df: { fieldtype: "Link", options: "Color", fieldname: "fabric_color", onchange: () => (this.colors[key] = control.get_value() || color) },
+				parent: $(td),
+				render_input: true,
+			});
+			control.set_value(this.colors[key] || color);
+		});
+	}
+
+	bind() {
+		const $body = this.dialog.$body;
+		const row = (el) => this.rows[cint($(el).closest("tr").attr("data-i"))];
+		$body.on("change", ".pd-marker", (e) => {
+			const r = row(e.currentTarget);
+			r.marker = e.currentTarget.value.trim().toUpperCase();
+			r.marker_typed = !!r.marker;
+			this.draw();
+		});
+		$body.on("change", "[data-flag]", (e) => {
+			row(e.currentTarget).flags[e.currentTarget.dataset.flag] = e.currentTarget.checked ? 1 : 0;
+		});
+		$body.on("click", ".pd-remove", (e) => {
+			this.rows.splice(cint($(e.currentTarget).closest("tr").attr("data-i")), 1);
+			this.draw();
+		});
+		$body.on("change", ".pd-cons", (e) => {
+			this.consumption[e.currentTarget.dataset.marker] = flt(e.currentTarget.value);
+		});
+	}
+
+	apply() {
+		const missing = this.rows.filter((r) => !r.fabric).map((r) => r.part_name);
+		if (missing.length) return frappe.msgprint(__("Select the fabric of {0}.", [frappe.utils.escape_html(missing.join(", "))]));
+		const frm = this.frm;
+		const old = {};
+		(frm.doc.parts || []).forEach((p) => (old[p.part_name] = p));
+		const keep = (p) => Object.fromEntries(Object.entries(p).filter(([k]) => !["name", "idx", "doctype", "parent", "parentfield", "parenttype", "__islocal", "__unsaved"].includes(k)));
+		frm.clear_table("parts");
+		this.rows.forEach((r) => {
+			const child = frm.add_child("parts", { ...(old[r.part_name] ? keep(old[r.part_name]) : {}), part_name: r.part_name, fabric: r.fabric, marker: r.marker });
+			PROCESSES.forEach(([f]) => (child[f] = r.flags[f] ? 1 : 0));
+		});
+		frm.dirty();
+		// markers and colors are made from the parts on the server, then the entries of this window go in
+		frappe.dom.freeze(__("Updating..."));
+		Promise.resolve(frm.call("load_markers"))
+			.then(() => {
+				(frm.doc.markers || []).forEach((m) => {
+					if (this.consumption[m.marker] !== undefined) m.consumption = this.consumption[m.marker];
+				});
+				(frm.doc.marker_colors || []).forEach((c) => {
+					const color = this.colors[color_key(c.garment_color, c.team, c.marker)];
+					if (color) c.fabric_color = color;
+				});
+				frm.refresh_fields();
+				frm.dirty();
+				this.dialog.hide();
+				frappe.show_alert({ message: __("Parts updated. Save the PLM."), indicator: "green" });
+			})
+			.finally(() => frappe.dom.unfreeze());
+	}
+};
+
+// the processes ticked in the window; yields, priorities and the rest stay in the Parts table
+const PROCESSES = [
+	["printing", "Printing"],
+	["embroidery", "Embroidery"],
+	["heat_transfer", "Heat Transfer"],
+	["designing", "Designing"],
+	["handwork", "Handwork"],
+];
+
+function color_key(color, team, marker) {
+	return JSON.stringify([color || "", team || "", marker || ""]);
+}
+
+frappe.ui.form.on("PLM", {
+	refresh(frm) {
+		const grid = frm.fields_dict.parts && frm.fields_dict.parts.grid;
+		if (!grid) return;
+		const button = grid.add_custom_button(__("Parts and Fabric"), () => new nexo_production.PartsDialog(frm));
+		button.removeClass("btn-secondary").addClass("btn-primary");
+	},
+});
