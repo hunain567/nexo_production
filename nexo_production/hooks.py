@@ -34,7 +34,7 @@ doctype_js = {
 	'Production Plan': 'public/js/production_plan.js',
 	'Sales Order': 'public/js/sales_order.js',
 	'Customer Order': 'public/js/cutting_plan_dialog.js',
-	'PLM': 'public/js/cutting_plan_dialog.js',
+	'PLM': ['public/js/cutting_plan_dialog.js', 'public/js/style_tools.js'],
 	'Cutting Plan': 'public/js/cutting_plan_dialog.js',
 	'Cutting Entry': 'public/js/production_submit.js',
 	'Master Production Tool': 'public/js/production_submit.js',

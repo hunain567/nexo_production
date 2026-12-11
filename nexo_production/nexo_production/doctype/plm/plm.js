@@ -40,6 +40,7 @@ frappe.ui.form.on("PLM", {
 			frm.add_custom_button(__("Cutting Plan"), () =>
 				void new nexo_production.CuttingPlanDialog({ customer_order: frm.doc.customer_order, plm: frm.doc.name })
 			);
+			save_as_buttons(frm);
 			check_order_revision(frm);
 			frm.add_custom_button(__("Customer Order"), () =>
 				frappe.set_route("Form", "Customer Order", frm.doc.customer_order)
@@ -47,6 +48,57 @@ frappe.ui.form.on("PLM", {
 		}
 	},
 });
+
+// What was entered here, kept for the next order.
+function save_as_buttons(frm) {
+	if (!(frm.doc.parts || []).length) return;
+	const group = __("Save As");
+	if (frappe.model.can_write("Style")) frm.add_custom_button(__("Style Data"), () => save_to_style(frm), group);
+	if (((frm.doc.accessories || []).length || (frm.doc.packing_items || []).length) && frappe.model.can_create("Customer Accessories")) {
+		frm.add_custom_button(__("Customer Accessories"), () => save_customer_accessories(frm), group);
+	}
+}
+
+function save_to_style(frm) {
+	if (frm.is_dirty()) return void frappe.msgprint(__("Save the PLM first."));
+	const style = frappe.utils.escape_html(frm.doc.style);
+	frappe.confirm(__("Replace the parts, consumption, accessories, packing and route of style {0} with those of this PLM? The next order of the style starts with them.", [style]), () => {
+		frappe
+			.call({ method: "nexo_production.nexo_production.doctype.plm.style_loader.save_to_style", args: { plm: frm.doc.name }, freeze: true })
+			.then(() => frappe.show_alert({ message: __("Saved in style {0}.", [style]), indicator: "green" }));
+	});
+}
+
+function save_customer_accessories(frm) {
+	if (frm.is_dirty()) return void frappe.msgprint(__("Save the PLM first."));
+	const options = (table) => {
+		const seen = {};
+		(frm.doc[table] || []).forEach((r) => r.item && (seen[r.item] = r.item_name || r.item));
+		return Object.keys(seen).map((item) => ({ value: item, label: frappe.utils.escape_html(seen[item]) }));
+	};
+	const d = new frappe.ui.Dialog({
+		title: __("Customer Accessories"),
+		fields: [
+			{ fieldtype: "HTML", options: `<p class="text-muted">${__("Select what {0} wants on every style, like labels, hang tags and polybags.", [frappe.utils.escape_html(frm.doc.customer)])}</p>` },
+			{ fieldname: "accessories", fieldtype: "MultiCheck", label: __("Accessories"), columns: 2, options: options("accessories") },
+			{ fieldname: "packing_items", fieldtype: "MultiCheck", label: __("Packing Items"), columns: 2, options: options("packing_items") },
+		].filter((f) => f.fieldtype !== "MultiCheck" || f.options.length),
+		primary_action_label: __("Save"),
+		primary_action(values) {
+			const accessories = values.accessories || [], packing_items = values.packing_items || [];
+			if (!accessories.length && !packing_items.length) return frappe.msgprint(__("Select at least one item."));
+			d.hide();
+			frappe
+				.call({
+					method: "nexo_production.nexo_production.doctype.plm.style_loader.save_customer_accessories",
+					args: { plm: frm.doc.name, accessories, packing_items },
+					freeze: true,
+				})
+				.then((r) => frappe.show_alert({ message: __("Saved for {0}. New PLMs of this customer start with them.", [frappe.utils.escape_html(r.message)]), indicator: "green" }));
+		},
+	});
+	d.show();
+}
 
 function reload_quantities(frm) {
 	if (frm.doc.customer_order && frm.doc.style && frm.is_new()) {
