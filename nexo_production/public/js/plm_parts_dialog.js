@@ -872,18 +872,120 @@ function show_packing_summary(frm) {
 	$box.find(".pks-rows").html(`${__("Rows")} (${rows.length}) ${frappe.utils.icon(open ? "up-line" : "down", "sm")}`);
 }
 
+// Calculations in one table: fabric, accessories and packing, each with its quantity, a rate to type in and
+// the amount, then the totals and the cost per piece. The tables behind it are under "Rows", closed at first.
+const COST_TABLES = [
+	["fabric_calculation", "Fabric", "fabric", "qty_with_yield"],
+	["accessory_calculation", "Accessories", "item", "qty"],
+	["packing_calculation", "Packing", "item", "qty"],
+];
+
+function show_costing_summary(frm) {
+	const first = frm.get_field("fabric_calculation");
+	if (!first) return;
+	const grids = COST_TABLES.map(([f]) => frm.get_field(f)).filter(Boolean);
+	let $box = first.$wrapper.parent().children(".plm-cost-summary");
+	if (!$box.length) {
+		$box = $(`<div class="plm-cost-summary" style="margin-bottom:15px">
+			<div class="pcs-table"></div>
+			<div style="margin-top:10px"><a class="pcs-rows" role="button" tabindex="0" style="font-weight:600"></a></div>
+		</div>`).insertBefore(first.$wrapper);
+		$box.on("click keydown", ".pcs-rows", (e) => {
+			if (e.type === "keydown" && e.key !== "Enter") return;
+			e.preventDefault();
+			frm.cost_rows_open = { doc: frm.doc.name, open: first.$wrapper.css("display") === "none" };
+			show_costing_summary(frm);
+		});
+		// a rate typed here goes into its row; the amounts and totals follow at once, the server confirms on save
+		$box.on("change", ".pcs-rate", (e) => {
+			const el = e.currentTarget;
+			frappe.model.set_value(el.dataset.dt, el.dataset.name, "rate", flt(el.value)).then(() => cost_totals(frm, $box));
+		});
+	}
+	const esc = (v) => frappe.utils.escape_html(v == null ? "" : String(v));
+	const cur = (v) => format_currency(v, frm.doc.currency);
+	const td = "padding:6px 10px;border:1px solid var(--border-color);vertical-align:middle";
+	const th = `${td};background:var(--subtle-fg);font-weight:600;text-align:left;white-space:nowrap`;
+	const any = COST_TABLES.some(([f]) => (frm.doc[f] || []).length);
+	let html;
+	if (any) {
+		html = `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse">
+			<thead><tr><th style="${th}">${__("Item")}</th><th style="${th};text-align:right">${__("Qty")}</th>
+				<th style="${th};width:13%;text-align:right">${__("Rate")}</th><th style="${th};text-align:right">${__("Amount")}</th></tr></thead><tbody>
+			${COST_TABLES.map(([field, label, item_field, qty_field]) => {
+				const rows = frm.doc[field] || [];
+				if (!rows.length) return "";
+				return `<tr><td colspan="4" style="${td};background:var(--subtle-accent);font-weight:600;border-top:2px solid var(--gray-400)">${__(label)}</td></tr>
+					${rows
+						.map((r) => {
+							const code = r[item_field];
+							const name = r.fabric_name || r.item_name || code;
+							const uom = esc(r.uom || "");
+							// fabric: the yield taken into the quantity
+							const yield_note = field === "fabric_calculation" && flt(r.yield_percent) && flt(r.yield_percent) < 100
+								? `<div class="text-muted small">${format_number(r.required_qty, null, 3)} / ${flt(r.yield_percent)}%</div>` : "";
+							const note = [name !== code ? esc(code) : "", r.item_type ? esc(__(r.item_type)) : ""].filter(Boolean).join(" · ");
+							return `<tr><td style="${td}"><b>${esc(name)}</b>${note ? `<div class="text-muted small">${note}</div>` : ""}</td>
+								<td style="${td};text-align:right;white-space:nowrap">${format_number(r[qty_field], null, Number.isInteger(flt(r[qty_field])) ? 0 : 3)} ${uom}${yield_note}</td>
+								<td style="${td}"><input class="pcs-rate form-control form-control-sm" style="text-align:right" inputmode="decimal"
+									data-dt="${r.doctype}" data-name="${r.name}" data-qty="${flt(r[qty_field])}" value="${flt(r.rate) || ""}" placeholder="0"
+									${frm.is_new() || frm.doc.docstatus ? "disabled" : ""}></td>
+								<td style="${td};text-align:right;white-space:nowrap" data-amount="${r.name}">${cur(r.amount)}</td></tr>`;
+						})
+						.join("")}
+					<tr><td colspan="3" style="${td};text-align:right">${__("{0} Cost", [__(label)])}</td>
+						<td style="${td};text-align:right;font-weight:600" data-subtotal="${field}">${cur(0)}</td></tr>`;
+			}).join("")}
+			<tr style="background:var(--subtle-fg)"><td colspan="3" style="${td};text-align:right;font-weight:600;border-top:2px solid var(--gray-400)">${__("Total Material Cost")}</td>
+				<td style="${td};text-align:right;font-weight:700;white-space:nowrap;border-top:2px solid var(--gray-400)" data-total="1"></td></tr>
+			<tr style="background:var(--subtle-fg)"><td colspan="3" style="${td};text-align:right;font-weight:600">${__("Material Cost / Piece")}
+				<span class="text-muted small">(${__("on {0} pcs ordered", [cint(frm.doc.total_order_qty)])})</span></td>
+				<td style="${td};text-align:right;font-weight:700" data-per-piece="1"></td></tr>
+			</tbody></table></div>
+			<div class="text-muted small" style="margin-top:4px">${__("Type the rates here; they are kept when the quantities change. Save the PLM after.")}</div>`;
+	} else {
+		html = `<div class="text-muted">${__("The calculation shows here once the parts, accessories and packing are entered and the PLM is saved.")}</div>`;
+	}
+	$box.find(".pcs-table").html(html);
+	if (any) cost_totals(frm, $box);
+	const chosen = frm.cost_rows_open && frm.cost_rows_open.doc === frm.doc.name && frm.cost_rows_open.open;
+	grids.forEach((f) => f.$wrapper.toggle(Boolean(chosen)));
+	if (frm.get_field("section_cost")) frm.toggle_display("section_cost", Boolean(chosen));
+	const count = COST_TABLES.reduce((n, [f]) => n + (frm.doc[f] || []).length, 0);
+	$box.find(".pcs-rows").html(`${__("Rows")} (${count}) ${frappe.utils.icon(chosen ? "up-line" : "down", "sm")}`);
+}
+
+function cost_totals(frm, $box) {
+	const cur = (v) => format_currency(v, frm.doc.currency);
+	let total = 0;
+	COST_TABLES.forEach(([field, , , qty_field]) => {
+		let sub = 0;
+		(frm.doc[field] || []).forEach((r) => {
+			const amount = flt(r[qty_field]) * flt(r.rate);
+			sub += amount;
+			$box.find(`[data-amount="${r.name}"]`).text(cur(amount));
+		});
+		$box.find(`[data-subtotal="${field}"]`).text(cur(sub));
+		total += sub;
+	});
+	$box.find("[data-total]").text(cur(total));
+	$box.find("[data-per-piece]").text(cur(frm.doc.total_order_qty ? total / frm.doc.total_order_qty : 0));
+}
+
 frappe.ui.form.on("PLM", {
 	refresh(frm) {
 		show_parts_summary(frm);
 		show_fabric_summary(frm);
 		show_accessory_summary(frm);
 		show_packing_summary(frm);
+		show_costing_summary(frm);
 	},
 	after_save(frm) {
 		show_parts_summary(frm);
 		show_fabric_summary(frm);
 		show_accessory_summary(frm);
 		show_packing_summary(frm);
+		show_costing_summary(frm);
 	},
 });
 
