@@ -374,13 +374,6 @@ function show_parts_summary(frm) {
 			.filter(([f]) => cint(p[f]))
 			.map(([, label]) => __(label))
 			.join(", ");
-	// garment colors of the order, each with the fabric color of every marker
-	const combos = [];
-	(frm.doc.quantities || []).forEach((q) => {
-		if (!combos.some((c) => c.color === q.color && c.team === (q.team || ""))) combos.push({ color: q.color, team: q.team || "" });
-	});
-	const fabric_color = {};
-	(frm.doc.marker_colors || []).forEach((r) => (fabric_color[[r.garment_color, r.team || "", r.marker].join("|")] = r.fabric_color));
 	const num = (v) => format_number(v, null, 4);
 	const td = "padding:6px 10px;border:1px solid var(--border-color);vertical-align:middle";
 	const th = `${td};background:var(--subtle-fg);font-weight:600;text-align:left;white-space:nowrap`;
@@ -393,7 +386,6 @@ function show_parts_summary(frm) {
 				<th style="${th};text-align:right">${__("Marker Consumption")}</th>
 				<th style="${th}">${__("Part")}</th><th style="${th};text-align:right">${__("Part Consumption")}</th>
 				<th style="${th}">${__("Process")}</th>
-				${combos.map((c) => `<th style="${th}">${esc(c.color)}${c.team ? ` <span class="text-muted">${esc(c.team)}</span>` : ""}</th>`).join("")}
 			</tr></thead><tbody>
 			${order
 				.map((marker) => {
@@ -408,19 +400,9 @@ function show_parts_summary(frm) {
 								: `<td style="${td}" ${span}><b>${esc(marker)}</b></td>
 								<td style="${td}" ${span}><b>${esc(m.fabric_name || p.fabric_name || p.fabric)}</b><div class="text-muted small">${esc(p.fabric)}</div></td>
 								<td style="${td};text-align:right" ${span}>${m.consumption ? `<b>${num(m.consumption)}</b> ${uom}` : `<span class="text-danger">${__("Not entered")}</span>`}</td>`;
-							const colors = i
-								? ""
-								: combos
-										.map((c) => {
-											const color = fabric_color[[c.color, c.team, marker].join("|")] || c.color;
-											// a contrast color stands out
-											const style = color !== c.color ? "color:var(--orange-600);font-weight:600" : "";
-											return `<td style="${td};${style}" ${span}>${esc(color)}</td>`;
-										})
-										.join("");
 							return `<tr>${head}<td style="${td}">${esc(p.part_name)}</td>
 								<td style="${td};text-align:right">${m.consumption ? `${num(flt(m.consumption) / list.length)} ${uom}` : ""}</td>
-								<td style="${td}" class="text-muted">${esc(processes(p))}</td>${colors}</tr>`;
+								<td style="${td}" class="text-muted">${esc(processes(p))}</td></tr>`;
 						})
 						.join("");
 				})
@@ -460,6 +442,4 @@ frappe.ui.form.on("PLM Marker", {
 	consumption: (frm) => show_parts_summary(frm),
 });
 
-frappe.ui.form.on("PLM Marker Color", {
-	fabric_color: (frm) => show_parts_summary(frm),
-});
+
