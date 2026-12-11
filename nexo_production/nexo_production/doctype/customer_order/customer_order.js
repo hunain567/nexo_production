@@ -432,8 +432,7 @@ class AddItemsDialog {
 			.add-items-dialog .ai-chip button, .add-items-dialog .ai-act button { border: 0; background: none; padding: 0 4px; line-height: 1; color: var(--text-muted); }
 			.add-items-dialog .ai-sizes { display: grid; grid-template-columns: repeat(auto-fill, minmax(90px, 1fr)); gap: 4px 12px; max-height: 190px; overflow-y: auto; }
 			.add-items-dialog .ai-sizes label { display: flex; align-items: center; margin: 0; padding: 3px 0; cursor: pointer; }
-			.add-items-dialog .ai-links { margin-bottom: 8px; font-size: 12px; }
-			.add-items-dialog .ai-links a { margin-right: 12px; }
+			.add-items-dialog .ai-links { margin-bottom: 8px; display: flex; gap: 6px; flex-wrap: wrap; }
 			.add-items-dialog .ai-scroll { overflow-x: auto; }
 			.add-items-dialog .ai-grid { border-collapse: collapse; }
 			.add-items-dialog .ai-grid th, .add-items-dialog .ai-grid td { border: 1px solid var(--border-color); padding: 4px 6px; text-align: right; white-space: nowrap; font-size: 13px; }
@@ -747,7 +746,7 @@ class AddItemsDialog {
 				.join("")
 		);
 		const shown = this.shown_sizes();
-		const link = (action, label) => `<a data-sizes="${action}">${label}</a>`;
+		const link = (action, label) => `<button type="button" class="btn btn-default btn-xs" data-sizes="${action}">${label}</button>`;
 		this.wrapper("size_list").html(
 			`${this.last_type || this.show_all ? "" : `<div class="text-muted" style="margin-bottom:6px">${__("Select a Size Type to see its sizes.")}</div>`}
 			<div class="ai-links">${shown.length ? link("all", __("Select All")) + link("none", __("Clear")) : ""}${this.show_all ? "" : link("show", __("Show All Sizes"))}</div>
@@ -770,7 +769,7 @@ class AddItemsDialog {
 		}
 		const label = (l, s) => esc([l.color, l.colorway, l.team, s].filter(Boolean).join(" "));
 		$grid.html(`
-			${lines.length > 1 ? `<div class="ai-links"><a class="ai-copy">${__("Copy first row to all rows")}</a></div>` : ""}
+			${lines.length > 1 ? `<div class="ai-links"><button type="button" class="btn btn-default btn-xs ai-copy">${__("Copy first row to all rows")}</button></div>` : ""}
 			<div class="ai-scroll"><table class="ai-grid">
 				<thead><tr><th class="ai-name">${__("Color")}</th>
 					${this.grid_sizes.map((s) => `<th>${esc(s)}</th>`).join("")}<th>${__("Total")}</th><th></th></tr></thead>
