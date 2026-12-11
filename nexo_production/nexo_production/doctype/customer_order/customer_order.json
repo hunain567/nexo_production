@@ -5,7 +5,7 @@
  "custom": 0,
  "engine": "InnoDB",
  "creation": "2026-10-15 00:00:00",
- "modified": "2026-10-16 10:00:00",
+ "modified": "2026-12-11 10:40:00",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "fields": [
@@ -47,42 +47,15 @@
    "read_only": 1
   },
   {
-   "fieldname": "order_type",
-   "fieldtype": "Select",
-   "label": "Order Type",
-   "options": "Export\nLocal",
-   "default": "Export"
+   "fieldname": "designer",
+   "fieldtype": "Link",
+   "label": "Designer",
+   "options": "User",
+   "description": "Users with the Designer role."
   },
   {
    "fieldname": "column_break_1",
    "fieldtype": "Column Break"
-  },
-  {
-   "fieldname": "status",
-   "fieldtype": "Select",
-   "label": "Status",
-   "options": "Draft\nConfirmed\nIn Production\nShipped\nCancelled",
-   "default": "Draft",
-   "in_list_view": 1,
-   "in_standard_filter": 1
-  },
-  {
-   "fieldname": "merchandiser",
-   "fieldtype": "Link",
-   "label": "Merchandiser",
-   "options": "User",
-   "in_standard_filter": 1
-  },
-  {
-   "fieldname": "designer",
-   "fieldtype": "Link",
-   "label": "Designer",
-   "options": "User"
-  },
-  {
-   "fieldname": "section_dates",
-   "fieldtype": "Section Break",
-   "label": "Dates and Shipping"
   },
   {
    "fieldname": "order_date",
@@ -97,25 +70,66 @@
    "label": "Ship Date"
   },
   {
-   "fieldname": "column_break_2",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Draft\nConfirmed\nIn Production\nShipped\nCancelled",
+   "default": "Draft",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "section_items",
+   "fieldtype": "Section Break",
+   "label": "Style Detail",
+   "description": "One row per style, colorway, team, color and size"
+  },
+  {
+   "fieldname": "items",
+   "fieldtype": "Table",
+   "label": "Style Detail",
+   "options": "Customer Order Item",
+   "reqd": 1
+  },
+  {
+   "fieldname": "section_styles",
+   "fieldtype": "Section Break",
+   "label": "Styles"
+  },
+  {
+   "fieldname": "styles",
+   "fieldtype": "Table",
+   "label": "Styles",
+   "options": "Customer Order Style",
+   "description": "Filled from the Style Detail rows. Enter the rate per style."
+  },
+  {
+   "fieldname": "section_totals",
+   "fieldtype": "Section Break",
+   "label": "Totals"
+  },
+  {
+   "fieldname": "order_qty",
+   "fieldtype": "Int",
+   "label": "Order Qty",
+   "read_only": 1
+  },
+  {
+   "fieldname": "delivered_qty",
+   "fieldtype": "Int",
+   "label": "Delivered Qty",
+   "read_only": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "column_break_3",
    "fieldtype": "Column Break"
   },
   {
-   "fieldname": "port",
-   "fieldtype": "Data",
-   "label": "Port"
-  },
-  {
-   "fieldname": "mode_of_delivery",
-   "fieldtype": "Select",
-   "label": "Mode of Delivery",
-   "options": "\nSea\nAir\nCourier\nRoad"
-  },
-  {
-   "fieldname": "incoterm",
-   "fieldtype": "Link",
-   "label": "Incoterm",
-   "options": "Incoterm"
+   "fieldname": "total_amount",
+   "fieldtype": "Currency",
+   "label": "Total Amount",
+   "read_only": 1
   },
   {
    "fieldname": "section_revision",
@@ -174,57 +188,46 @@
    "no_copy": 1
   },
   {
-   "fieldname": "section_items",
+   "fieldname": "section_dates",
    "fieldtype": "Section Break",
-   "label": "Style Detail",
-   "description": "One row per style, colorway, team, color and size"
+   "label": "Order Details",
+   "collapsible": 1
   },
   {
-   "fieldname": "items",
-   "fieldtype": "Table",
-   "label": "Style Detail",
-   "options": "Customer Order Item",
-   "reqd": 1
+   "fieldname": "order_type",
+   "fieldtype": "Select",
+   "label": "Order Type",
+   "options": "Export\nLocal",
+   "default": "Export"
   },
   {
-   "fieldname": "section_styles",
-   "fieldtype": "Section Break",
-   "label": "Styles"
+   "fieldname": "merchandiser",
+   "fieldtype": "Link",
+   "label": "Merchandiser",
+   "options": "User",
+   "in_standard_filter": 1,
+   "default": "__user"
   },
   {
-   "fieldname": "styles",
-   "fieldtype": "Table",
-   "label": "Styles",
-   "options": "Customer Order Style",
-   "description": "Filled from the Style Detail rows. Enter the rate per style."
-  },
-  {
-   "fieldname": "section_totals",
-   "fieldtype": "Section Break",
-   "label": "Totals"
-  },
-  {
-   "fieldname": "order_qty",
-   "fieldtype": "Int",
-   "label": "Order Qty",
-   "read_only": 1
-  },
-  {
-   "fieldname": "delivered_qty",
-   "fieldtype": "Int",
-   "label": "Delivered Qty",
-   "read_only": 1,
-   "default": "0"
-  },
-  {
-   "fieldname": "column_break_3",
+   "fieldname": "column_break_2",
    "fieldtype": "Column Break"
   },
   {
-   "fieldname": "total_amount",
-   "fieldtype": "Currency",
-   "label": "Total Amount",
-   "read_only": 1
+   "fieldname": "port",
+   "fieldtype": "Data",
+   "label": "Port"
+  },
+  {
+   "fieldname": "mode_of_delivery",
+   "fieldtype": "Select",
+   "label": "Mode of Delivery",
+   "options": "\nSea\nAir\nCourier\nRoad"
+  },
+  {
+   "fieldname": "incoterm",
+   "fieldtype": "Link",
+   "label": "Incoterm",
+   "options": "Incoterm"
   },
   {
    "fieldname": "section_more",
@@ -269,27 +272,11 @@
   "customer_po_number",
   "customer",
   "customer_name",
-  "order_type",
-  "column_break_1",
-  "status",
-  "merchandiser",
   "designer",
-  "section_dates",
+  "column_break_1",
   "order_date",
   "ship_date",
-  "column_break_2",
-  "port",
-  "mode_of_delivery",
-  "incoterm",
-  "section_revision",
-  "revision_reason",
-  "column_break_rev",
-  "revision",
-  "section_sales",
-  "sales_order",
-  "column_break_sales",
-  "production_plan",
-  "work_orders",
+  "status",
   "section_items",
   "items",
   "section_styles",
@@ -299,6 +286,22 @@
   "delivered_qty",
   "column_break_3",
   "total_amount",
+  "section_revision",
+  "revision_reason",
+  "column_break_rev",
+  "revision",
+  "section_sales",
+  "sales_order",
+  "column_break_sales",
+  "production_plan",
+  "work_orders",
+  "section_dates",
+  "order_type",
+  "merchandiser",
+  "column_break_2",
+  "port",
+  "mode_of_delivery",
+  "incoterm",
   "section_more",
   "comments",
   "status_log",

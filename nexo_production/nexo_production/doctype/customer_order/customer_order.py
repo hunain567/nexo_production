@@ -339,6 +339,19 @@ class CustomerOrder(Document):
 		return plms
 
 
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def designer_query(doctype, txt, searchfield, start, page_len, filters):
+	"""Enabled users who have the Designer role."""
+	return frappe.db.sql(
+		"""select distinct u.name, u.full_name from `tabUser` u
+		join `tabHas Role` r on r.parent = u.name and r.parenttype = 'User' and r.role = 'Designer'
+		where u.enabled = 1 and (u.name like %(txt)s or u.full_name like %(txt)s)
+		order by u.full_name limit %(start)s, %(page_len)s""",
+		{"txt": f"%{txt}%", "start": start, "page_len": page_len},
+	)
+
+
 def item_changes(old_rows, new_rows):
 	"""Readable lines for what changed in Style Detail, and the styles touched."""
 

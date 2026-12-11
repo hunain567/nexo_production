@@ -8,6 +8,9 @@ frappe.ui.form.on("Customer Order", {
 		frm.set_query("size", "items", () => active);
 		frm.set_query("team", "items", () => active);
 		frm.set_query("style", "items", () => active);
+		frm.set_query("designer", () => ({
+			query: "nexo_production.nexo_production.doctype.customer_order.customer_order.designer_query",
+		}));
 	},
 	refresh(frm) {
 		show_production(frm);
