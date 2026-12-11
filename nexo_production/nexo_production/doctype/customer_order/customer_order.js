@@ -115,6 +115,20 @@ const COP_COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#8b5cf6", "#e3a008", "#e54
 
 function show_production(frm) {
 	const field = frm.get_field("production_status");
+	// the production status comes first in Connections, the links to other documents under it
+	const section = field && field.$wrapper.closest(".form-section");
+	if (section && section.length && frm.dashboard && frm.dashboard.parent) frm.dashboard.parent.insertAfter(section);
+	// Stats and Connections start closed each time an order is opened; a click opens them
+	if (frm.dashboard && frm.closed_for !== frm.doc.name) {
+		frm.closed_for = frm.doc.name;
+		[frm.dashboard.stats_area, frm.dashboard.links_area].forEach((area) => {
+			if (!area || !area.body) return;
+			// not area.collapse(): it would remember "closed" for every other form too
+			area.body.addClass("hide");
+			area.head && area.head.addClass("collapsed");
+			area.set_icon && area.set_icon(true);
+		});
+	}
 	if (field) field.$wrapper.html("");
 	if (frm.is_new() || ["Draft", "Cancelled"].includes(frm.doc.status)) {
 		if (field) field.$wrapper.html(`<div class="text-muted">${__("Production status shows once the order is confirmed.")}</div>`);
