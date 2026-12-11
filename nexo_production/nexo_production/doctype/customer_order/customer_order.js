@@ -476,7 +476,7 @@ class AddItemsDialog {
 		return (this.frm.doc.items || []).filter((r) => style && r.style === style);
 	}
 
-	// The style's photo and details, with what can be done about them without leaving the window.
+	// The style's photo, with what can be done about them without leaving the window.
 	draw_style() {
 		const style = this.style;
 		const esc = frappe.utils.escape_html;
@@ -484,7 +484,6 @@ class AddItemsDialog {
 		const show = () => {
 			if (style !== this.style) return;
 			const d = (this.frm.style_info || {})[style] || {};
-			const details = [d.style_name, d.dress_category, d.gender].filter(Boolean).map(esc).join(" · ");
 			const actions = [
 				style && frappe.model.can_write("Style") ? button("photo", d.image ? __("Change Photo") : __("Add Photo")) : "",
 				style ? `<a class="btn btn-default btn-xs" target="_blank" rel="noopener" href="/app/style/${encodeURIComponent(style)}">${__("Open Style")}</a>` : "",
@@ -493,7 +492,7 @@ class AddItemsDialog {
 			this.wrapper("style_preview").html(
 				actions || style
 					? `<div style="display:flex;gap:12px;align-items:center;margin-bottom:10px">${style_photo(this.frm, style, 72)}
-						<div>${details ? `<div style="margin-bottom:6px">${details}</div>` : ""}${actions}</div></div>`
+						<div>${actions}</div></div>`
 					: ""
 			);
 		};
