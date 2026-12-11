@@ -422,7 +422,8 @@ class AddItemsDialog {
 				{
 					fieldname: "color", fieldtype: "Link", label: __("Color"), options: "Color",
 					description: __("Select one or more colors"),
-					onchange: () => this.pick_color(),
+					// colors already chosen are not offered again
+					get_query: () => ({ filters: { name: ["not in", this.lines.map((l) => l.color)] } }),
 				},
 				{ fieldname: "color_list", fieldtype: "HTML" },
 				{ fieldtype: "Section Break", label: __("Size") },
@@ -474,6 +475,7 @@ class AddItemsDialog {
 		// a click outside doesn't close the window and lose the entry; the close button does
 		this.dialog.get_close_btn().show();
 		this.dialog.show();
+		this.pick_colors_one_after_another();
 		// Create a new Style in the list of styles opens the short window, not the full form
 		this.dialog.get_field("style").new_doc = () => this.new_style(this.dialog.get_field("style").get_input_value());
 		this.draw_style();
@@ -720,12 +722,30 @@ class AddItemsDialog {
 	}
 
 	// the picked color moves from the field into the lines
-	pick_color() {
-		const color = this.dialog.get_value("color");
-		if (!color) return;
-		if (!this.lines.some((l) => l.color === color)) this.add_line(color);
-		this.dialog.set_value("color", "");
-		this.draw();
+	// A color picked from the list is added at once and the list opens again for the next one.
+	// The field itself stays empty: the chosen colors are the chips under it.
+	pick_colors_one_after_another() {
+		const field = this.dialog.get_field("color");
+		field.parse_validate_and_set_in_model = (value) => {
+			const color = cstr(value).trim();
+			field.$input.val("");
+			if (!color) return Promise.resolve();
+			// a name typed and left without picking it from the list counts only if that color exists
+			return frappe.db.get_value("Color", color, "name").then((r) => {
+				const name = (r.message || {}).name;
+				if (!name) return frappe.show_alert({ message: __("Color {0} not found", [frappe.utils.escape_html(color)]), indicator: "orange" });
+				if (!this.lines.some((l) => l.color === name)) this.add_line(name);
+				this.draw();
+			});
+		};
+		// a color taken out again is offered again
+		field.$input.on("focus", () => (field.$input.cache = {}));
+		// the list puts the picked name in the box after it is picked: empty it and show the list again
+		field.$input.on("awesomplete-selectcomplete", () => {
+			field.$input.val("");
+			field.$input.cache = {};
+			setTimeout(() => field.$input.is(":focus") && field.$input.trigger("input"), 300);
+		});
 	}
 
 	// colorway and team come only from rows already in the order
