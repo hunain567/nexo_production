@@ -11,7 +11,7 @@ app_include_js = ["/assets/nexo_production/js/paste_upload.js"]
 
 after_migrate = ["nexo_production.install.after_migrate"]
 
-jinja = {"methods": ["nexo_production.production.code128_svg", "nexo_production.print_utils.plm_order_sheet"]}
+jinja = {"methods": ["nexo_production.production.code128_svg", "nexo_production.print_utils.plm_order_sheet", "nexo_production.print_utils.customer_order_sheet"]}
 
 doc_events = {
 	"Style": {"validate": "nexo_production.production.set_style_markers"},

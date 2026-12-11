@@ -1,0 +1,103 @@
+<meta name="pdfkit-orientation" content="Landscape"/>
+{%- set s = customer_order_sheet(doc.name) -%}
+{%- set fmt = frappe.utils.formatdate -%}
+<style>
+	@page { size: A4 landscape; margin: 6mm; }
+	@media screen {
+		.print-format { width: 11.69in !important; max-width: 11.69in !important; padding: 0.25in !important; min-height: 0 !important; }
+	}
+	.print-format { padding-top: 0 !important; }
+	.os, .os td, .os th, .os div, .os span { font-family: Arial, Helvetica, sans-serif !important; color: #000; line-height: 1.25 !important; }
+	.os { font-size: 11px !important; }
+	.os table { width: 100%; border-collapse: collapse; margin: 0 !important; }
+	.os .head td { padding: 1px 4px !important; vertical-align: top !important; font-size: 11px !important; border: none !important; }
+	.os .head .l { color: #555 !important; width: 15%; }
+	.os .title { font-size: 14px !important; font-weight: bold; }
+	.os .tag { display: inline-block; border: 1px solid #e67e22; background: #fde9d9; color: #c0590b !important;
+		padding: 2px 8px; font-weight: bold; font-size: 12px !important; }
+	.os .grid { margin-top: 8px !important; }
+	.os .grid td, .os .grid th { border: 1px solid #000 !important; padding: 3px 5px !important; vertical-align: middle !important; font-size: 11px !important; }
+	.os .grid th { background: #bfbfbf !important; font-weight: bold; text-align: left; }
+	.os .grid .n { text-align: right; }
+	.os .grid tr { page-break-inside: avoid; }
+	.os .grid .style { font-weight: bold; font-size: 12px !important; }
+	.os .grid .style img { max-height: 44px; max-width: 60px; display: block; margin-bottom: 2px; }
+	.os .grid .sub td { background: #eeeeee !important; font-weight: bold; }
+	.os .grid .tot td { background: #d9d9d9 !important; font-weight: bold; font-size: 12px !important; }
+</style>
+<div class="os">
+	<table class="head">
+		<tr>
+			<td colspan="2" class="title">{{ s.company or "" }}</td>
+			<td colspan="2" style="text-align:center"><span class="tag">{{ _("Customer Name") }}: {{ s.customer or "" }}</span></td>
+			<td colspan="2" class="title" style="text-align:right">{{ _("Customer Order") }} {{ doc.name }}</td>
+		</tr>
+		<tr><td colspan="6" style="height:4px"></td></tr>
+		<tr>
+			<td class="l">{{ _("P.O. No.") }}</td><td><b>{{ doc.customer_po_number or "" }}</b></td>
+			<td class="l">{{ _("Order Date") }}</td><td><b>{{ fmt(doc.order_date) if doc.order_date else "" }}</b></td>
+			<td class="l">{{ _("Ship Date") }}</td><td><b>{{ fmt(doc.ship_date) if doc.ship_date else "" }}</b></td>
+		</tr>
+		<tr>
+			<td class="l">{{ _("Order Type") }}</td><td>{{ _(doc.order_type) if doc.order_type else "" }}</td>
+			<td class="l">{{ _("Mode of Delivery") }}</td><td>{{ _(doc.mode_of_delivery) if doc.mode_of_delivery else "" }}</td>
+			<td class="l">{{ _("Port") }}</td><td>{{ doc.port or "" }}</td>
+		</tr>
+		<tr>
+			<td class="l">{{ _("Merchandiser") }}</td><td>{{ s.merchandiser }}</td>
+			<td class="l">{{ _("Designer") }}</td><td>{{ s.designer }}</td>
+			<td class="l">{{ _("Incoterm") }}</td><td>{{ doc.incoterm or "" }}</td>
+		</tr>
+		<tr>
+			<td class="l">{{ _("Status") }}</td><td>{{ _(doc.status) }}{% if doc.revision %} &nbsp; ({{ _("Revision") }} {{ doc.revision }}){% endif %}</td>
+			<td class="l">{{ _("Total Pcs") }}</td><td><b>{{ s.total }}</b></td>
+			<td class="l">{{ _("Styles") }}</td><td>{{ s.styles | length }}</td>
+		</tr>
+	</table>
+
+	<table class="grid">
+		<thead>
+			<tr>
+				<th style="width:16%">{{ _("Style") }}</th>
+				<th style="width:12%">{{ _("Color") }}</th>
+				{% if s.colorway %}<th style="width:10%">{{ _("Colorway") }}</th>{% endif %}
+				{% if s.team %}<th style="width:10%">{{ _("Team") }}</th>{% endif %}
+				{% for size in s.sizes %}<th class="n">{{ size }}</th>{% endfor %}
+				<th class="n">{{ _("Total") }}</th>
+			</tr>
+		</thead>
+		<tbody>
+			{% set span = 2 + (1 if s.colorway else 0) + (1 if s.team else 0) %}
+			{% for st in s.styles %}
+				{% for r in st.rows %}
+				<tr>
+					{% if loop.first %}
+					<td class="style" rowspan="{{ st.rows | length }}">
+						{% if st.image %}<img src="{{ st.image }}">{% endif %}{{ st.style }}
+					</td>
+					{% endif %}
+					<td><b>{{ r.color }}</b></td>
+					{% if s.colorway %}<td>{{ r.colorway }}</td>{% endif %}
+					{% if s.team %}<td>{{ r.team }}</td>{% endif %}
+					{% for size in s.sizes %}<td class="n">{{ r.qty.get(size) or "" }}</td>{% endfor %}
+					<td class="n"><b>{{ r.total }}</b></td>
+				</tr>
+				{% endfor %}
+				<tr class="sub">
+					<td colspan="{{ span }}">{{ _("Total") }} {{ st.style }}</td>
+					{% for size in s.sizes %}<td class="n">{{ st.size_totals[size] or "" }}</td>{% endfor %}
+					<td class="n">{{ st.total }}</td>
+				</tr>
+			{% endfor %}
+			<tr class="tot">
+				<td colspan="{{ span }}">{{ _("Total") }}</td>
+				{% for size in s.sizes %}<td class="n">{{ s.size_totals[size] }}</td>{% endfor %}
+				<td class="n">{{ s.total }}</td>
+			</tr>
+		</tbody>
+	</table>
+
+	{% if doc.comments %}
+		<div style="margin-top:8px"><b>{{ _("Comments") }}:</b> {{ doc.comments }}</div>
+	{% endif %}
+</div>

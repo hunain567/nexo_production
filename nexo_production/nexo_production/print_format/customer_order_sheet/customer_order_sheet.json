@@ -1,0 +1,23 @@
+{
+ "doctype": "Print Format",
+ "name": "Customer Order Sheet",
+ "doc_type": "Customer Order",
+ "module": "Nexo Production",
+ "standard": "Yes",
+ "custom_format": 1,
+ "print_format_type": "Jinja",
+ "disabled": 0,
+ "html": "{% include \"nexo_production/templates/print/customer_order_sheet.html\" %}",
+ "css": "",
+ "creation": "2026-12-11 12:00:00",
+ "modified": "2026-12-11 12:00:00",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "docstatus": 0,
+ "idx": 0,
+ "align_labels_right": 0,
+ "line_breaks": 0,
+ "show_section_headings": 0,
+ "raw_printing": 0,
+ "print_format_builder": 0
+}

@@ -98,3 +98,46 @@ def plm_order_sheet(plm):
 		packing=[(p.item_name or p.item, p.pieces_per_pack) for p in doc.packing_items],
 		notes=[line.strip() for line in (doc.instructions or "").splitlines() if line.strip()],
 	)
+
+
+
+def customer_order_sheet(customer_order):
+	"""The Customer Order Sheet print: what is entered on the Customer Order, sizes across, one line per
+	style, color, colorway and team."""
+	co = frappe.get_doc("Customer Order", customer_order)
+	full_name = lambda user: (frappe.db.get_value("User", user, "full_name") or user) if user else ""
+	sizes = list(dict.fromkeys(r.size for r in co.items if r.size))
+
+	styles = []
+	for st in dict.fromkeys(r.style for r in co.items if r.style):
+		rows = {}
+		for r in co.items:
+			if r.style != st:
+				continue
+			key = (r.color, (r.colorway or "").strip(), r.team or "")
+			row = rows.setdefault(key, {"color": r.color, "colorway": key[1], "team": key[2], "qty": {}, "total": 0})
+			row["qty"][r.size] = row["qty"].get(r.size, 0) + (r.qty or 0)
+			row["total"] += r.qty or 0
+		rows = list(rows.values())
+		styles.append(
+			frappe._dict(
+				style=st,
+				image=frappe.db.get_value("Style", st, "image"),
+				rows=rows,
+				size_totals={s: sum(r["qty"].get(s, 0) for r in rows) for s in sizes},
+				total=sum(r["total"] for r in rows),
+			)
+		)
+
+	return frappe._dict(
+		company=frappe.db.get_single_value("Global Defaults", "default_company"),
+		customer=co.customer_name or co.customer,
+		merchandiser=full_name(co.merchandiser),
+		designer=full_name(co.designer),
+		sizes=sizes,
+		styles=styles,
+		colorway=any(r["colorway"] for st in styles for r in st.rows),
+		team=any(r["team"] for st in styles for r in st.rows),
+		size_totals={s: sum(st.size_totals[s] for st in styles) for s in sizes},
+		total=sum(st.total for st in styles),
+	)
