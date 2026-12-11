@@ -365,6 +365,19 @@ function upload_photo(file, style) {
 		.finally(() => frappe.dom.unfreeze());
 }
 
+// The color code of a color name the browser knows: "Pink", or the last known word, as "Red" in "Cardinal Red".
+function color_hex(name) {
+	const words = cstr(name).trim().toLowerCase().split(/\s+/).filter(Boolean);
+	const tries = [words.join(""), ...words.slice().reverse()];
+	const ctx = document.createElement("canvas").getContext("2d");
+	for (const word of tries) {
+		ctx.fillStyle = "#010203";
+		ctx.fillStyle = word;
+		if (ctx.fillStyle !== "#010203") return ctx.fillStyle.startsWith("#") ? ctx.fillStyle : "";
+	}
+	return "";
+}
+
 class AddItemsDialog {
 	constructor(frm, all_sizes, edit_style, new_style) {
 		this.frm = frm;
@@ -738,6 +751,8 @@ class AddItemsDialog {
 				this.draw();
 			});
 		};
+		// "Create a new Color" in the list opens a short window with the typed name in it
+		field.new_doc = () => this.new_color(field.get_input_value());
 		// a color taken out again is offered again
 		field.$input.on("focus", () => (field.$input.cache = {}));
 		// the list puts the picked name in the box after it is picked: empty it and show the list again
@@ -746,6 +761,37 @@ class AddItemsDialog {
 			field.$input.cache = {};
 			setTimeout(() => field.$input.is(":focus") && field.$input.trigger("input"), 300);
 		});
+	}
+
+	new_color(name) {
+		name = cstr(name).trim();
+		const dialog = new frappe.ui.Dialog({
+			title: __("New Color"),
+			static: true,
+			fields: [
+				{ fieldname: "color_name", fieldtype: "Data", label: __("Color Name"), reqd: 1, default: name },
+			],
+			primary_action_label: __("Save"),
+			primary_action: (values) =>
+				frappe
+					.call({
+						method: "frappe.client.insert",
+						args: { doc: { doctype: "Color", __newname: values.color_name.trim(), color: color_hex(values.color_name) || "#9e9e9e" } },
+						freeze: true,
+					})
+					.then((r) => {
+						dialog.hide();
+						const color = r.message.name;
+						if (!this.lines.some((l) => l.color === color)) this.add_line(color);
+						this.draw();
+						const field = this.dialog.get_field("color");
+						field.$input.val("");
+						field.$input.cache = {};
+						frappe.show_alert({ message: __("Color {0} made.", [frappe.utils.escape_html(color)]), indicator: "green" });
+					}),
+		});
+		dialog.get_close_btn().show();
+		dialog.show();
 	}
 
 	// colorway and team come only from rows already in the order
