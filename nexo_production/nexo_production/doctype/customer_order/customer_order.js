@@ -387,7 +387,6 @@ class AddItemsDialog {
 					fieldname: "style", fieldtype: "Link", label: __("Style"), options: "Style", reqd: 1,
 					read_only: edit && has_plm ? 1 : 0,
 					depends_on: "eval:doc.customer",
-					description: __("Only the styles of this customer"),
 					get_query: () => ({ filters: { disabled: 0, customer: this.frm.doc.customer || "" } }),
 					get_route_options_for_new_doc: () => ({ customer: this.frm.doc.customer }),
 					onchange: () => this.style_changed(),
@@ -494,7 +493,7 @@ class AddItemsDialog {
 			this.wrapper("style_preview").html(
 				actions || style
 					? `<div style="display:flex;gap:12px;align-items:center;margin-bottom:10px">${style_photo(this.frm, style, 72)}
-						<div>${details ? `<div style="margin-bottom:6px">${details}</div>` : ""}${actions}${style && frappe.model.can_write("Style") ? `<div class="text-muted small" style="margin-top:4px">${__("Click the photo button, then paste a picture with Ctrl + V")}</div>` : ""}</div></div>`
+						<div>${details ? `<div style="margin-bottom:6px">${details}</div>` : ""}${actions}</div></div>`
 					: ""
 			);
 		};
