@@ -5,6 +5,17 @@ from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 def after_migrate():
 	create_sku_fields()
 	link_customer_orders()
+	set_default_print_formats()
+
+
+def set_default_print_formats():
+	"""The order sheets are what the print button opens, unless another default was chosen."""
+	from frappe.custom.doctype.property_setter.property_setter import make_property_setter
+
+	for doctype, print_format in (("PLM", "PLM Order Sheet"), ("Customer Order", "Customer Order Sheet")):
+		if frappe.get_meta(doctype).default_print_format or not frappe.db.exists("Print Format", print_format):
+			continue
+		make_property_setter(doctype, None, "default_print_format", print_format, "Data", for_doctype=True, validate_fields_for_doctype=False)
 
 
 def create_sku_fields():
