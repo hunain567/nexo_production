@@ -382,27 +382,23 @@ function show_parts_summary(frm) {
 		const order = [...markers.map((m) => m.marker), ...Object.keys(by_marker)].filter((m, i, a) => by_marker[m] && a.indexOf(m) === i);
 		html = `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse">
 			<thead><tr>
-				<th style="${th}">${__("Marker")}</th><th style="${th}">${__("Fabric")}</th>
-				<th style="${th};text-align:right">${__("Marker Consumption")}</th>
-				<th style="${th}">${__("Part")}</th><th style="${th};text-align:right">${__("Part Consumption")}</th>
-				<th style="${th}">${__("Process")}</th>
+				<th style="${th}">${__("Part")}</th><th style="${th}">${__("Fabric")}</th><th style="${th}">${__("Marker")}</th>
+				<th style="${th};text-align:right">${__("Marker Consumption")}</th><th style="${th}">${__("Process")}</th>
 			</tr></thead><tbody>
 			${order
 				.map((marker) => {
 					const list = by_marker[marker];
 					const m = markers.find((x) => x.marker === marker) || {};
 					const span = `rowspan="${list.length}"`;
-					const uom = esc(m.uom || "");
 					return list
 						.map((p, i) => {
-							const head = i
+							// fabric, marker and consumption once for the parts of a marker
+							const shared = i
 								? ""
-								: `<td style="${td}" ${span}><b>${esc(marker)}</b></td>
-								<td style="${td}" ${span}><b>${esc(m.fabric_name || p.fabric_name || p.fabric)}</b><div class="text-muted small">${esc(p.fabric)}</div></td>
-								<td style="${td};text-align:right" ${span}>${m.consumption ? `<b>${num(m.consumption)}</b> ${uom}` : `<span class="text-danger">${__("Not entered")}</span>`}</td>`;
-							return `<tr>${head}<td style="${td}">${esc(p.part_name)}</td>
-								<td style="${td};text-align:right">${m.consumption ? `${num(flt(m.consumption) / list.length)} ${uom}` : ""}</td>
-								<td style="${td}" class="text-muted">${esc(processes(p))}</td></tr>`;
+								: `<td style="${td}" ${span}><b>${esc(m.fabric_name || p.fabric_name || p.fabric)}</b><div class="text-muted small">${esc(p.fabric)}</div></td>
+								<td style="${td}" ${span}><b>${esc(marker)}</b></td>
+								<td style="${td};text-align:right" ${span}>${m.consumption ? `<b>${num(m.consumption)}</b> ${esc(m.uom || "")}` : `<span class="text-danger">${__("Not entered")}</span>`}</td>`;
+							return `<tr><td style="${td}">${esc(p.part_name)}</td>${shared}<td style="${td}" class="text-muted">${esc(processes(p))}</td></tr>`;
 						})
 						.join("");
 				})
