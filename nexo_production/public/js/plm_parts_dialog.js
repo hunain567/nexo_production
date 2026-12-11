@@ -421,12 +421,77 @@ function show_parts_summary(frm) {
 	$box.find(".pps-rows").html(`${__("Rows")} (${parts.length}) ${frappe.utils.icon(open ? "up-line" : "down", "sm")}`);
 }
 
+// Fabric Required in one table: each fabric with its total, and under it the quantity per garment color;
+// the two tables behind it under "Rows", closed at first.
+function show_fabric_summary(frm) {
+	const total_field = frm.get_field("fabric_total");
+	if (!total_field) return;
+	const grids = [total_field, frm.get_field("fabric_required")].filter(Boolean);
+	let $box = total_field.$wrapper.parent().children(".plm-fabric-summary");
+	if (!$box.length) {
+		$box = $(`<div class="plm-fabric-summary" style="margin-bottom:15px">
+			<div class="pfs-table"></div>
+			<div style="margin-top:10px"><a class="pfs-rows" role="button" tabindex="0" style="font-weight:600"></a></div>
+		</div>`).insertBefore(total_field.$wrapper);
+		$box.on("click keydown", ".pfs-rows", (e) => {
+			if (e.type === "keydown" && e.key !== "Enter") return;
+			e.preventDefault();
+			frm.fabric_rows_open = { doc: frm.doc.name, open: total_field.$wrapper.css("display") === "none" };
+			show_fabric_summary(frm);
+		});
+	}
+	const esc = (v) => frappe.utils.escape_html(v == null ? "" : String(v));
+	const num = (v) => format_number(v, null, 3);
+	const totals = frm.doc.fabric_total || [];
+	const by_fabric = {};
+	(frm.doc.fabric_required || []).forEach((r) => (by_fabric[r.fabric] = by_fabric[r.fabric] || []).push(r));
+	const td = "padding:6px 10px;border:1px solid var(--border-color);vertical-align:middle";
+	const th = `${td};background:var(--subtle-fg);font-weight:600;text-align:left;white-space:nowrap`;
+	const fabrics = [...totals.map((t) => t.fabric), ...Object.keys(by_fabric)].filter((f, i, a) => f && a.indexOf(f) === i);
+	let html;
+	if (fabrics.length) {
+		html = `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse">
+			<thead><tr><th style="${th}">${__("Fabric")}</th><th style="${th};text-align:right">${__("Total Required")}</th>
+				<th style="${th}">${__("Garment Color")}</th><th style="${th}">${__("Part Color")}</th>
+				<th style="${th};text-align:right">${__("Required Qty")}</th></tr></thead><tbody>
+			${fabrics
+				.map((fabric, n) => {
+					const total = totals.find((t) => t.fabric === fabric) || {};
+					const list = by_fabric[fabric] && by_fabric[fabric].length ? by_fabric[fabric] : [{}];
+					const span = `rowspan="${list.length}"`;
+					const name = total.fabric_name || list[0].fabric_name || fabric;
+					const uom = esc(total.uom || list[0].uom || "");
+					return list
+						.map((r, i) => {
+							// a line where the next fabric starts
+							const cell = td + (n && !i ? ";border-top:2px solid var(--gray-400)" : "");
+							const shared = i
+								? ""
+								: `<td style="${cell}" ${span}><b>${esc(name)}</b><div class="text-muted small">${esc(fabric)}</div></td>
+								<td style="${cell};text-align:right" ${span}><b>${num(total.required_qty)}</b> ${uom}</td>`;
+							return `<tr>${shared}<td style="${cell}">${esc(r.garment_color || "")}</td><td style="${cell}">${esc(r.part_color || "")}</td>
+								<td style="${cell};text-align:right">${r.fabric ? `${num(r.required_qty)} ${esc(r.uom || "")}` : ""}</td></tr>`;
+						})
+						.join("");
+				})
+				.join("")}</tbody></table></div>`;
+	} else {
+		html = `<div class="text-muted">${__("Fabric required shows here once the parts, consumption and quantities are entered.")}</div>`;
+	}
+	$box.find(".pfs-table").html(html);
+	const chosen = frm.fabric_rows_open && frm.fabric_rows_open.doc === frm.doc.name && frm.fabric_rows_open.open;
+	grids.forEach((f) => f.$wrapper.toggle(Boolean(chosen)));
+	$box.find(".pfs-rows").html(`${__("Rows")} (${(frm.doc.fabric_required || []).length}) ${frappe.utils.icon(chosen ? "up-line" : "down", "sm")}`);
+}
+
 frappe.ui.form.on("PLM", {
 	refresh(frm) {
 		show_parts_summary(frm);
+		show_fabric_summary(frm);
 	},
 	after_save(frm) {
 		show_parts_summary(frm);
+		show_fabric_summary(frm);
 	},
 });
 
