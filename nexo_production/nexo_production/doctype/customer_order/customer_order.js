@@ -528,24 +528,11 @@ class AddItemsDialog {
 			no_submit_on_enter: true,
 			fields: [
 				{ fieldname: "style_code", fieldtype: "Data", label: __("Style Code"), reqd: 1, default: style_code || "" },
-				{ fieldname: "style_name", fieldtype: "Data", label: __("Style Name") },
 				{
-					fieldname: "copy_from", fieldtype: "Link", label: __("Copy From"), options: "Style", only_select: 1,
-					description: __("A similar style: its parts, markers, accessories, packing and route are taken over"),
-					get_query: () => ({ filters: { disabled: 0, customer } }),
-					onchange: () => {
-						const source = dialog.get_value("copy_from");
-						if (!source) return;
-						frappe.db.get_value("Style", source, ["dress_category", "gender"]).then(({ message }) => {
-							if (!dialog.get_value("dress_category")) dialog.set_value("dress_category", message.dress_category);
-							if (!dialog.get_value("gender")) dialog.set_value("gender", message.gender);
-						});
-					},
+					fieldname: "image", fieldtype: "Attach Image", label: __("Photo"),
+					onchange: () => show_photo(),
 				},
-				{ fieldtype: "Column Break" },
-				{ fieldname: "dress_category", fieldtype: "Link", label: __("Dress Category"), options: "Dress Category", reqd: 1, only_select: 1 },
-				{ fieldname: "gender", fieldtype: "Select", label: __("Gender"), options: ["", "Men", "Women", "Kids", "Unisex"] },
-				{ fieldname: "image", fieldtype: "Attach Image", label: __("Photo") },
+				{ fieldname: "photo_preview", fieldtype: "HTML" },
 			],
 			primary_action_label: __("Create"),
 			primary_action: (values) =>
@@ -562,6 +549,13 @@ class AddItemsDialog {
 						frappe.show_alert({ message: __("Style {0} made.", [frappe.utils.escape_html(r.message)]), indicator: "green" });
 					}),
 		});
+		// the attached photo is shown at once
+		const show_photo = () => {
+			const url = dialog.get_value("image");
+			dialog.fields_dict.photo_preview.$wrapper.html(
+				url ? `<img src="${encodeURI(url)}" style="max-width:100%;max-height:220px;border:1px solid var(--border-color);border-radius:var(--border-radius);margin-top:4px">` : ""
+			);
+		};
 		dialog.get_close_btn().show();
 		dialog.show();
 	}

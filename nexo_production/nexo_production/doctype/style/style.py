@@ -8,7 +8,7 @@ class Style(Document):
 
 
 @frappe.whitelist()
-def create_style(style_code, customer, dress_category, style_name=None, gender=None, image=None, copy_from=None):
+def create_style(style_code, customer, dress_category=None, style_name=None, gender=None, image=None, copy_from=None):
 	"""Make a Style from the Add Style window of the Customer Order. With Copy From, the parts, markers,
 	accessories, packing and route of that style are taken over. Returns the name of the Style."""
 	style_code = (style_code or "").strip()

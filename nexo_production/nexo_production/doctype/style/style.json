@@ -5,7 +5,7 @@
  "custom": 0,
  "engine": "InnoDB",
  "creation": "2026-10-15 00:00:00",
- "modified": "2026-10-16 10:30:00",
+ "modified": "2026-12-11 11:40:00",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "fields": [
@@ -35,7 +35,6 @@
    "fieldtype": "Link",
    "label": "Dress Category",
    "options": "Dress Category",
-   "reqd": 1,
    "in_list_view": 1,
    "in_standard_filter": 1
   },
