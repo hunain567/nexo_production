@@ -487,24 +487,6 @@ class AddItemsDialog {
 			});
 		}
 		this.draw();
-		this.set_size_type();
-	}
-
-	// Starts with the Size Type last used for this customer on this computer, or the customer's only one.
-	set_size_type() {
-		const customer = this.frm.doc.customer || "";
-		frappe.db
-			.get_list("Size Type", { filters: { disabled: 0, customer: ["in", [customer, ""]] }, fields: ["name", "customer"], limit: 0 })
-			.then((types) => {
-				const own = types.filter((t) => t.customer);
-				const last = localStorage.getItem(this.size_type_key());
-				const type = types.some((t) => t.name === last) ? last : own.length === 1 ? own[0].name : "";
-				if (type && !this.dialog.get_value("size_type")) this.dialog.set_value("size_type", type);
-			});
-	}
-
-	size_type_key() {
-		return `customer_order_size_type:${this.frm.doc.customer || ""}`;
 	}
 
 	get style() {
@@ -638,7 +620,7 @@ class AddItemsDialog {
 			const $style = fields[0].$input;
 			if ($style && $style.is(":focus")) $style.trigger("input");
 		});
-		this.dialog.set_value("size_type", "").then(() => this.set_size_type());
+		this.dialog.set_value("size_type", "");
 	}
 
 	set_po_number() {
@@ -693,7 +675,6 @@ class AddItemsDialog {
 		const type = this.dialog.get_value("size_type") || "";
 		if (type === this.last_type) return;
 		this.last_type = type;
-		if (type) localStorage.setItem(this.size_type_key(), type);
 		const show = (sizes) => {
 			if (type !== this.last_type) return;
 			this.show_all = false;
