@@ -134,8 +134,8 @@ function render_qty_matrix(frm) {
 		add("total::total", r);
 	});
 
-	// planned qty only when it differs from the order qty, i.e. there is an extra %
-	const with_planned = rows.some((r) => (r.planned_qty || 0) !== (r.order_qty || 0));
+	// planned qty only when there is an extra %
+	const with_planned = flt(frm.doc.extra_percent) > 0 || rows.some((r) => (r.planned_qty || 0) !== (r.order_qty || 0));
 	const show = (key, bold) => {
 		const v = cell[key];
 		if (!v) return `<td class="text-right text-muted">-</td>`;
