@@ -484,6 +484,136 @@ function show_fabric_summary(frm) {
 	$box.find(".pfs-rows").html(`${__("Rows")} (${(frm.doc.fabric_required || []).length}) ${frappe.utils.icon(chosen ? "up-line" : "down", "sm")}`);
 }
 
+// Accessories picked one after another, each with its consumption, in one window.
+nexo_production.AccessoriesDialog = class AccessoriesDialog {
+	constructor(frm) {
+		this.frm = frm;
+		const keep = ["name", "idx", "doctype", "parent", "parentfield", "parenttype", "__islocal", "__unsaved", "required_qty"];
+		this.rows = (frm.doc.accessories || []).map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !keep.includes(k))));
+		this.make();
+	}
+
+	make() {
+		this.dialog = new frappe.ui.Dialog({
+			title: __("Accessories"),
+			size: "large",
+			static: true,
+			no_submit_on_enter: true,
+			fields: [
+				{
+					fieldname: "item", fieldtype: "Link", options: "Item", label: __("Item"),
+					description: __("Select one or more items"),
+					get_query: () => ({ filters: { disabled: 0, name: ["not in", this.rows.map((r) => r.item)] } }),
+				},
+				{ fieldtype: "Column Break" },
+				{ fieldname: "consumption", fieldtype: "Float", label: __("Consumption per Piece"), default: 1, description: __("For the items picked next") },
+				{ fieldtype: "Section Break", hide_border: 1 },
+				{ fieldname: "rows_html", fieldtype: "HTML" },
+			],
+			primary_action_label: __("Update"),
+			primary_action: () => this.apply(),
+		});
+		this.dialog.$wrapper.addClass("plm-parts-dialog");
+		$(`<style>
+			.plm-parts-dialog table { width: 100%; border-collapse: collapse; }
+			.plm-parts-dialog th, .plm-parts-dialog td { border: 1px solid var(--border-color); padding: 4px 6px; vertical-align: middle; }
+			.plm-parts-dialog th { background: var(--subtle-fg); font-weight: 600; font-size: 12px; white-space: nowrap; }
+			.plm-parts-dialog td.c { text-align: center; }
+			.plm-parts-dialog input.pd-in { width: 100%; border: 0; background: var(--control-bg); border-radius: 4px; padding: 3px 6px; text-align: right; }
+			.plm-parts-dialog .pd-x { border: 0; background: none; color: var(--text-muted); }
+		</style>`).appendTo(this.dialog.$body);
+		this.dialog.get_close_btn().show();
+		const field = this.dialog.get_field("item");
+		field.parse_validate_and_set_in_model = (value) => {
+			const text = cstr(value).trim();
+			field.$input.val("");
+			if (!text) return Promise.resolve();
+			return frappe.db.get_value("Item", text, ["name", "item_name", "stock_uom"]).then((r) => {
+				const it = r.message || {};
+				if (!it.name) return frappe.show_alert({ message: __("Item {0} not found", [frappe.utils.escape_html(text)]), indicator: "orange" });
+				if (this.rows.some((x) => x.item === it.name)) return;
+				this.rows.push({ item: it.name, item_name: it.item_name, uom: it.stock_uom, consumption: flt(this.dialog.get_value("consumption")) || 1 });
+				this.draw();
+			});
+		};
+		field.$input.on("focus", () => (field.$input.cache = {}));
+		field.$input.on("awesomplete-selectcomplete", () => {
+			field.$input.val("");
+			field.$input.cache = {};
+			setTimeout(() => field.$input.is(":focus") && field.$input.trigger("input"), 300);
+		});
+		this.dialog.$body.on("change", ".pd-cons", (e) => (this.rows[cint(e.currentTarget.dataset.i)].consumption = flt(e.currentTarget.value)));
+		this.dialog.$body.on("change", "select[data-f]", (e) => (this.rows[cint(e.currentTarget.dataset.i)][e.currentTarget.dataset.f] = e.currentTarget.value));
+		this.dialog.$body.on("click", ".pd-remove", (e) => {
+			this.rows.splice(cint(e.currentTarget.dataset.i), 1);
+			this.draw();
+		});
+		// one more line of the same item, for another size or team
+		this.dialog.$body.on("click", ".pd-copy", (e) => {
+			const i = cint(e.currentTarget.dataset.i);
+			this.rows.splice(i + 1, 0, { ...this.rows[i], size: "", team: "" });
+			this.draw();
+		});
+		// sizes and teams of this order, and the garments a set can have
+		const q = this.frm.doc.quantities || [];
+		this.choices = {
+			size: [...new Set(q.map((r) => r.size).filter(Boolean))],
+			team: [...new Set(q.map((r) => r.team).filter(Boolean))],
+			article: [],
+		};
+		this.dialog.show();
+		frappe.db
+			.get_list("Dress Category", { filters: { disabled: 0 }, pluck: "name", limit: 0 })
+			.then((names) => (this.choices.article = names || []))
+			.finally(() => this.draw());
+	}
+
+	draw() {
+		const esc = (v) => frappe.utils.escape_html(v == null ? "" : String(v));
+		const $w = this.dialog.fields_dict.rows_html.$wrapper;
+		if (!this.rows.length) return $w.html(`<div class="text-muted">${__("Select the accessories above: labels, hang tags, tag locks...")}</div>`);
+		const choices = this.choices || { size: [], team: [], article: [] };
+		// a column only when there is something to choose; empty means all sizes / all teams
+		const cols = [
+			["article", __("Component"), ""],
+			["size", __("Size"), __("All Sizes")],
+			["team", __("Team"), __("All Teams")],
+		].filter(([f]) => choices[f].length || this.rows.some((r) => r[f]));
+		const select = (r, i, f, blank) => {
+			const list = [...new Set([...(r[f] ? [r[f]] : []), ...choices[f]])];
+			return `<select class="form-control form-control-sm" data-f="${f}" data-i="${i}"><option value="">${esc(blank)}</option>${list
+				.map((v) => `<option value="${esc(v)}" ${v === r[f] ? "selected" : ""}>${esc(v)}</option>`)
+				.join("")}</select>`;
+		};
+		$w.html(`<table><thead><tr><th>${__("Item")}</th>${cols.map(([, label]) => `<th style="width:14%">${label}</th>`).join("")}
+			<th style="width:13%" class="c">${__("Consumption")}</th><th style="width:8%">${__("UOM")}</th><th style="width:7%"></th></tr></thead>
+			<tbody>${this.rows
+				.map(
+					(r, i) => `<tr><td><b>${esc(r.item_name || r.item)}</b>${r.item_name && r.item_name !== r.item ? `<div class="text-muted small">${esc(r.item)}</div>` : ""}</td>
+					${cols.map(([f, , blank]) => `<td>${select(r, i, f, blank)}</td>`).join("")}
+					<td><input class="pd-in pd-cons" data-i="${i}" inputmode="decimal" value="${flt(r.consumption)}"></td>
+					<td>${esc(r.uom || "")}</td>
+					<td class="c" style="white-space:nowrap"><button type="button" class="pd-x pd-copy" data-i="${i}" title="${__("Another line of this item, for another size or team")}">+</button>
+						<button type="button" class="pd-x pd-remove" data-i="${i}" title="${__("Remove")}">&times;</button></td></tr>`
+				)
+				.join("")}</tbody></table>
+			${cols.some(([f]) => f !== "article") ? `<div class="text-muted small" style="margin-top:4px">${__("An item for some sizes or teams only: click + for one more line of it, and choose the size or team on each line.")}</div>` : ""}`);
+	}
+
+	apply() {
+		const missing = this.rows.filter((r) => !flt(r.consumption)).map((r) => r.item_name || r.item);
+		if (missing.length) return frappe.msgprint(__("Enter the consumption of {0}.", [frappe.utils.escape_html(missing.join(", "))]));
+		const frm = this.frm;
+		frm.clear_table("accessories");
+		this.rows.forEach((r) => frm.add_child("accessories", r));
+		frm.refresh_field("accessories");
+		frm.dirty();
+		show_accessory_summary(frm);
+		this.dialog.hide();
+		frappe.show_alert({ message: __("Accessories updated. Save the PLM."), indicator: "green" });
+	}
+};
+
 // Accessories in one table, each item once with its rows (sizes or teams) under it; the table behind it
 // under "Rows", closed at first unless a row is still to be filled in.
 function show_accessory_summary(frm) {
@@ -493,8 +623,12 @@ function show_accessory_summary(frm) {
 	if (!$box.length) {
 		$box = $(`<div class="plm-accessory-summary" style="margin-bottom:15px">
 			<div class="pas-table"></div>
-			<div style="margin-top:10px"><a class="pas-rows" role="button" tabindex="0" style="font-weight:600"></a></div>
+			<div style="margin-top:10px;display:flex;gap:12px;align-items:center">
+				<button type="button" class="btn btn-primary btn-xs pas-edit">${__("Accessories")}</button>
+				<a class="pas-rows" role="button" tabindex="0" style="font-weight:600"></a>
+			</div>
 		</div>`).insertBefore(field.$wrapper);
+		$box.on("click", ".pas-edit", () => new nexo_production.AccessoriesDialog(frm));
 		$box.on("click keydown", ".pas-rows", (e) => {
 			if (e.type === "keydown" && e.key !== "Enter") return;
 			e.preventDefault();
@@ -536,7 +670,7 @@ function show_accessory_summary(frm) {
 				})
 				.join("")}</tbody></table></div>`;
 	} else {
-		html = `<div class="text-muted">${__("No accessories yet. Open Rows to add them.")}</div>`;
+		html = `<div class="text-muted">${__("No accessories yet. Click Accessories to add them.")}</div>`;
 	}
 	$box.find(".pas-table").html(html);
 	// open while there are none yet or a row is still to be filled in
