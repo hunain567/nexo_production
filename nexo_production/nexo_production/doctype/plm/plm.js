@@ -109,7 +109,7 @@ function reload_quantities(frm) {
 	}
 }
 
-// Color x Size table: each cell shows order qty, with planned qty below it.
+// Color x Size table: each cell shows order qty, with planned qty below it when there is an extra %.
 function render_qty_matrix(frm) {
 	const rows = frm.doc.quantities || [];
 	const wrapper = frm.get_field("qty_matrix").$wrapper;
@@ -134,14 +134,17 @@ function render_qty_matrix(frm) {
 		add("total::total", r);
 	});
 
+	// planned qty only when it differs from the order qty, i.e. there is an extra %
+	const with_planned = rows.some((r) => (r.planned_qty || 0) !== (r.order_qty || 0));
 	const show = (key, bold) => {
 		const v = cell[key];
 		if (!v) return `<td class="text-right text-muted">-</td>`;
 		const style = bold ? "font-weight:600" : "";
-		return `<td class="text-right" style="${style}">${v.order}<div class="text-muted small">${v.planned}</div></td>`;
+		const planned = with_planned ? `<div class="text-muted small">${v.planned}</div>` : "";
+		return `<td class="text-right" style="${style}">${v.order}${planned}</td>`;
 	};
 
-	let html = `<div class="text-muted small" style="margin-bottom:6px">${__("Order qty, with planned qty below")}</div>
+	let html = `<div class="text-muted small" style="margin-bottom:6px">${with_planned ? __("Order qty, with planned qty below") : __("Order qty")}</div>
 		<div style="overflow-x:auto"><table class="table table-bordered table-sm" style="margin:0">
 		<thead><tr><th>${__("Color")}</th><th>${__("Colorway")}</th><th>${__("Team")}</th>`;
 	sizes.forEach((s) => (html += `<th class="text-right">${frappe.utils.escape_html(s)}</th>`));
