@@ -972,8 +972,185 @@ function cost_totals(frm, $box) {
 	$box.find("[data-per-piece]").text(cur(frm.doc.total_order_qty ? total / frm.doc.total_order_qty : 0));
 }
 
+// Artwork in one window: a line per logo, label or hologram with its part, process, placement and picture.
+// A picture pasted or uploaded here is saved as an Artwork of its own, ready for the next order.
+const ART_TYPES = ["Chest Logo", "Wordmark", "Sleeve Logo", "Back Logo", "Number", "Name", "Hologram", "Label", "Hang Tag", "Other"];
+const ART_PROCESSES = ["Embroidery", "Applique Embroidery", "Heat Transfer", "Printing", "Sticker", "Sewn Label", "Other"];
+
+nexo_production.ArtworkDialog = class ArtworkDialog {
+	constructor(frm) {
+		this.frm = frm;
+		this.rows = (frm.doc.artworks || []).map((r) => ({
+			team: r.team || "", part: r.part || "", artwork_type: r.artwork_type || "", artwork: r.artwork || "",
+			artwork_process: r.artwork_process || "", placement: r.placement || "", image: r.image || "",
+		}));
+		this.parts = (frm.doc.parts || []).map((p) => p.part_name).filter((p, i, a) => p && a.indexOf(p) === i);
+		this.teams = [...new Set((frm.doc.quantities || []).map((q) => q.team).filter(Boolean))];
+		this.make();
+	}
+
+	make() {
+		this.dialog = new frappe.ui.Dialog({
+			title: __("Artwork"),
+			size: "extra-large",
+			static: true,
+			no_submit_on_enter: true,
+			fields: [{ fieldname: "rows_html", fieldtype: "HTML" }],
+			primary_action_label: __("Update"),
+			primary_action: () => this.apply(),
+		});
+		this.dialog.$wrapper.addClass("plm-parts-dialog");
+		$(`<style>
+			.plm-parts-dialog table { width: 100%; border-collapse: collapse; }
+			.plm-parts-dialog th, .plm-parts-dialog td { border: 1px solid var(--border-color); padding: 4px 6px; vertical-align: middle; }
+			.plm-parts-dialog th { background: var(--subtle-fg); font-weight: 600; font-size: 12px; white-space: nowrap; }
+			.plm-parts-dialog td.c { text-align: center; }
+			.plm-parts-dialog .pd-x { border: 0; background: none; color: var(--text-muted); }
+			.plm-parts-dialog .art-pic { cursor: pointer; min-height: 44px; display: flex; align-items: center; justify-content: center; }
+			.plm-parts-dialog .art-pic img { max-height: 50px; max-width: 110px; }
+		</style>`).appendTo(this.dialog.$body);
+		this.dialog.get_close_btn().show();
+		const $b = this.dialog.$body;
+		$b.on("change", "[data-f]", (e) => (this.rows[cint(e.currentTarget.dataset.i)][e.currentTarget.dataset.f] = e.currentTarget.value));
+		$b.on("click", ".pd-remove", (e) => {
+			this.rows.splice(cint(e.currentTarget.dataset.i), 1);
+			this.draw();
+		});
+		// one more line like this one, e.g. the same logo on another part or for another team
+		$b.on("click", ".pd-copy", (e) => {
+			const i = cint(e.currentTarget.dataset.i);
+			this.rows.splice(i + 1, 0, { ...this.rows[i], part: "", team: "" });
+			this.draw();
+		});
+		$b.on("click", ".art-add", (e) => {
+			this.rows.push({ team: "", part: "", artwork_type: e.currentTarget.dataset.type, artwork: "", artwork_process: "", placement: "", image: "" });
+			this.draw();
+		});
+		$b.on("click", ".art-pic", (e) => this.pick_picture(cint(e.currentTarget.dataset.i)));
+		this.dialog.show();
+		this.draw();
+	}
+
+	// Upload or paste (Ctrl + V in the Upload box) the picture of a line
+	pick_picture(i) {
+		new frappe.ui.FileUploader({
+			restrictions: { allowed_file_types: ["image/*"] },
+			allow_multiple: false,
+			on_success: (file) => {
+				const row = this.rows[i];
+				row.image = file.file_url;
+				// a new picture is a new artwork, made on Update
+				row.artwork = "";
+				this.draw();
+			},
+		});
+	}
+
+	draw() {
+		const esc = (v) => frappe.utils.escape_html(v == null ? "" : String(v));
+		const $b = this.dialog.fields_dict.rows_html.$wrapper;
+		const select = (r, i, f, list, blank) =>
+			`<select class="form-control form-control-sm" data-f="${f}" data-i="${i}">${blank === null ? "" : `<option value="">${esc(blank)}</option>`}${[
+				...new Set([...(r[f] ? [r[f]] : []), ...list]),
+			]
+				.map((v) => `<option value="${esc(v)}" ${v === r[f] ? "selected" : ""}>${esc(__(v))}</option>`)
+				.join("")}</select>`;
+		const quick = ["Chest Logo", "Sleeve Logo", "Back Logo", "Wordmark", "Hologram", "Label", "Hang Tag"]
+			.map((t) => `<button type="button" class="btn btn-default btn-xs art-add" data-type="${t}">+ ${__(t)}</button>`)
+			.join(" ");
+		const team_col = this.teams.length || this.rows.some((r) => r.team);
+		const table = this.rows.length
+			? `<table><thead><tr><th style="width:15%">${__("Artwork Type")}</th><th style="width:15%">${__("Part")}</th>
+				${team_col ? `<th style="width:13%">${__("Team")}</th>` : ""}<th style="width:15%">${__("Process")}</th>
+				<th>${__("Placement")}</th><th style="width:15%" class="c">${__("Picture")}</th><th style="width:6%"></th></tr></thead>
+				<tbody>${this.rows
+					.map(
+						(r, i) => `<tr>
+						<td>${select(r, i, "artwork_type", ART_TYPES, null)}</td>
+						<td>${select(r, i, "part", this.parts, __("Whole Garment"))}</td>
+						${team_col ? `<td>${select(r, i, "team", this.teams, __("All Teams"))}</td>` : ""}
+						<td>${select(r, i, "artwork_process", ART_PROCESSES, "")}</td>
+						<td><input class="form-control form-control-sm" data-f="placement" data-i="${i}" value="${esc(r.placement)}" placeholder="${__("e.g. CF Chest, 3 cm below collar")}"></td>
+						<td class="c"><div class="art-pic" data-i="${i}" title="${__("Click to upload or paste a picture")}">${
+							r.image ? `<img src="${esc(r.image)}">` : `<span class="text-muted small">${r.artwork ? esc(r.artwork) : __("Add Picture")}</span>`
+						}</div></td>
+						<td class="c" style="white-space:nowrap"><button type="button" class="pd-x pd-copy" data-i="${i}" title="${__("One more line like this")}">+</button>
+							<button type="button" class="pd-x pd-remove" data-i="${i}" title="${__("Remove")}">&times;</button></td></tr>`
+					)
+					.join("")}</tbody></table>`
+			: `<div class="text-muted" style="margin:8px 0">${__("No artwork yet. Add a line with the buttons above.")}</div>`;
+		$b.html(`<div style="margin-bottom:10px;display:flex;gap:6px;flex-wrap:wrap">${quick}</div>${table}
+			<div class="text-muted small" style="margin-top:6px">${__(
+				"Click Add Picture, then paste a screenshot with Ctrl + V or upload a file. A line without a picture takes the saved artwork of that type, if there is one."
+			)}</div>`);
+	}
+
+	apply() {
+		const frm = this.frm;
+		const missing = this.rows.filter((r) => !r.artwork_type);
+		if (missing.length) return frappe.msgprint(__("Choose the artwork type of every line."));
+		// a new picture becomes an Artwork record first
+		const make = this.rows.map((r) => {
+			if (!r.image || r.artwork) return Promise.resolve();
+			return frappe.db
+				.insert({
+					doctype: "Artwork",
+					artwork_name: [frm.doc.style, r.team, r.artwork_type, r.part].filter(Boolean).join(" "),
+					team: r.team || null,
+					artwork_type: r.artwork_type,
+					artwork_process: r.artwork_process || null,
+					image: r.image,
+				})
+				.then((doc) => (r.artwork = doc.name));
+		});
+		frappe.dom.freeze(__("Saving artwork..."));
+		Promise.all(make)
+			.then(() => {
+				frm.clear_table("artworks");
+				this.rows.forEach((r) =>
+					frm.add_child("artworks", {
+						team: r.team || null, part: r.part || null, artwork_type: r.artwork_type, artwork: r.artwork || null,
+						artwork_process: r.artwork_process || null, placement: r.placement || null, image: r.image || null,
+					})
+				);
+				frm.refresh_field("artworks");
+				frm.dirty();
+				if (typeof render_artwork === "function") render_artwork(frm);
+				show_artwork_bar(frm);
+				this.dialog.hide();
+				frappe.show_alert({ message: __("Artwork updated. Save the PLM."), indicator: "green" });
+			})
+			.finally(() => frappe.dom.unfreeze());
+	}
+};
+
+// Under the artwork pictures: the button for the window, and the table itself under "Rows", closed at first.
+function show_artwork_bar(frm) {
+	const field = frm.get_field("artworks");
+	if (!field) return;
+	let $box = field.$wrapper.parent().children(".plm-artwork-bar");
+	if (!$box.length) {
+		$box = $(`<div class="plm-artwork-bar" style="margin-bottom:15px;display:flex;gap:12px;align-items:center">
+			<button type="button" class="btn btn-primary btn-xs paw-edit">${__("Artwork")}</button>
+			<a class="paw-rows" role="button" tabindex="0" style="font-weight:600"></a>
+		</div>`).insertBefore(field.$wrapper);
+		$box.on("click", ".paw-edit", () => frm.doc.docstatus === 0 && new nexo_production.ArtworkDialog(frm));
+		$box.on("click keydown", ".paw-rows", (e) => {
+			if (e.type === "keydown" && e.key !== "Enter") return;
+			e.preventDefault();
+			frm.artwork_rows_open = { doc: frm.doc.name, open: field.$wrapper.css("display") === "none" };
+			show_artwork_bar(frm);
+		});
+	}
+	const rows = frm.doc.artworks || [];
+	const open = Boolean(frm.artwork_rows_open && frm.artwork_rows_open.doc === frm.doc.name && frm.artwork_rows_open.open);
+	field.$wrapper.toggle(open);
+	$box.find(".paw-rows").html(`${__("Rows")} (${rows.length}) ${frappe.utils.icon(open ? "up-line" : "down", "sm")}`);
+}
+
 frappe.ui.form.on("PLM", {
 	refresh(frm) {
+		show_artwork_bar(frm);
 		show_parts_summary(frm);
 		show_fabric_summary(frm);
 		show_accessory_summary(frm);

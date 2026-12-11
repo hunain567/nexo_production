@@ -476,7 +476,7 @@ function render_artwork(frm) {
 	const rows = frm.doc.artworks || [];
 	if (!rows.length) {
 		field.$wrapper.html(
-			`<div class="text-muted small">${__("Click Add Artwork under the table to place logos, holograms or labels.")}</div>`
+			`<div class="text-muted small">${__("Click Artwork below to place logos, holograms or labels.")}</div>`
 		);
 		return;
 	}
