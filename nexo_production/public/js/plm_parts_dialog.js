@@ -319,6 +319,7 @@ nexo_production.PartsDialog = class PartsDialog {
 				});
 				frm.refresh_fields();
 				frm.dirty();
+				show_parts_summary(frm);
 				this.dialog.hide();
 				frappe.show_alert({ message: __("Parts updated. Save the PLM."), indicator: "green" });
 			})
@@ -339,11 +340,126 @@ function color_key(color, team, marker) {
 	return JSON.stringify([color || "", team || "", marker || ""]);
 }
 
+// Parts and markers shown as one table, a marker with its parts under it; the Parts and Markers tables
+// themselves are under "Rows", closed unless something in them is still to be filled in.
+function show_parts_summary(frm) {
+	const parts_field = frm.get_field("parts");
+	if (!parts_field) return;
+	const grids = [parts_field, frm.get_field("markers")].filter(Boolean);
+	let $box = parts_field.$wrapper.parent().children(".plm-parts-summary");
+	if (!$box.length) {
+		$box = $(`<div class="plm-parts-summary" style="margin-bottom:15px">
+			<div class="pps-table"></div>
+			<div style="margin-top:10px;display:flex;gap:12px;align-items:center">
+				<button type="button" class="btn btn-primary btn-xs pps-edit">${__("Parts and Fabric")}</button>
+				<a class="pps-rows" role="button" tabindex="0" style="font-weight:600"></a>
+			</div>
+		</div>`).insertBefore(parts_field.$wrapper);
+		$box.on("click", ".pps-edit", () => new nexo_production.PartsDialog(frm));
+		$box.on("click keydown", ".pps-rows", (e) => {
+			if (e.type === "keydown" && e.key !== "Enter") return;
+			e.preventDefault();
+			frm.parts_rows_open = { doc: frm.doc.name, open: parts_field.$wrapper.css("display") === "none" };
+			show_parts_summary(frm);
+		});
+	}
+	const esc = (v) => frappe.utils.escape_html(v == null ? "" : String(v));
+	const parts = frm.doc.parts || [];
+	const markers = frm.doc.markers || [];
+	const by_marker = {};
+	parts.forEach((p) => (by_marker[p.marker || ""] = by_marker[p.marker || ""] || []).push(p));
+	const processes = (p) =>
+		[["printing", "Printing"], ["embroidery", "Embroidery"], ["heat_transfer", "Heat Transfer"], ["designing", "Designing"],
+			["handwork", "Handwork"], ["dyeing", "Dyeing"], ["bulk_printing", "Bulk Printing"], ["ready_made", "Ready Made"]]
+			.filter(([f]) => cint(p[f]))
+			.map(([, label]) => __(label))
+			.join(", ");
+	// garment colors of the order, each with the fabric color of every marker
+	const combos = [];
+	(frm.doc.quantities || []).forEach((q) => {
+		if (!combos.some((c) => c.color === q.color && c.team === (q.team || ""))) combos.push({ color: q.color, team: q.team || "" });
+	});
+	const fabric_color = {};
+	(frm.doc.marker_colors || []).forEach((r) => (fabric_color[[r.garment_color, r.team || "", r.marker].join("|")] = r.fabric_color));
+	const num = (v) => format_number(v, null, 4);
+	const td = "padding:6px 10px;border:1px solid var(--border-color);vertical-align:middle";
+	const th = `${td};background:var(--subtle-fg);font-weight:600;text-align:left;white-space:nowrap`;
+	let html = "";
+	if (parts.length) {
+		const order = [...markers.map((m) => m.marker), ...Object.keys(by_marker)].filter((m, i, a) => by_marker[m] && a.indexOf(m) === i);
+		html = `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse">
+			<thead><tr>
+				<th style="${th}">${__("Marker")}</th><th style="${th}">${__("Fabric")}</th>
+				<th style="${th};text-align:right">${__("Marker Consumption")}</th>
+				<th style="${th}">${__("Part")}</th><th style="${th};text-align:right">${__("Part Consumption")}</th>
+				<th style="${th}">${__("Process")}</th>
+				${combos.map((c) => `<th style="${th}">${esc(c.color)}${c.team ? ` <span class="text-muted">${esc(c.team)}</span>` : ""}</th>`).join("")}
+			</tr></thead><tbody>
+			${order
+				.map((marker) => {
+					const list = by_marker[marker];
+					const m = markers.find((x) => x.marker === marker) || {};
+					const span = `rowspan="${list.length}"`;
+					const uom = esc(m.uom || "");
+					return list
+						.map((p, i) => {
+							const head = i
+								? ""
+								: `<td style="${td}" ${span}><b>${esc(marker)}</b></td>
+								<td style="${td}" ${span}><b>${esc(m.fabric_name || p.fabric_name || p.fabric)}</b><div class="text-muted small">${esc(p.fabric)}</div></td>
+								<td style="${td};text-align:right" ${span}>${m.consumption ? `<b>${num(m.consumption)}</b> ${uom}` : `<span class="text-danger">${__("Not entered")}</span>`}</td>`;
+							const colors = i
+								? ""
+								: combos
+										.map((c) => {
+											const color = fabric_color[[c.color, c.team, marker].join("|")] || c.color;
+											// a contrast color stands out
+											const style = color !== c.color ? "color:var(--orange-600);font-weight:600" : "";
+											return `<td style="${td};${style}" ${span}>${esc(color)}</td>`;
+										})
+										.join("");
+							return `<tr>${head}<td style="${td}">${esc(p.part_name)}</td>
+								<td style="${td};text-align:right">${m.consumption ? `${num(flt(m.consumption) / list.length)} ${uom}` : ""}</td>
+								<td style="${td}" class="text-muted">${esc(processes(p))}</td>${colors}</tr>`;
+						})
+						.join("");
+				})
+				.join("")}</tbody></table></div>`;
+	} else {
+		html = `<div class="text-muted">${__("No parts yet. Click Parts and Fabric to enter them.")}</div>`;
+	}
+	$box.find(".pps-table").html(html);
+
+	// open while a part has no fabric or marker; otherwise as the user left it, closed at first
+	const filling = parts.some((p) => !p.part_name || !p.fabric || !p.marker);
+	const chosen = frm.parts_rows_open && frm.parts_rows_open.doc === frm.doc.name && frm.parts_rows_open.open;
+	const open = Boolean(filling || chosen);
+	grids.forEach((f) => f.$wrapper.toggle(open));
+	// Marker Colors and Part Wise Consumption are in the table too; their own tables open with the rows
+	["section_colors", "section_part_colors"].forEach((f) => frm.get_field(f) && frm.toggle_display(f, open));
+	$box.find(".pps-rows").html(`${__("Rows")} (${parts.length}) ${frappe.utils.icon(open ? "up-line" : "down", "sm")}`);
+}
+
 frappe.ui.form.on("PLM", {
 	refresh(frm) {
-		const grid = frm.fields_dict.parts && frm.fields_dict.parts.grid;
-		if (!grid) return;
-		const button = grid.add_custom_button(__("Parts and Fabric"), () => new nexo_production.PartsDialog(frm));
-		button.removeClass("btn-secondary").addClass("btn-primary");
+		show_parts_summary(frm);
 	},
+	after_save(frm) {
+		show_parts_summary(frm);
+	},
+});
+
+frappe.ui.form.on("PLM Part", {
+	part_name: (frm) => show_parts_summary(frm),
+	fabric: (frm) => show_parts_summary(frm),
+	marker: (frm) => show_parts_summary(frm),
+	parts_remove: (frm) => show_parts_summary(frm),
+});
+
+frappe.ui.form.on("PLM Marker", {
+	consumption: (frm) => show_parts_summary(frm),
+});
+
+frappe.ui.form.on("PLM Marker Color", {
+	fabric_color: (frm) => show_parts_summary(frm),
 });
