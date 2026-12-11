@@ -10,12 +10,12 @@
  "icon": "list",
  "idx": 0,
  "is_hidden": 0,
- "label": "Nexo Production",
+ "label": "Spry Production",
  "links": [],
- "modified": "2026-12-11 16:00:00",
+ "modified": "2026-12-11 16:10:00",
  "modified_by": "Administrator",
  "module": "Nexo Production",
- "name": "Nexo Production",
+ "name": "Spry Production",
  "number_cards": [],
  "owner": "Administrator",
  "parent_page": "",
@@ -56,5 +56,5 @@
    "type": "Page"
   }
  ],
- "title": "Nexo Production"
+ "title": "Spry Production"
 }
