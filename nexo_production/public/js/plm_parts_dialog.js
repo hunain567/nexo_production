@@ -386,19 +386,22 @@ function show_parts_summary(frm) {
 				<th style="${th};text-align:right">${__("Marker Consumption")}</th><th style="${th}">${__("Process")}</th>
 			</tr></thead><tbody>
 			${order
-				.map((marker) => {
+				.map((marker, n) => {
 					const list = by_marker[marker];
 					const m = markers.find((x) => x.marker === marker) || {};
 					const span = `rowspan="${list.length}"`;
+					// a thick line where the next marker starts
+					const top = (i) => (n && !i ? ";border-top:2px solid var(--gray-400)" : "");
 					return list
 						.map((p, i) => {
 							// fabric, marker and consumption once for the parts of a marker
+							const cell = td + top(i);
 							const shared = i
 								? ""
-								: `<td style="${td}" ${span}><b>${esc(m.fabric_name || p.fabric_name || p.fabric)}</b><div class="text-muted small">${esc(p.fabric)}</div></td>
-								<td style="${td}" ${span}><b>${esc(marker)}</b></td>
-								<td style="${td};text-align:right" ${span}>${m.consumption ? `<b>${num(m.consumption)}</b> ${esc(m.uom || "")}` : `<span class="text-danger">${__("Not entered")}</span>`}</td>`;
-							return `<tr><td style="${td}">${esc(p.part_name)}</td>${shared}<td style="${td}" class="text-muted">${esc(processes(p))}</td></tr>`;
+								: `<td style="${cell}" ${span}><b>${esc(m.fabric_name || p.fabric_name || p.fabric)}</b><div class="text-muted small">${esc(p.fabric)}</div></td>
+								<td style="${cell}" ${span}><b>${esc(marker)}</b></td>
+								<td style="${cell};text-align:right" ${span}>${m.consumption ? `<b>${num(m.consumption)}</b> ${esc(m.uom || "")}` : `<span class="text-danger">${__("Not entered")}</span>`}</td>`;
+							return `<tr><td style="${cell}">${esc(p.part_name)}</td>${shared}<td style="${cell}" class="text-muted">${esc(processes(p))}</td></tr>`;
 						})
 						.join("");
 				})
