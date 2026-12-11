@@ -327,44 +327,6 @@ function items_changed(frm, added, updated, removed) {
 	frappe.show_alert({ message, indicator: "green" });
 }
 
-// Ctrl + V of a picture while this dialog is on top. Text goes into the fields as usual, even when
-// the clipboard (a copy of Excel cells) holds a picture of it too.
-function on_paste_photo(dialog, name, save) {
-	const event = `paste.${name}`;
-	$(document)
-		.off(event)
-		.on(event, (e) => {
-			const data = e.originalEvent.clipboardData;
-			if (!data || window.cur_dialog !== dialog || data.getData("text/plain").trim()) return;
-			const file = [...data.files].find((f) => f.type.startsWith("image/"));
-			if (!file) return;
-			e.preventDefault();
-			save(file);
-		});
-	dialog.$wrapper.on("hidden.bs.modal", () => $(document).off(event));
-}
-
-// Uploads the picture to the Style. Returns its address.
-function upload_photo(file, style) {
-	const form = new FormData();
-	const ext = (file.type.split("/")[1] || "png").replace("jpeg", "jpg").replace("svg+xml", "svg");
-	form.append("file", file, `pasted-${Date.now()}.${ext}`);
-	form.append("is_private", 1);
-	form.append("doctype", "Style");
-	form.append("docname", style);
-	form.append("fieldname", "image");
-	frappe.dom.freeze(__("Uploading..."));
-	return fetch("/api/method/upload_file", {
-		method: "POST",
-		headers: { "X-Frappe-CSRF-Token": frappe.csrf_token, Accept: "application/json" },
-		body: form,
-	})
-		.then((r) => (r.ok ? r.json() : Promise.reject()))
-		.then((r) => r.message.file_url)
-		.catch(() => frappe.msgprint(__("The photo could not be uploaded.")) && null)
-		.finally(() => frappe.dom.unfreeze());
-}
-
 // The color code of a color name the browser knows: "Pink", or the last known word, as "Red" in "Cardinal Red".
 function color_hex(name) {
 	const words = cstr(name).trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -484,7 +446,6 @@ class AddItemsDialog {
 			.add-items-dialog .ai-grid .ai-total { font-weight: 600; }
 		</style>`).appendTo(this.dialog.$body);
 		this.bind();
-		on_paste_photo(this.dialog, "add_items_photo", (file) => this.paste_photo(file));
 		// a click outside doesn't close the window and lose the entry; the close button does
 		this.dialog.get_close_btn().show();
 		this.dialog.show();
@@ -533,7 +494,7 @@ class AddItemsDialog {
 			this.wrapper("style_preview").html(
 				actions || style
 					? `<div style="display:flex;gap:12px;align-items:center;margin-bottom:10px">${style_photo(this.frm, style, 72)}
-						<div>${details ? `<div style="margin-bottom:6px">${details}</div>` : ""}${actions}${style && frappe.model.can_write("Style") ? `<div class="text-muted small" style="margin-top:4px">${__("A photo can be pasted with Ctrl + V")}</div>` : ""}</div></div>`
+						<div>${details ? `<div style="margin-bottom:6px">${details}</div>` : ""}${actions}${style && frappe.model.can_write("Style") ? `<div class="text-muted small" style="margin-top:4px">${__("Click the photo button, then paste a picture with Ctrl + V")}</div>` : ""}</div></div>`
 					: ""
 			);
 		};
@@ -559,21 +520,6 @@ class AddItemsDialog {
 			this.draw_style();
 			load_style_info(this.frm, [style]).then(() => show_size_detail(this.frm));
 		});
-	}
-
-	paste_photo(file) {
-		const style = this.style;
-		if (!style) {
-			frappe.show_alert({ message: __("Select the Style first, then paste its photo."), indicator: "orange" });
-			return;
-		}
-		if (!frappe.model.can_write("Style")) return;
-		const save = () => upload_photo(file, style).then((url) => url && this.save_photo(style, url));
-		if ((this.frm.style_info[style] || {}).image) {
-			frappe.confirm(__("Replace the photo of style {0}?", [frappe.utils.escape_html(style)]), save);
-		} else {
-			save();
-		}
 	}
 
 	new_style(style_code) {
