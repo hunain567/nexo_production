@@ -12,9 +12,11 @@
 	.os table { width: 100%; border-collapse: collapse; margin: 0 !important; }
 	.os .head td { padding: 1px 4px !important; vertical-align: top !important; font-size: 11px !important; border: none !important; }
 	.os .head .l { color: #555 !important; width: 15%; }
-	.os .title { font-size: 14px !important; font-weight: bold; }
-	.os .tag { display: inline-block; border: 1px solid #e67e22; background: #fde9d9; color: #c0590b !important;
-		padding: 2px 8px; font-weight: bold; font-size: 12px !important; }
+	.os .hdr { text-align: center; margin-bottom: 4px; }
+	.os .hdr .co { font-size: 20px !important; font-weight: bold; letter-spacing: 0.5px; }
+	.os .hdr .sub { font-size: 13px !important; font-weight: bold; margin-top: 2px; }
+	.os .line { border-bottom: 1.5px solid #000; margin-bottom: 6px !important; }
+	.os .line td { font-size: 12px !important; font-weight: bold; padding: 2px 0 !important; border: none !important; }
 	.os .grid { margin-top: 8px !important; }
 	.os .grid td, .os .grid th { border: 1px solid #000 !important; padding: 3px 5px !important; vertical-align: middle !important; font-size: 11px !important; }
 	.os .grid th { background: #bfbfbf !important; font-weight: bold; text-align: left; }
@@ -26,13 +28,17 @@
 	.os .grid .tot td { background: #d9d9d9 !important; font-weight: bold; font-size: 12px !important; }
 </style>
 <div class="os">
-	<table class="head">
+	<div class="hdr">
+		<div class="co">{{ (s.company or "") | upper }}</div>
+		<div class="sub">{{ _("Customer Order") }}</div>
+	</div>
+	<table class="line">
 		<tr>
-			<td colspan="2" class="title">{{ s.company or "" }}</td>
-			<td colspan="2" style="text-align:center"><span class="tag">{{ _("Customer Name") }}: {{ s.customer or "" }}</span></td>
-			<td colspan="2" class="title" style="text-align:right">{{ _("Customer Order") }} {{ doc.name }}</td>
+			<td>{{ doc.name }} &nbsp;|&nbsp; {{ s.customer or "" }}</td>
+			<td style="text-align:right">{{ fmt(frappe.utils.nowdate()) }}</td>
 		</tr>
-		<tr><td colspan="6" style="height:4px"></td></tr>
+	</table>
+	<table class="head">
 		<tr>
 			<td class="l">{{ _("P.O. No.") }}</td><td><b>{{ doc.customer_po_number or "" }}</b></td>
 			<td class="l">{{ _("Order Date") }}</td><td><b>{{ fmt(doc.order_date) if doc.order_date else "" }}</b></td>

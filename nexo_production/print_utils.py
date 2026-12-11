@@ -130,7 +130,7 @@ def customer_order_sheet(customer_order):
 		)
 
 	return frappe._dict(
-		company=frappe.db.get_single_value("Global Defaults", "default_company"),
+		company=frappe.db.get_value("Company", company, "company_name") if (company := frappe.db.get_single_value("Global Defaults", "default_company")) else "",
 		customer=co.customer_name or co.customer,
 		merchandiser=full_name(co.merchandiser),
 		designer=full_name(co.designer),

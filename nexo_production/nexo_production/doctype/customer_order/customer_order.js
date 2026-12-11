@@ -14,6 +14,7 @@ frappe.ui.form.on("Customer Order", {
 	},
 	refresh(frm) {
 		show_production(frm);
+		if (!frm.is_new()) frm.add_custom_button(__("Print"), () => print_order_sheet(frm));
 		add_items_button(frm);
 		frm.style_info = {};
 		show_size_detail(frm, true);
@@ -264,6 +265,19 @@ function bind_production(frm, $wrapper) {
 // Each quantity becomes a Style Detail row. Edit in the size table opens the same window for a style of the order.
 function can_edit_items(frm) {
 	return !["Shipped", "Cancelled"].includes(frm.doc.status) && frm.has_perm("write");
+}
+
+// The Customer Order Sheet, ready to print, in a new tab.
+function print_order_sheet(frm) {
+	if (frm.is_dirty()) return void frappe.msgprint(__("Save first."));
+	const args = new URLSearchParams({
+		doctype: frm.doctype,
+		name: frm.doc.name,
+		format: "Customer Order Sheet",
+		no_letterhead: 1,
+		trigger_print: 1,
+	});
+	window.open(`/printview?${args}`, "_blank");
 }
 
 function add_items_button(frm) {
