@@ -681,17 +681,216 @@ function show_accessory_summary(frm) {
 	$box.find(".pas-rows").html(`${__("Rows")} (${rows.length}) ${frappe.utils.icon(open ? "up-line" : "down", "sm")}`);
 }
 
+const PACK_TYPES = ["Poly", "Carton", "Hanger", "Tag", "Sticker", "Tissue", "Other"];
+
+// the type a packing item most likely is, from its name
+function pack_type(name) {
+	const n = cstr(name).toUpperCase();
+	if (/POLY|BAG/.test(n)) return "Poly";
+	if (/CARTON|BOX/.test(n)) return "Carton";
+	if (/HANGER/.test(n)) return "Hanger";
+	if (/STICKER/.test(n)) return "Sticker";
+	if (/TISSUE/.test(n)) return "Tissue";
+	if (/TAG/.test(n)) return "Tag";
+	return "Other";
+}
+
+// Packing items picked one after another, each with its type, size and pieces per pack, in one window.
+nexo_production.PackingDialog = class PackingDialog {
+	constructor(frm) {
+		this.frm = frm;
+		const skip = ["name", "idx", "doctype", "parent", "parentfield", "parenttype", "__islocal", "__unsaved", "required_qty"];
+		this.rows = (frm.doc.packing_items || []).map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !skip.includes(k))));
+		this.sizes = [...new Set((frm.doc.quantities || []).map((r) => r.size).filter(Boolean))];
+		this.make();
+	}
+
+	make() {
+		this.dialog = new frappe.ui.Dialog({
+			title: __("Packing Items"),
+			size: "large",
+			static: true,
+			no_submit_on_enter: true,
+			fields: [
+				{
+					fieldname: "item", fieldtype: "Link", options: "Item", label: __("Item"),
+					description: __("Select one or more items: poly bag, carton..."),
+					get_query: () => ({ filters: { disabled: 0, name: ["not in", this.rows.map((r) => r.item)] } }),
+				},
+				{ fieldtype: "Section Break", hide_border: 1 },
+				{ fieldname: "rows_html", fieldtype: "HTML" },
+			],
+			primary_action_label: __("Update"),
+			primary_action: () => this.apply(),
+		});
+		this.dialog.$wrapper.addClass("plm-parts-dialog");
+		$(`<style>
+			.plm-parts-dialog table { width: 100%; border-collapse: collapse; }
+			.plm-parts-dialog th, .plm-parts-dialog td { border: 1px solid var(--border-color); padding: 4px 6px; vertical-align: middle; }
+			.plm-parts-dialog th { background: var(--subtle-fg); font-weight: 600; font-size: 12px; white-space: nowrap; }
+			.plm-parts-dialog td.c { text-align: center; }
+			.plm-parts-dialog input.pd-in { width: 100%; border: 0; background: var(--control-bg); border-radius: 4px; padding: 3px 6px; text-align: right; }
+			.plm-parts-dialog .pd-x { border: 0; background: none; color: var(--text-muted); }
+		</style>`).appendTo(this.dialog.$body);
+		this.dialog.get_close_btn().show();
+		const field = this.dialog.get_field("item");
+		field.parse_validate_and_set_in_model = (value) => {
+			const text = cstr(value).trim();
+			field.$input.val("");
+			if (!text) return Promise.resolve();
+			return frappe.db.get_value("Item", text, ["name", "item_name", "stock_uom"]).then((r) => {
+				const it = r.message || {};
+				if (!it.name) return frappe.show_alert({ message: __("Item {0} not found", [frappe.utils.escape_html(text)]), indicator: "orange" });
+				if (this.rows.some((x) => x.item === it.name)) return;
+				this.rows.push({ item: it.name, item_name: it.item_name, uom: it.stock_uom, item_type: pack_type(it.item_name || it.name), pieces_per_pack: 1 });
+				this.draw();
+			});
+		};
+		field.$input.on("focus", () => (field.$input.cache = {}));
+		field.$input.on("awesomplete-selectcomplete", () => {
+			field.$input.val("");
+			field.$input.cache = {};
+			setTimeout(() => field.$input.is(":focus") && field.$input.trigger("input"), 300);
+		});
+		const $b = this.dialog.$body;
+		$b.on("change", ".pd-pack", (e) => (this.rows[cint(e.currentTarget.dataset.i)].pieces_per_pack = cint(e.currentTarget.value)));
+		$b.on("change", "select[data-f]", (e) => (this.rows[cint(e.currentTarget.dataset.i)][e.currentTarget.dataset.f] = e.currentTarget.value));
+		$b.on("click", ".pd-remove", (e) => {
+			this.rows.splice(cint(e.currentTarget.dataset.i), 1);
+			this.draw();
+		});
+		// one more line of the same item, for another size
+		$b.on("click", ".pd-copy", (e) => {
+			const i = cint(e.currentTarget.dataset.i);
+			this.rows.splice(i + 1, 0, { ...this.rows[i], size: "" });
+			this.draw();
+		});
+		this.dialog.show();
+		this.draw();
+	}
+
+	draw() {
+		const esc = (v) => frappe.utils.escape_html(v == null ? "" : String(v));
+		const $w = this.dialog.fields_dict.rows_html.$wrapper;
+		if (!this.rows.length) return $w.html(`<div class="text-muted">${__("Select the packing items above.")}</div>`);
+		const with_size = this.sizes.length || this.rows.some((r) => r.size);
+		const select = (r, i, f, list, blank) =>
+			`<select class="form-control form-control-sm" data-f="${f}" data-i="${i}">${blank === null ? "" : `<option value="">${esc(blank)}</option>`}${[
+				...new Set([...(r[f] ? [r[f]] : []), ...list]),
+			]
+				.map((v) => `<option value="${esc(v)}" ${v === r[f] ? "selected" : ""}>${esc(__(v))}</option>`)
+				.join("")}</select>`;
+		$w.html(`<table><thead><tr><th>${__("Item")}</th><th style="width:14%">${__("Type")}</th>${with_size ? `<th style="width:14%">${__("Size")}</th>` : ""}
+			<th style="width:14%" class="c">${__("Pieces per Pack")}</th><th style="width:8%">${__("UOM")}</th><th style="width:7%"></th></tr></thead>
+			<tbody>${this.rows
+				.map(
+					(r, i) => `<tr><td><b>${esc(r.item_name || r.item)}</b>${r.item_name && r.item_name !== r.item ? `<div class="text-muted small">${esc(r.item)}</div>` : ""}</td>
+					<td>${select(r, i, "item_type", PACK_TYPES, null)}</td>
+					${with_size ? `<td>${select(r, i, "size", this.sizes, __("All Sizes"))}</td>` : ""}
+					<td><input class="pd-in pd-pack" data-i="${i}" inputmode="numeric" value="${cint(r.pieces_per_pack)}"></td>
+					<td>${esc(r.uom || "")}</td>
+					<td class="c" style="white-space:nowrap">${with_size ? `<button type="button" class="pd-x pd-copy" data-i="${i}" title="${__("Another line of this item, for another size")}">+</button>` : ""}
+						<button type="button" class="pd-x pd-remove" data-i="${i}" title="${__("Remove")}">&times;</button></td></tr>`
+				)
+				.join("")}</tbody></table>
+			<div class="text-muted small" style="margin-top:4px">${__("Pieces per Pack: garments in one poly bag, or in one carton.")}</div>`);
+	}
+
+	apply() {
+		const missing = this.rows.filter((r) => cint(r.pieces_per_pack) <= 0).map((r) => r.item_name || r.item);
+		if (missing.length) return frappe.msgprint(__("Enter the pieces per pack of {0}.", [frappe.utils.escape_html(missing.join(", "))]));
+		const frm = this.frm;
+		frm.clear_table("packing_items");
+		this.rows.forEach((r) => frm.add_child("packing_items", r));
+		frm.refresh_field("packing_items");
+		frm.dirty();
+		show_packing_summary(frm);
+		this.dialog.hide();
+		frappe.show_alert({ message: __("Packing items updated. Save the PLM."), indicator: "green" });
+	}
+};
+
+// Packing in one table, the table behind it under "Rows", closed at first unless a row is still to be filled in.
+function show_packing_summary(frm) {
+	const field = frm.get_field("packing_items");
+	if (!field) return;
+	let $box = field.$wrapper.parent().children(".plm-packing-summary");
+	if (!$box.length) {
+		$box = $(`<div class="plm-packing-summary" style="margin-bottom:15px">
+			<div class="pks-table"></div>
+			<div style="margin-top:10px;display:flex;gap:12px;align-items:center">
+				<button type="button" class="btn btn-primary btn-xs pks-edit">${__("Packing Items")}</button>
+				<a class="pks-rows" role="button" tabindex="0" style="font-weight:600"></a>
+			</div>
+		</div>`).insertBefore(field.$wrapper);
+		$box.on("click", ".pks-edit", () => new nexo_production.PackingDialog(frm));
+		$box.on("click keydown", ".pks-rows", (e) => {
+			if (e.type === "keydown" && e.key !== "Enter") return;
+			e.preventDefault();
+			frm.packing_rows_open = { doc: frm.doc.name, open: field.$wrapper.css("display") === "none" };
+			show_packing_summary(frm);
+		});
+	}
+	const esc = (v) => frappe.utils.escape_html(v == null ? "" : String(v));
+	const rows = frm.doc.packing_items || [];
+	const by_item = {};
+	rows.forEach((r) => (by_item[r.item || ""] = by_item[r.item || ""] || []).push(r));
+	const with_size = rows.some((r) => r.size);
+	const td = "padding:6px 10px;border:1px solid var(--border-color);vertical-align:middle";
+	const th = `${td};background:var(--subtle-fg);font-weight:600;text-align:left;white-space:nowrap`;
+	let html;
+	if (rows.length) {
+		html = `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse">
+			<thead><tr><th style="${th}">${__("Item")}</th><th style="${th}">${__("Type")}</th>${with_size ? `<th style="${th}">${__("Size")}</th>` : ""}
+				<th style="${th};text-align:right">${__("Pieces per Pack")}</th><th style="${th};text-align:right">${__("Required Qty")}</th></tr></thead><tbody>
+			${Object.keys(by_item)
+				.map((item, n) => {
+					const list = by_item[item];
+					const span = `rowspan="${list.length}"`;
+					return list
+						.map((r, i) => {
+							const cell = td + (n && !i ? ";border-top:2px solid var(--gray-400)" : "");
+							const head = i
+								? ""
+								: `<td style="${cell}" ${span}><b>${esc(r.item_name || item)}</b>${r.item_name && r.item_name !== item ? `<div class="text-muted small">${esc(item)}</div>` : ""}</td>
+								<td style="${cell}" ${span}>${esc(__(r.item_type || ""))}</td>`;
+							return `<tr>${head}${with_size ? `<td style="${cell}">${esc(r.size || __("All Sizes"))}</td>` : ""}
+								<td style="${cell};text-align:right">${cint(r.pieces_per_pack)}</td>
+								<td style="${cell};text-align:right"><b>${format_number(r.required_qty, null, 0)}</b> ${esc(r.uom || "")}</td></tr>`;
+						})
+						.join("");
+				})
+				.join("")}</tbody></table></div>`;
+	} else {
+		html = `<div class="text-muted">${__("No packing items yet. Click Packing Items to add them.")}</div>`;
+	}
+	$box.find(".pks-table").html(html);
+	const filling = !rows.length || rows.some((r) => !r.item || cint(r.pieces_per_pack) <= 0);
+	const chosen = frm.packing_rows_open && frm.packing_rows_open.doc === frm.doc.name && frm.packing_rows_open.open;
+	const open = Boolean(filling || chosen);
+	field.$wrapper.toggle(open);
+	$box.find(".pks-rows").html(`${__("Rows")} (${rows.length}) ${frappe.utils.icon(open ? "up-line" : "down", "sm")}`);
+}
+
 frappe.ui.form.on("PLM", {
 	refresh(frm) {
 		show_parts_summary(frm);
 		show_fabric_summary(frm);
 		show_accessory_summary(frm);
+		show_packing_summary(frm);
 	},
 	after_save(frm) {
 		show_parts_summary(frm);
 		show_fabric_summary(frm);
 		show_accessory_summary(frm);
+		show_packing_summary(frm);
 	},
+});
+
+frappe.ui.form.on("PLM Packing Item", {
+	item: (frm) => show_packing_summary(frm),
+	pieces_per_pack: (frm) => show_packing_summary(frm),
+	packing_items_remove: (frm) => show_packing_summary(frm),
 });
 
 frappe.ui.form.on("PLM Accessory", {
