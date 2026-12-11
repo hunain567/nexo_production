@@ -484,15 +484,86 @@ function show_fabric_summary(frm) {
 	$box.find(".pfs-rows").html(`${__("Rows")} (${(frm.doc.fabric_required || []).length}) ${frappe.utils.icon(chosen ? "up-line" : "down", "sm")}`);
 }
 
+// Accessories in one table, each item once with its rows (sizes or teams) under it; the table behind it
+// under "Rows", closed at first unless a row is still to be filled in.
+function show_accessory_summary(frm) {
+	const field = frm.get_field("accessories");
+	if (!field) return;
+	let $box = field.$wrapper.parent().children(".plm-accessory-summary");
+	if (!$box.length) {
+		$box = $(`<div class="plm-accessory-summary" style="margin-bottom:15px">
+			<div class="pas-table"></div>
+			<div style="margin-top:10px"><a class="pas-rows" role="button" tabindex="0" style="font-weight:600"></a></div>
+		</div>`).insertBefore(field.$wrapper);
+		$box.on("click keydown", ".pas-rows", (e) => {
+			if (e.type === "keydown" && e.key !== "Enter") return;
+			e.preventDefault();
+			frm.accessory_rows_open = { doc: frm.doc.name, open: field.$wrapper.css("display") === "none" };
+			show_accessory_summary(frm);
+		});
+	}
+	const esc = (v) => frappe.utils.escape_html(v == null ? "" : String(v));
+	const rows = frm.doc.accessories || [];
+	const by_item = {};
+	rows.forEach((r) => (by_item[r.item || ""] = by_item[r.item || ""] || []).push(r));
+	const td = "padding:6px 10px;border:1px solid var(--border-color);vertical-align:middle";
+	const th = `${td};background:var(--subtle-fg);font-weight:600;text-align:left;white-space:nowrap`;
+	// Component, Size and Team only when some row has one
+	const cols = ["article", "size", "team"].filter((f) => rows.some((r) => r[f]));
+	const label = { article: __("Component"), size: __("Size"), team: __("Team") };
+	let html;
+	if (rows.length) {
+		html = `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse">
+			<thead><tr><th style="${th}">${__("Item")}</th>${cols.map((f) => `<th style="${th}">${label[f]}</th>`).join("")}
+				<th style="${th};text-align:right">${__("Consumption")}</th><th style="${th};text-align:right">${__("Required Qty")}</th></tr></thead><tbody>
+			${Object.keys(by_item)
+				.map((item, n) => {
+					const list = by_item[item];
+					const span = `rowspan="${list.length}"`;
+					return list
+						.map((r, i) => {
+							// a line where the next item starts
+							const cell = td + (n && !i ? ";border-top:2px solid var(--gray-400)" : "");
+							const uom = esc(r.uom || "");
+							const head = i
+								? ""
+								: `<td style="${cell}" ${span}><b>${esc(r.item_name || item)}</b>${r.item_name && r.item_name !== item ? `<div class="text-muted small">${esc(item)}</div>` : ""}</td>`;
+							return `<tr>${head}${cols.map((f) => `<td style="${cell}">${esc(r[f] || "")}</td>`).join("")}
+								<td style="${cell};text-align:right">${format_number(r.consumption, null, 3)} ${uom}</td>
+								<td style="${cell};text-align:right"><b>${format_number(r.required_qty, null, 0)}</b> ${uom}</td></tr>`;
+						})
+						.join("");
+				})
+				.join("")}</tbody></table></div>`;
+	} else {
+		html = `<div class="text-muted">${__("No accessories yet. Open Rows to add them.")}</div>`;
+	}
+	$box.find(".pas-table").html(html);
+	// open while there are none yet or a row is still to be filled in
+	const filling = !rows.length || rows.some((r) => !r.item || !r.uom || !flt(r.consumption));
+	const chosen = frm.accessory_rows_open && frm.accessory_rows_open.doc === frm.doc.name && frm.accessory_rows_open.open;
+	const open = Boolean(filling || chosen);
+	field.$wrapper.toggle(open);
+	$box.find(".pas-rows").html(`${__("Rows")} (${rows.length}) ${frappe.utils.icon(open ? "up-line" : "down", "sm")}`);
+}
+
 frappe.ui.form.on("PLM", {
 	refresh(frm) {
 		show_parts_summary(frm);
 		show_fabric_summary(frm);
+		show_accessory_summary(frm);
 	},
 	after_save(frm) {
 		show_parts_summary(frm);
 		show_fabric_summary(frm);
+		show_accessory_summary(frm);
 	},
+});
+
+frappe.ui.form.on("PLM Accessory", {
+	item: (frm) => show_accessory_summary(frm),
+	consumption: (frm) => show_accessory_summary(frm),
+	accessories_remove: (frm) => show_accessory_summary(frm),
 });
 
 frappe.ui.form.on("PLM Part", {
