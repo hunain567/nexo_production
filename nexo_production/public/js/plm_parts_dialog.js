@@ -975,7 +975,7 @@ function cost_totals(frm, $box) {
 // Artwork in one window: a line per logo, label or hologram with its part, process, placement and picture.
 // A picture pasted or uploaded here is saved as an Artwork of its own, ready for the next order.
 // the quick buttons; every other Artwork Type is under Add More
-const ART_QUICK = ["Chest Logo", "Sleeve Logo", "Back Logo", "Wordmark", "Hologram", "Label", "Hang Tag"];
+const ART_QUICK = ["Chest Logo", "Sleeve Logo", "Back Logo", "Hologram", "Label", "Hang Tag"];
 const ART_PROCESSES = ["Embroidery", "Applique Embroidery", "Heat Transfer", "Printing", "Sticker", "Sewn Label", "Other"];
 
 nexo_production.ArtworkDialog = class ArtworkDialog {
@@ -1026,6 +1026,10 @@ nexo_production.ArtworkDialog = class ArtworkDialog {
 		$b.on("click", ".art-add", (e) => this.add_line(e.currentTarget.dataset.type));
 		$b.on("click", ".art-pic", (e) => this.pick_picture(cint(e.currentTarget.dataset.i)));
 		$b.on("click", ".art-more", () => this.add_more());
+		$b.on("click", ".art-all", () => {
+			this.show_all = !this.show_all;
+			this.draw();
+		});
 		this.types = [];
 		this.dialog.show();
 		this.load_types().then(() => this.draw());
@@ -1035,6 +1039,12 @@ nexo_production.ArtworkDialog = class ArtworkDialog {
 		return frappe.db
 			.get_list("Artwork Type", { filters: { disabled: 0 }, pluck: "name", limit: 0, order_by: "creation asc" })
 			.then((names) => (this.types = names || []));
+	}
+
+	// the type buttons: the common ones, or every type after Show All
+	buttons() {
+		if (this.show_all) return this.types;
+		return ART_QUICK.filter((t) => !this.types.length || this.types.includes(t));
 	}
 
 	add_line(type) {
@@ -1050,7 +1060,8 @@ nexo_production.ArtworkDialog = class ArtworkDialog {
 				{
 					fieldname: "artwork_type", fieldtype: "Link", options: "Artwork Type", label: __("Artwork Type"),
 					description: __("Pick one, or type a new name and click Create a new Artwork Type"),
-					get_query: () => ({ filters: { disabled: 0 } }),
+					// the types with a button of their own are not offered again
+					get_query: () => ({ filters: { disabled: 0, name: ["not in", this.buttons()] } }),
 				},
 			],
 			primary_action_label: __("Add"),
@@ -1102,10 +1113,13 @@ nexo_production.ArtworkDialog = class ArtworkDialog {
 			]
 				.map((v) => `<option value="${esc(v)}" ${v === r[f] ? "selected" : ""}>${esc(__(v))}</option>`)
 				.join("")}</select>`;
+		const more = this.types.length > this.buttons().length || this.show_all;
 		const quick =
-			ART_QUICK.filter((t) => !this.types.length || this.types.includes(t))
-				.map((t) => `<button type="button" class="btn btn-default btn-xs art-add" data-type="${t}">+ ${__(t)}</button>`)
-				.join(" ") + ` <button type="button" class="btn btn-default btn-xs art-more">+ ${__("Add More")}</button>`;
+			this.buttons()
+				.map((t) => `<button type="button" class="btn btn-default btn-xs art-add" data-type="${esc(t)}">+ ${esc(__(t))}</button>`)
+				.join(" ") +
+			(more ? ` <button type="button" class="btn btn-default btn-xs art-all">${this.show_all ? __("Show Less") : __("Show All")}</button>` : "") +
+			` <button type="button" class="btn btn-default btn-xs art-more">+ ${__("Add More")}</button>`;
 		const team_col = this.teams.length || this.rows.some((r) => r.team);
 		const table = this.rows.length
 			? `<table><thead><tr><th style="width:15%">${__("Artwork Type")}</th><th style="width:15%">${__("Part")}</th>
