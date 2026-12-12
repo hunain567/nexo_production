@@ -1,6 +1,24 @@
 // PLM: Parts, fabrics, markers, consumption and contrast colors entered in one window.
 frappe.provide("nexo_production");
 
+// One look per kind of button on the PLM, so a user can tell what a button does before clicking:
+//   solid green  - the main action of the area: opens its window, or Update
+//   grey         - adds a line of a known kind (+ Chest Logo, + Label...)
+//   green dashed - makes something new in a list (Add More: a new artwork type)
+//   plain text   - only shows or hides (Show All, Rows), changes nothing
+//   x turns red  - removes a line
+if (!document.getElementById("nexo-plm-buttons")) {
+	$(`<style id="nexo-plm-buttons">
+		.nx-create { background: transparent !important; color: var(--primary) !important; border: 1px dashed var(--primary) !important; box-shadow: none !important; }
+		.nx-create:hover { background: var(--subtle-accent) !important; }
+		.nx-toggle { background: none; border: 0; padding: 2px 4px; font-weight: 600; font-size: var(--text-sm); color: var(--text-color);
+			cursor: pointer; display: inline-flex; align-items: center; gap: 2px; text-decoration: none !important; }
+		.nx-toggle:hover, .nx-toggle:focus { color: var(--primary); }
+		.plm-parts-dialog .pd-copy:hover { color: var(--primary); }
+		.plm-parts-dialog .pd-remove:hover { color: var(--red-500); }
+	</style>`).appendTo(document.head);
+}
+
 nexo_production.PartsDialog = class PartsDialog {
 	constructor(frm) {
 		this.frm = frm;
@@ -352,7 +370,7 @@ function show_parts_summary(frm) {
 			<div class="pps-table"></div>
 			<div style="margin-top:10px;display:flex;gap:12px;align-items:center">
 				<button type="button" class="btn btn-primary btn-xs pps-edit">${__("Parts and Fabric")}</button>
-				<a class="pps-rows" role="button" tabindex="0" style="font-weight:600"></a>
+				<a class="pps-rows nx-toggle" role="button" tabindex="0"></a>
 			</div>
 		</div>`).insertBefore(parts_field.$wrapper);
 		$box.on("click", ".pps-edit", () => new nexo_production.PartsDialog(frm));
@@ -431,7 +449,7 @@ function show_fabric_summary(frm) {
 	if (!$box.length) {
 		$box = $(`<div class="plm-fabric-summary" style="margin-bottom:15px">
 			<div class="pfs-table"></div>
-			<div style="margin-top:10px"><a class="pfs-rows" role="button" tabindex="0" style="font-weight:600"></a></div>
+			<div style="margin-top:10px"><a class="pfs-rows nx-toggle" role="button" tabindex="0"></a></div>
 		</div>`).insertBefore(total_field.$wrapper);
 		$box.on("click keydown", ".pfs-rows", (e) => {
 			if (e.type === "keydown" && e.key !== "Enter") return;
@@ -625,7 +643,7 @@ function show_accessory_summary(frm) {
 			<div class="pas-table"></div>
 			<div style="margin-top:10px;display:flex;gap:12px;align-items:center">
 				<button type="button" class="btn btn-primary btn-xs pas-edit">${__("Accessories")}</button>
-				<a class="pas-rows" role="button" tabindex="0" style="font-weight:600"></a>
+				<a class="pas-rows nx-toggle" role="button" tabindex="0"></a>
 			</div>
 		</div>`).insertBefore(field.$wrapper);
 		$box.on("click", ".pas-edit", () => new nexo_production.AccessoriesDialog(frm));
@@ -820,7 +838,7 @@ function show_packing_summary(frm) {
 			<div class="pks-table"></div>
 			<div style="margin-top:10px;display:flex;gap:12px;align-items:center">
 				<button type="button" class="btn btn-primary btn-xs pks-edit">${__("Packing Items")}</button>
-				<a class="pks-rows" role="button" tabindex="0" style="font-weight:600"></a>
+				<a class="pks-rows nx-toggle" role="button" tabindex="0"></a>
 			</div>
 		</div>`).insertBefore(field.$wrapper);
 		$box.on("click", ".pks-edit", () => new nexo_production.PackingDialog(frm));
@@ -888,7 +906,7 @@ function show_costing_summary(frm) {
 	if (!$box.length) {
 		$box = $(`<div class="plm-cost-summary" style="margin-bottom:15px">
 			<div class="pcs-table"></div>
-			<div style="margin-top:10px"><a class="pcs-rows" role="button" tabindex="0" style="font-weight:600"></a></div>
+			<div style="margin-top:10px"><a class="pcs-rows nx-toggle" role="button" tabindex="0"></a></div>
 		</div>`).insertBefore(first.$wrapper);
 		$box.on("click keydown", ".pcs-rows", (e) => {
 			if (e.type === "keydown" && e.key !== "Enter") return;
@@ -1118,8 +1136,8 @@ nexo_production.ArtworkDialog = class ArtworkDialog {
 			this.buttons()
 				.map((t) => `<button type="button" class="btn btn-default btn-xs art-add" data-type="${esc(t)}">+ ${esc(__(t))}</button>`)
 				.join(" ") +
-			(more ? ` <button type="button" class="btn btn-default btn-xs art-all">${this.show_all ? __("Show Less") : __("Show All")}</button>` : "") +
-			` <button type="button" class="btn btn-default btn-xs art-more">+ ${__("Add More")}</button>`;
+			` <button type="button" class="btn btn-xs nx-create art-more" title="${__("Pick another type, or make a new one")}">+ ${__("Add More")}</button>` +
+			(more ? ` <button type="button" class="nx-toggle art-all">${this.show_all ? __("Show Less") : __("Show All")} ${frappe.utils.icon(this.show_all ? "up-line" : "down", "sm")}</button>` : "");
 		const team_col = this.teams.length || this.rows.some((r) => r.team);
 		const table = this.rows.length
 			? `<table><thead><tr><th style="width:15%">${__("Artwork Type")}</th><th style="width:15%">${__("Part")}</th>
@@ -1194,7 +1212,7 @@ function show_artwork_bar(frm) {
 	if (!$box.length) {
 		$box = $(`<div class="plm-artwork-bar" style="margin-bottom:15px;display:flex;gap:12px;align-items:center">
 			<button type="button" class="btn btn-primary btn-xs paw-edit">${__("Artwork")}</button>
-			<a class="paw-rows" role="button" tabindex="0" style="font-weight:600"></a>
+			<a class="paw-rows nx-toggle" role="button" tabindex="0"></a>
 		</div>`).insertBefore(field.$wrapper);
 		$box.on("click", ".paw-edit", () => frm.doc.docstatus === 0 && new nexo_production.ArtworkDialog(frm));
 		$box.on("click keydown", ".paw-rows", (e) => {
