@@ -372,18 +372,12 @@ class PLM(Document):
 
 	@frappe.whitelist()
 	def load_route_operations(self):
-		"""Copy the operations of the selected Route."""
+		"""Copy the operations of the selected Routing, with their stores."""
+		from nexo_production.routing import routing_rows
+
 		self.set("operations", [])
-		if not self.route:
-			return
-		rows = frappe.get_all(
-			"Route Operation",
-			filters={"parent": self.route, "parenttype": "Route"},
-			fields=["operation", "operation_type"],
-			order_by="idx",
-		)
-		for row in rows:
-			self.append("operations", {"operation": row.operation, "operation_type": row.operation_type})
+		for row in routing_rows(self.route):
+			self.append("operations", row)
 
 	def part_yield(self, part):
 		"""Combined yield of one part: cutting yield x the yield of each process it goes through. 0 means 100%."""
@@ -471,7 +465,7 @@ class PLM(Document):
 		self.set("skus", [])
 		for op, stage in zip(self.operations, self.sku_stages()):
 			code = sku_code(op.operation)
-			warehouse = operation_warehouse(op.operation)
+			warehouse = op.fg_warehouse or operation_warehouse(op.operation)
 			if stage == "fabric":
 				rows = self.fabric_sku_rows(op)
 			elif stage == "part":

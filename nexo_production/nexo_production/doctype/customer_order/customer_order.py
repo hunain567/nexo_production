@@ -492,11 +492,11 @@ def production_status(customer_order):
 
 
 def default_route():
-	"""For a style without a PLM yet: the operations from Cutting on of the first Route that has Cutting."""
-	for route in frappe.get_all("Route", pluck="name", order_by="creation asc"):
-		ops = frappe.get_all(
-			"Route Operation", filters={"parent": route, "parenttype": "Route"}, fields=["operation", "operation_type"], order_by="idx asc"
-		)
+	"""For a style without a PLM yet: the operations from Cutting on of the first Routing that has Cutting."""
+	from nexo_production.routing import routing_rows, routings
+
+	for route in routings():
+		ops = routing_rows(route)
 		cut = next((i for i, r in enumerate(ops) if "cut" in (r.operation or "").lower()), None)
 		if cut is None:
 			continue

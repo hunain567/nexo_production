@@ -5,7 +5,7 @@
  "custom": 0,
  "engine": "InnoDB",
  "creation": "2026-10-15 00:00:00",
- "modified": "2026-12-03 21:00:00",
+ "modified": "2026-12-12 10:30:00",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "fields": [
@@ -37,12 +37,36 @@
    "depends_on": "eval:doc.operation_type=='Outsourced'",
    "mandatory_depends_on": "eval:doc.operation_type=='Outsourced'",
    "description": "Who does this outsourced operation. Used for the Subcontracting Purchase Orders of the Production Plan."
+  },
+  {
+   "fieldname": "source_warehouse",
+   "fieldtype": "Link",
+   "label": "Source Warehouse",
+   "options": "Warehouse",
+   "description": "Raw materials and fabric of this step come from here."
+  },
+  {
+   "fieldname": "wip_warehouse",
+   "fieldtype": "Link",
+   "label": "WIP Warehouse",
+   "options": "Warehouse"
+  },
+  {
+   "fieldname": "fg_warehouse",
+   "fieldtype": "Link",
+   "label": "Finished Goods Warehouse",
+   "options": "Warehouse",
+   "description": "The output of this step waits here.",
+   "in_list_view": 1
   }
  ],
  "field_order": [
   "operation",
   "operation_type",
-  "supplier"
+  "supplier",
+  "source_warehouse",
+  "wip_warehouse",
+  "fg_warehouse"
  ],
  "sort_field": "modified",
  "sort_order": "DESC",

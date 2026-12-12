@@ -134,11 +134,13 @@ def scan_bundle(bundle, operation):
 
 @frappe.whitelist()
 def scan_operations():
-	"""Operations this user may scan, in route order: those after Cutting in the Routes, limited to the
+	"""Operations this user may scan, in route order: those after Cutting in the Routings, limited to the
 	user's departments (Operation > Scan Users); managers get all."""
 	ops = []
-	for route in frappe.get_all("Route", filters={"disabled": 0}, pluck="name"):
-		rows = frappe.get_all("Route Operation", filters={"parent": route, "parenttype": "Route"}, pluck="operation", order_by="idx asc")
+	from nexo_production.routing import routing_rows, routings
+
+	for route in routings():
+		rows = [r.operation for r in routing_rows(route)]
 		cut = next((i for i, op in enumerate(rows) if "cut" in op.lower()), None)
 		if cut is None:
 			continue

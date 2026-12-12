@@ -1,4 +1,5 @@
 [pre_model_sync]
+nexo_production.patches.routes_to_routing
 
 [post_model_sync]
 nexo_production.patches.mark_existing_import_aliases

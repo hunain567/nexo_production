@@ -300,7 +300,7 @@
    "fieldtype": "Table",
    "label": "BOM Preview",
    "options": "Customer Order Import BOM",
-   "description": "The SKUs and BOMs the PLM will make for each operation of the style's Route. Nothing is made until the import is approved and generated.",
+   "description": "The SKUs and BOMs the PLM will make for each operation of the style's Routing. Nothing is made until the import is approved and generated.",
    "read_only": 1
   },
   {

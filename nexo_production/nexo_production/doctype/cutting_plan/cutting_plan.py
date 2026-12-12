@@ -158,7 +158,12 @@ def make_material_request(plan):
 	from nexo_production.production_demands import default_wip_warehouse
 
 	company = frappe.defaults.get_user_default("Company") or frappe.db.get_single_value("Global Defaults", "default_company")
-	target = default_wip_warehouse(company)
+	from nexo_production.production import material_warehouse
+	from nexo_production.routing import cutting_operation
+
+	# the stores of the Cutting step on the Routing, where it has them
+	step = cutting_operation(plan.plm) if plan.plm else None
+	target = (step and step.wip_warehouse) or default_wip_warehouse(company)
 	if not target:
 		frappe.throw(_("Set the Work In Progress warehouse in Manufacturing Settings."))
 	production_plan = frappe.db.get_value("Customer Order", plan.customer_order, "production_plan")
@@ -171,7 +176,7 @@ def make_material_request(plan):
 				"qty": f.required_qty,
 				"uom": f.uom,
 				"schedule_date": plan.posting_date,
-				"from_warehouse": item_warehouse(f.fabric),
+				"from_warehouse": material_warehouse(f.fabric, step),
 				"warehouse": target,
 				"description": f"{f.fabric_name} - {f.fabric_color}\n{plan.name} / {plan.style} / PO {po}",
 				# so Production Demands counts it as requested

@@ -7,6 +7,18 @@ def after_migrate():
 	link_customer_orders()
 	set_default_print_formats()
 	create_artwork_types()
+	create_routing_fields()
+
+
+def create_routing_fields():
+	"""Operation type and the stores of each step on the lines of a Routing."""
+	from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+
+	from nexo_production.routing import routing_custom_fields
+
+	fields = routing_custom_fields()
+	if fields:
+		create_custom_fields({"BOM Operation": fields}, update=True)
 
 
 # the artwork types every PLM starts with; more are added from the Artwork window

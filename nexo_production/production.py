@@ -43,11 +43,23 @@ def raw_material_warehouse():
 
 
 def item_warehouse(item_code):
-	"""Where an item waits for the next step: its operation's store if it is a SKU, else the raw material store."""
+	"""Where an item waits for the next step: for a SKU the Finished Goods store of its step on the Routing
+	(else its operation's store), for anything else the raw material store."""
 	operation = frappe.db.get_value("Item", item_code, "production_operation")
 	if operation:
-		return operation_warehouse(operation)
+		from nexo_production.routing import sku_of
+
+		store = frappe.db.get_value("PLM SKU", {"item": sku_of(item_code)}, "warehouse", order_by="modified desc")
+		return store or operation_warehouse(operation)
 	return item_default_warehouse(item_code) or raw_material_warehouse()
+
+
+def material_warehouse(item_code, step=None):
+	"""Where a step takes an item from: a SKU from the store of the step before, raw material from the
+	Source store of the step on the Routing, else the raw material store."""
+	if not frappe.db.get_value("Item", item_code, "production_operation") and step and step.get("source_warehouse"):
+		return step.source_warehouse
+	return item_warehouse(item_code)
 
 
 def unlink_from_customer_order(doc, method=None):
@@ -73,10 +85,17 @@ def set_work_order_stores(production_plan, submit=True):
 		wo.customer_order = customer_order
 		wo.production_operation = frappe.db.get_value("Item", wo.production_item, "production_operation")
 		wo.skip_transfer = 1
-		wo.source_warehouse = raw_store if raw_store and frappe.db.exists("Warehouse", raw_store) else None
+		# the stores of this step on the Routing, where it has them
+		from nexo_production.routing import plm_operation
+
+		step = plm_operation(wo.production_item) or frappe._dict()
+		source = step.source_warehouse or raw_store
+		wo.source_warehouse = source if source and frappe.db.exists("Warehouse", source) else None
+		if step.wip_warehouse:
+			wo.wip_warehouse = step.wip_warehouse
 		wo.fg_warehouse = item_warehouse(wo.production_item)
 		for row in wo.required_items:
-			row.source_warehouse = item_warehouse(row.item_code)
+			row.source_warehouse = material_warehouse(row.item_code, step)
 			# Items counted in whole units (Nos) cannot need a fraction, e.g. 0.9999 from rounding.
 			if frappe.get_cached_value("UOM", row.stock_uom, "must_be_whole_number"):
 				row.required_qty = __import__("math").ceil(round(frappe.utils.flt(row.required_qty), 6))

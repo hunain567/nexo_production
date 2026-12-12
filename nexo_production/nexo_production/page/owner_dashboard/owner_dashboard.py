@@ -266,7 +266,7 @@ def operation_store_value():
 def route_order():
 	ops = []
 	for row in frappe.get_all(
-		"Route Operation", filters={"parenttype": "Route"}, fields=["operation"], order_by="parent asc, idx asc"
+		"BOM Operation", filters={"parenttype": "Routing"}, fields=["operation"], order_by="parent asc, idx asc"
 	):
 		if row.operation not in ops:
 			ops.append(row.operation)

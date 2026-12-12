@@ -193,15 +193,15 @@ def remove_old_demo():
 
 
 def garment_route():
-	"""The operations from Cutting to the end, taken from a Route that has Cutting in it."""
-	for route in frappe.get_all("Route", pluck="name"):
-		ops = frappe.get_all(
-			"Route Operation", filters={"parent": route, "parenttype": "Route"}, pluck="operation", order_by="idx asc"
-		)
+	"""The operations from Cutting to the end, taken from a Routing that has Cutting in it."""
+	from nexo_production.routing import routing_rows, routings
+
+	for route in routings():
+		ops = [r.operation for r in routing_rows(route)]
 		cut = next((i for i, op in enumerate(ops) if "cut" in op.lower()), None)
 		if cut is not None and len(ops) - cut >= 3:
 			return ops[cut:]
-	frappe.throw("No Route with Cutting and at least two operations after it was found.")
+	frappe.throw("No Routing with Cutting and at least two operations after it was found.")
 
 
 def scan_users():
