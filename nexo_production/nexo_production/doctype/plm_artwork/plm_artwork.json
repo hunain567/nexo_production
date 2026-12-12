@@ -26,9 +26,9 @@
   },
   {
    "fieldname": "artwork_type",
-   "fieldtype": "Select",
+   "fieldtype": "Link",
    "label": "Artwork Type",
-   "options": "Chest Logo\nWordmark\nSleeve Logo\nBack Logo\nNumber\nName\nHologram\nLabel\nHang Tag\nOther",
+   "options": "Artwork Type",
    "in_list_view": 1,
    "columns": 2
   },
@@ -73,5 +73,6 @@
   "artwork_process",
   "placement",
   "image"
- ]
+ ],
+ "modified": "2026-12-12 09:40:00"
 }

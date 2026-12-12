@@ -384,7 +384,6 @@ frappe.ui.form.on("PLM", {
 
 
 // Artwork tab: Add Artwork by selection, and a Team x Part grid with the images.
-const ARTWORK_TYPES = "Chest Logo\nWordmark\nSleeve Logo\nBack Logo\nNumber\nName\nHologram\nLabel\nHang Tag\nOther";
 
 frappe.ui.form.on("PLM", {
 	refresh(frm) {
@@ -411,7 +410,7 @@ function add_artwork_dialog(frm) {
 	const teams = [...new Set((frm.doc.quantities || []).map((q) => q.team).filter(Boolean))];
 	let d;
 	const fields = [
-		{ fieldtype: "Select", fieldname: "artwork_type", label: __("Artwork Type"), options: ARTWORK_TYPES, reqd: 1 },
+		{ fieldtype: "Link", fieldname: "artwork_type", label: __("Artwork Type"), options: "Artwork Type", reqd: 1, get_query: () => ({ filters: { disabled: 0 } }) },
 		{
 			fieldtype: "Link",
 			fieldname: "artwork",

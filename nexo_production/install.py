@@ -6,6 +6,21 @@ def after_migrate():
 	create_sku_fields()
 	link_customer_orders()
 	set_default_print_formats()
+	create_artwork_types()
+
+
+# the artwork types every PLM starts with; more are added from the Artwork window
+ARTWORK_TYPES = ["Chest Logo", "Wordmark", "Sleeve Logo", "Back Logo", "Number", "Name", "Hologram", "Label", "Hang Tag", "Other"]
+
+
+def create_artwork_types():
+	"""The standard types, and every type already used on an Artwork or a PLM, as Artwork Type records."""
+	used = set(ARTWORK_TYPES)
+	for table in ("tabArtwork", "tabPLM Artwork"):
+		used.update(t for (t,) in frappe.db.sql(f"select distinct artwork_type from `{table}` where ifnull(artwork_type, '') != ''"))
+	for name in sorted(used, key=lambda t: (t not in ARTWORK_TYPES, ARTWORK_TYPES.index(t) if t in ARTWORK_TYPES else 0, t)):
+		if not frappe.db.exists("Artwork Type", name):
+			frappe.get_doc({"doctype": "Artwork Type", "artwork_type_name": name}).insert(ignore_permissions=True)
 
 
 def set_default_print_formats():
