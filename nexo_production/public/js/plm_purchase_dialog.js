@@ -65,6 +65,21 @@ nexo_production.PurchaseDialog = class PurchaseDialog {
 		this.draw();
 	}
 
+	// Fresh stock and orders, keeping what was typed for the items still to buy.
+	reload() {
+		const kept = {};
+		this.rows.forEach((r) => (kept[r.item_code] = r));
+		return frappe
+			.call({ method: "nexo_production.material_planning.get_material_status", args: { plm: this.frm.doc.name } })
+			.then((r) => {
+				this.rows = (r.message || []).map((x) => {
+					const old = kept[x.item_code] || {};
+					return { ...x, qty: x.to_order, rate: old.rate ?? x.rate, supplier: x.to_order > 0 ? old.supplier || "" : "", selected: false };
+				});
+				this.draw();
+			});
+	}
+
 	// Pick items, then one supplier for all of them.
 	make_bar() {
 		const $bar = this.dialog.fields_dict.bar.$wrapper;
@@ -99,7 +114,9 @@ nexo_production.PurchaseDialog = class PurchaseDialog {
 			r.supplier = supplier;
 			r.selected = false;
 		});
+		// empty the box for the next supplier (the pick list can write the old name back a moment later)
 		this.supplier_control.set_value("");
+		setTimeout(() => this.supplier_control.$input.val(""), 300);
 		this.last_clicked = null;
 		this.draw();
 		frappe.show_alert({ message: __("{0} items set to {1}", [chosen.length, frappe.utils.escape_html(supplier)]), indicator: "green" });
@@ -311,13 +328,12 @@ nexo_production.PurchaseDialog = class PurchaseDialog {
 					freeze_message: __("Creating Purchase Orders..."),
 				})
 				.then((r) => {
-					this.dialog.hide();
-					const links = (r.message || []).map((po) => `<a href="/app/purchase-order/${encodeURIComponent(po)}">${frappe.utils.escape_html(po)}</a>`);
-					frappe.msgprint({
-						title: __("Purchase Orders Created"),
-						indicator: "green",
-						message: __("Draft Purchase Orders: {0}. Check the rates and submit them.", [links.join(", ")]),
-					});
+					// the window stays open: the new orders move to Already Ordered, the rest can be bought next
+					const links = (r.message || []).map(
+						(po) => `<a href="/app/purchase-order/${encodeURIComponent(po)}" target="_blank">${frappe.utils.escape_html(po)}</a>`
+					);
+					frappe.show_alert({ message: __("Draft Purchase Orders created: {0}", [links.join(", ")]), indicator: "green" }, 10);
+					this.reload();
 					nexo_production.load_material_status(this.frm);
 				});
 		const notes = [];
