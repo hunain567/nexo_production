@@ -1084,7 +1084,7 @@ function size_detail_html(frm, rows, size_order, can_edit) {
 			const html = keys
 				.map((key, i) => {
 					const [color, colorway, team] = JSON.parse(key);
-					return `<tr>${i ? "" : `<td rowspan="${keys.length}"><div style="display:flex;gap:10px">${style_photo(frm, style, 48)}<div><b>${esc(style)}</b>${buttons(style)}</div></div></td>`}
+					return `<tr>${i ? "" : `<td rowspan="${keys.length}"><div style="display:flex;gap:12px;align-items:flex-start">${style_photo(frm, style, 96)}<div><b>${esc(style)}</b>${buttons(style)}</div></div></td>`}
 						<td><b>${esc(color)}</b></td><td>${esc(colorway)}</td><td>${esc(team)}</td>${cells(lines[key])}</tr>`;
 				})
 				.join("");
