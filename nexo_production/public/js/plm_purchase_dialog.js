@@ -66,12 +66,20 @@ nexo_production.PurchaseDialog = class PurchaseDialog {
 	// Pick items, then one supplier for all of them.
 	make_bar() {
 		const $bar = this.dialog.fields_dict.bar.$wrapper;
-		$bar.html(`<div class="pod-bar" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 10px;margin-bottom:10px;
-				border:1px solid var(--border-color);border-radius:var(--border-radius);background:var(--subtle-fg)">
-			<span class="pod-count text-muted"></span>
-			<div class="pod-bar-supplier" style="width:260px"></div>
-			<button type="button" class="btn btn-default btn-sm pod-set">${__("Set Supplier")}</button>
-			<a class="pod-clear text-muted small" role="button">${__("Clear Selection")}</a>
+		$bar.html(`<div class="pod-bar" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;padding:12px;margin-bottom:12px;
+				border:1px solid var(--border-color);border-radius:var(--border-radius-md);background:var(--subtle-fg)">
+			<div>
+				<div class="small text-muted" style="margin-bottom:4px">${__("Step 1")}</div>
+				<div class="pod-count" style="min-width:170px;padding:6px 0"></div>
+			</div>
+			<div>
+				<div class="small text-muted" style="margin-bottom:4px">${__("Step 2: Supplier for the ticked items")}</div>
+				<div class="pod-bar-supplier" style="width:280px"></div>
+			</div>
+			<div>
+				<button type="button" class="btn btn-primary btn-sm pod-set">${__("Set Supplier")}</button>
+			</div>
+			<a class="pod-clear text-muted small" role="button" style="padding-bottom:6px">${__("Clear Selection")}</a>
 		</div>`);
 		this.supplier_control = frappe.ui.form.make_control({
 			df: { fieldtype: "Link", options: "Supplier", fieldname: "bar_supplier", placeholder: __("Supplier") },
@@ -79,6 +87,8 @@ nexo_production.PurchaseDialog = class PurchaseDialog {
 			render_input: true,
 			only_input: true,
 		});
+		// a white box with a border, so it reads as a place to type
+		this.supplier_control.$input.css({ background: "var(--fg-color)", border: "1px solid var(--border-color)" });
 		$bar.on("click", ".pod-set", () => this.set_supplier());
 		$bar.on("click", ".pod-clear", () => {
 			this.rows.forEach((r) => (r.selected = false));
@@ -114,6 +124,8 @@ nexo_production.PurchaseDialog = class PurchaseDialog {
 		const td = "padding:6px 8px;border:1px solid var(--border-color);vertical-align:middle";
 		const th = `${td};background:var(--subtle-fg);font-weight:600;white-space:nowrap`;
 		const right = ";text-align:right;white-space:nowrap";
+		// long stock headings wrap onto two lines so the item names keep their room
+		const num_th = `${th};text-align:right;white-space:normal;width:90px;line-height:1.3`;
 		const shown = this.visible();
 		this.order = shown.map(([, i]) => i);
 		const kinds = [...new Set(shown.map(([r]) => r.kind))];
@@ -162,11 +174,11 @@ nexo_production.PurchaseDialog = class PurchaseDialog {
 			<thead style="position:sticky;top:0;z-index:1"><tr>
 				<th style="${th};text-align:center"><input type="checkbox" class="pod-pick-all" ${all ? "checked" : ""} title="${__("Select all")}"></th>
 				<th style="${th}">${__("Item")}</th>
-				<th style="${th};text-align:right">${__("Required")}</th>
-				<th style="${th};text-align:right">${__("In Stock")}</th>
-				<th style="${th};text-align:right">${__("Committed")}</th>
-				<th style="${th};text-align:right">${__("Free")}</th>
-				<th style="${th};text-align:right">${__("On Order")}</th>
+				<th style="${num_th}">${__("Required")}</th>
+				<th style="${num_th}">${__("In Stock")}</th>
+				<th style="${num_th}">${__("Reserved")}</th>
+				<th style="${num_th}">${__("Available")}</th>
+				<th style="${num_th}">${__("Ordered")}</th>
 				<th style="${th};text-align:right">${__("To Order")}</th>
 				<th style="${th};text-align:right">${__("Rate")}</th>
 				<th style="${th}">${__("Supplier")}</th>
@@ -174,7 +186,7 @@ nexo_production.PurchaseDialog = class PurchaseDialog {
 			<tbody>${body || `<tr><td colspan="10" style="${td}" class="text-muted">${__("Nothing to show.")}</td></tr>`}</tbody>
 		</table></div>
 		<div class="text-muted small" style="margin-top:8px">
-			${__("Tick items (hold Shift to tick a range), pick a supplier above and click Set Supplier. Repeat for the next supplier.")}
+			${__("Reserved: stock that orders confirmed before this one still need. Available = In Stock − Reserved. Ordered: bought for this order, not received yet. To Order = Required − Available − Ordered.")}
 		</div>`);
 		this.draw_bar();
 		this.draw_summary();
@@ -183,7 +195,9 @@ nexo_production.PurchaseDialog = class PurchaseDialog {
 	draw_bar() {
 		const n = this.rows.filter((r) => r.selected).length;
 		const $bar = this.dialog.fields_dict.bar.$wrapper;
-		$bar.find(".pod-count").html(n ? `<b>${__("{0} selected", [n])}</b>` : __("Tick the items of one supplier"));
+		$bar.find(".pod-count").html(
+			n ? `<b>${__("{0} items ticked", [n])}</b>` : `<span class="text-muted">${__("Tick the items in the list below")}<br><span class="small">${__("Hold Shift to tick a range")}</span></span>`
+		);
 		$bar.find(".pod-set").prop("disabled", !n);
 		$bar.find(".pod-clear").toggle(Boolean(n));
 	}
@@ -291,7 +305,7 @@ nexo_production.show_committed = function (row) {
 	const td = "padding:6px 10px;border:1px solid var(--border-color)";
 	const list = row.committed_to || [];
 	frappe.msgprint({
-		title: __("Committed: {0}", [esc(row.item_name)]),
+		title: __("Reserved: {0}", [esc(row.item_name)]),
 		message: `<table style="width:100%;border-collapse:collapse">
 			<thead><tr><th style="${td}">${__("Customer Order")}</th><th style="${td}">${__("Customer")}</th>
 				<th style="${td}">${__("Customer's Purchase Order")}</th><th style="${td};text-align:right">${__("Still Needed")}</th></tr></thead>
@@ -328,7 +342,7 @@ nexo_production.available_cell = function (frm, item, style, attrs) {
 	const short = r.to_order > 0;
 	const color = short ? "red" : "green";
 	const text = short ? __("{0} {1} short", [nexo_production.qty_text(r.to_order), frappe.utils.escape_html(r.uom || "")]) : __("Enough");
-	const tip = __("In Stock {0}, Committed {1}, Free {2}, On Order {3}", [r.in_stock, r.committed, r.free, r.on_order]);
+	const tip = __("In Stock {0}, Reserved {1}, Available {2}, Ordered {3}", [r.in_stock, r.committed, r.free, r.on_order]);
 	return `<td style="${style};white-space:nowrap" ${attrs || ""}>
 		<span class="indicator-pill ${color} nx-available" data-item="${frappe.utils.escape_html(item)}" title="${frappe.utils.escape_html(tip)}" role="button">${text}</span></td>`;
 };
