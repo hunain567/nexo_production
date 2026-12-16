@@ -22,6 +22,14 @@ frappe.ui.form.on("Customer Order", {
 	},
 	refresh(frm) {
 		show_production(frm);
+		// A minimal screen: only the order header and Style Detail. The sections below it (Styles, Totals,
+		// Sales and Production, Order Details, More) stay in the document but are not shown; Revision shows
+		// only while an order is being revised, as its reason is needed then.
+		["section_styles", "section_totals", "section_sales", "section_dates", "section_more"].forEach((f) =>
+			frm.toggle_display(f, false)
+		);
+		frm.toggle_display("section_revision", Boolean(frm.revising));
+		compact_header(frm);
 		if (!frm.is_new()) frm.add_custom_button(__("Print"), () => print_order_sheet(frm));
 		add_items_button(frm);
 		frm.style_info = {};
@@ -89,6 +97,26 @@ frappe.ui.form.on("Customer Order Item", {
 	team: (frm) => show_size_detail(frm),
 	size: (frm) => show_size_detail(frm),
 });
+
+// The order header in one tight block: PO Number, Customer, Order Date, Ship Date on one line and Status,
+// Designer on the next, instead of two tall columns. Only the layout changes; the fields stay as they are.
+function compact_header(frm) {
+	if (!document.getElementById("co-compact-header")) {
+		$(`<style id="co-compact-header">
+			.co-compact .section-body { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 24px; padding: 0 15px; }
+			.co-compact .section-body > .form-column, .co-compact .section-body > .form-column > form { display: contents; }
+			.co-compact .frappe-control { margin-bottom: 10px; }
+			.co-compact .help-box { display: none; }
+			.co-compact [data-fieldname="customer_po_number"] { order: 1; } .co-compact [data-fieldname="customer"] { order: 2; }
+			.co-compact [data-fieldname="order_date"] { order: 3; } .co-compact [data-fieldname="ship_date"] { order: 4; }
+			.co-compact [data-fieldname="status"] { order: 5; } .co-compact [data-fieldname="designer"] { order: 6; }
+			@media (max-width: 767px) { .co-compact .section-body { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+		</style>`).appendTo("head");
+	}
+	// the customer's name is already shown with the Customer link
+	frm.toggle_display("customer_name", false);
+	frm.fields_dict.customer_po_number.$wrapper.closest(".form-section").addClass("co-compact");
+}
 
 // One click makes the PLM of every style that has none yet.
 function create_plms(frm) {
