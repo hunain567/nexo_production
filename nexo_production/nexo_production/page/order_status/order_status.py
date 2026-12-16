@@ -137,6 +137,17 @@ class Lookup:
 			as_dict=True,
 		):
 			self.scanned[(r.customer_order, r.style, r.operation)] = flt(r.qty)
+		# where the cut pieces are lying now: open bundles by the department they wait for
+		self.lying = {}
+		for r in frappe.db.sql(
+			"""select customer_order, next_operation as operation, sum(qty) as qty from `tabBundle`
+			where customer_order in %(names)s and status not in ('Cancelled', 'Completed')
+				and ifnull(next_operation, '') != ''
+			group by customer_order, next_operation""",
+			values,
+			as_dict=True,
+		):
+			self.lying.setdefault(r.customer_order, {})[r.operation] = flt(r.qty)
 		# fabric steps before Cutting (booked in kg, not scanned): their SKUs' in-house Work Orders and
 		# outsourced subcontracting POs / orders of the order, as fabric_progress reads them for one order
 		fabric_ops = {}
@@ -265,9 +276,25 @@ def order_row(o, look):
 		"now": now,
 		"hint": None if started or shipped else next_action(o, rows, look),
 		"pct": pct,
+		"wip": None if shipped else wip_stage(look.lying.get(o.name), operations, finished),
 		"route": route,
 		"has_route": bool(operations),
 	}
+
+
+def wip_stage(lying, operations, finished):
+	"""The stage the goods are in: the department most of the open bundles wait for (pieces per department in
+	the tooltip); before cutting, the fabric step going on."""
+	if lying:
+		order = [op["label"] for op in operations]
+		stages = sorted(lying.items(), key=lambda kv: order.index(kv[0]) if kv[0] in order else 99)
+		main = max(stages, key=lambda kv: kv[1])[0]
+		return {"stage": main, "more": len(stages) - 1,
+			"tip": ", ".join(f"{op}: {qty:g}" for op, qty in stages)}
+	if finished:
+		return {"stage": _("Ready to Ship")}
+	going = [op["label"] for op in operations if op["state"] == "now"]
+	return {"stage": going[0], "more": len(going) - 1, "tip": ", ".join(going)} if going else None
 
 
 def schedule_of(o, pct, days_left, shipped, finished):

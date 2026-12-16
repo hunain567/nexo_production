@@ -71,7 +71,7 @@ class OrderStatus {
 			<div class="os-table" role="table" aria-label="${__("Customer Orders")}">
 				<div class="os-row os-head" role="row">
 					<span></span><span>${__("Customer PO / Customer")}</span><span>${__("PO Date")}</span><span>${__("Ship Date")}</span>
-					<span class="r">${__("Qty")}</span><span>${__("Department")}</span><span>${__("Progress")}</span><span>${__("Production Route")}</span><span></span>
+					<span class="r">${__("Qty")}</span><span>${__("WIP")}</span><span>${__("Production Status")}</span><span></span>
 				</div>
 				<div class="os-list"></div>
 			</div>
@@ -182,9 +182,9 @@ class OrderStatus {
 			<span>${os_date(o.po_date)}</span>
 			<span>${os_date(o.ship_date)}${os_days(o)}</span>
 			<span class="r">${os_num(o.qty)}</span>
-			<span class="os-now"><span class="os-pill ${o.group}" title="${os_esc(o.now)}">${os_esc(o.now)}</span>
-				${o.hint ? `<span class="os-hint" title="${os_esc(o.hint)}">${os_esc(o.hint)}</span>` : ""}</span>
-			<span class="os-prog" title="${__("Average of the route's departments")}"><span class="os-bar"><span style="width:${o.pct}%"></span></span><b>${o.pct}%</b></span>
+			<span class="os-wip" title="${os_esc((o.wip && o.wip.tip) || "")}">${
+				o.wip ? `<span class="os-stage">${os_esc(o.wip.stage)}</span>${o.wip.more ? `<span class="os-more-stages">+${o.wip.more}</span>` : ""}`
+					: `<span class="text-muted">-</span>`}</span>
 			<span class="os-route">${o.has_route ? o.route.map((s) => os_step(s)).join("") : `${os_step(o.route[0], "solo")}<span class="os-noroute">${__("Route shows once the PLM has operations")}</span>`}</span>
 			<span class="os-chev">${frappe.utils.icon(open ? "up-line" : "down", "sm")}</span>
 		</div>
@@ -330,7 +330,7 @@ const OS_STYLE = `<style>
 .os-count:hover { border-color: var(--gray-400, #9ca3af); }
 .os-count.on { border-color: var(--primary); color: var(--text-color); box-shadow: inset 0 0 0 1px var(--primary); }
 .os-table { border: 1px solid var(--border-color); border-radius: 8px; background: var(--fg-color); }
-.os-row { display: grid; grid-template-columns: 34px minmax(170px, 1.35fr) 72px 92px 56px minmax(110px, 0.85fr) 100px minmax(260px, 2.8fr) 16px; gap: 10px; align-items: center; padding: 6px 10px; }
+.os-row { display: grid; grid-template-columns: 34px minmax(180px, 1.3fr) 72px 92px 56px 120px minmax(400px, 3.4fr) 16px; gap: 10px; align-items: center; padding: 6px 10px; }
 .os-head { position: sticky; top: var(--navbar-height, 48px); z-index: 2; background: var(--subtle-fg, #f8f9fa); border-bottom: 1px solid var(--border-color); border-radius: 8px 8px 0 0; font-size: 11px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: .03em; }
 .os-row .r { text-align: right; }
 .os-order + .os-order { border-top: 1px solid var(--border-color); }
@@ -347,15 +347,8 @@ const OS_STYLE = `<style>
 .os-sub, .os-hint { display: block; font-size: 12px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .os-days { display: block; font-size: 11px; color: var(--text-muted); }
 .os-days.risk { color: #b45309; font-weight: 600; } .os-days.late { color: #dc2626; font-weight: 600; }
-.os-now { min-width: 0; line-height: 1.3; }
-.os-pill { display: inline-block; max-width: 100%; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 500; background: var(--gray-100, #f3f4f6); color: var(--gray-700, #374151); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
-.os-pill.production { background: #dbeafe; color: #1e40af; } .os-pill.ready, .os-pill.shipped { background: #dcfce7; color: #166534; }
-.os-prog { display: flex; align-items: center; gap: 6px; }
-.os-bar { flex: 1; height: 6px; border-radius: 3px; background: var(--gray-200, #e5e7eb); overflow: hidden; }
-.os-bar > span { display: block; height: 100%; background: #16a34a; }
-.os-prog b { width: 34px; text-align: right; font-size: 12px; }
-.os-route { display: flex; align-items: flex-start; min-width: 0; overflow: hidden; }
-.os-step { position: relative; flex: 1 1 0; min-width: 34px; text-align: center; }
+.os-route { display: flex; align-items: flex-start; min-width: 0; overflow-x: auto; padding-bottom: 2px; }
+.os-step { position: relative; flex: 1 1 0; min-width: 62px; text-align: center; }
 .os-step::before { content: ""; position: absolute; top: 4px; right: 50%; width: 100%; height: 2px; background: var(--gray-200, #e5e7eb); }
 .os-step:first-child::before { display: none; }
 .os-step.done::before, .os-step.now::before { background: #16a34a; }
@@ -363,13 +356,17 @@ const OS_STYLE = `<style>
 .os-step.done i { background: #16a34a; border-color: #16a34a; }
 .os-step.now i { background: #2563eb; border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, .2); }
 .os-step.next i { border-color: #2563eb; border-style: dashed; }
-.os-step em { display: block; font-style: normal; font-size: 10.5px; line-height: 1.25; color: var(--text-muted); padding: 0 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.os-step em { display: block; font-style: normal; font-size: 10.5px; line-height: 1.2; color: var(--text-muted); padding: 0 2px; overflow-wrap: normal; word-break: normal; }
 .os-step small { display: block; font-size: 10.5px; line-height: 1.2; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .os-step.done small { color: var(--text-color); } .os-step.now small { color: var(--text-color); font-weight: 600; }
 .os-step.solo { flex: 0 0 64px; }
 .os-step.done em { color: var(--text-color); } .os-step.now em { color: #1d4ed8; font-weight: 600; }
 .os-noroute { align-self: center; font-size: 11px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 8px; }
 .os-chev { color: var(--text-muted); }
+.os-wip { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.os-stage { padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 500; background: #dbeafe; color: #1e40af; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.os-more-stages { font-size: 11px; color: var(--text-muted); }
+[data-theme="dark"] .os-stage { background: #1e3a8a; color: #bfdbfe; }
 .os-detail { display: grid; grid-template-columns: 240px 1fr; gap: 16px; padding: 10px 14px 14px 47px; background: var(--subtle-fg, #fafafa); border-top: 1px dashed var(--border-color); }
 .os-facts { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0; font-size: 12px; align-content: start; }
 .os-facts dt { font-weight: 400; color: var(--text-muted); } .os-facts dd { margin: 0; overflow-wrap: anywhere; }
@@ -385,20 +382,18 @@ const OS_STYLE = `<style>
 .os-out { font-size: 10px; padding: 0 5px; border-radius: 3px; background: #fef3c7; color: #92400e; }
 .os-foot { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 12px; }
 .os-empty { text-align: center; padding: 40px 0; }
-[data-theme="dark"] .os-pill { background: #374151; color: #e5e7eb; } [data-theme="dark"] .os-pill.production { background: #1e3a8a; color: #bfdbfe; }
-[data-theme="dark"] .os-pill.ready, [data-theme="dark"] .os-pill.shipped { background: #14532d; color: #bbf7d0; }
 [data-theme="dark"] .os-new .os-main { background: #064e3b; } [data-theme="dark"] .os-out { background: #78350f; color: #fde68a; }
 [data-theme="dark"] .os-step.now em { color: #93c5fd; }
 @media (max-width: 1200px) {
-	.os-row { grid-template-columns: 34px minmax(150px, 1.4fr) 72px 92px 56px minmax(110px, 1fr) 100px 16px; }
-	.os-head span:nth-child(8) { display: none; }
+	.os-row { grid-template-columns: 34px minmax(150px, 1.4fr) 72px 92px 56px 120px 16px; }
+	.os-head span:nth-child(7) { display: none; }
 	.os-route { grid-column: 2 / -2; grid-row: 2; }
 }
 @media (max-width: 768px) {
 	.os-head { display: none; }
 	.os-row { grid-template-columns: 34px 1fr auto; }
 	.os-main > span:nth-child(3), .os-main > span:nth-child(5) { display: none; }
-	.os-route, .os-prog, .os-now { grid-column: 2 / -1; }
+	.os-route { grid-column: 2 / -1; }
 	.os-detail { grid-template-columns: 1fr; padding-left: 14px; }
 	.os-ops { display: block; overflow-x: auto; }
 }
