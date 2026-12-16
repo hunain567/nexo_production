@@ -1,39 +1,105 @@
-"""Order Status: where every order is. Per order the steps from confirming it to packing, like the tracking
-of a parcel: what is done, what is going on now and what is left; and the same per style."""
+"""Order Status: every customer order on one screen, with its production route as defined in its PLMs.
+
+The list is worked out on the server for all open orders at once with a fixed number of queries (no query per
+order), then filtered, sorted and sent a page at a time. An order's full detail is read only when it is opened."""
 
 import frappe
 from frappe import _
-from frappe.utils import cint, date_diff, flt, nowdate
+from frappe.utils import cint, date_diff, flt, getdate, nowdate
 
 from nexo_production.nexo_production.doctype.customer_order.customer_order import production_status
+from nexo_production.nexo_production.doctype.plm.plm import operation_stages
 
-SHIPPED_LIMIT = 30
+OPEN = ("Draft", "Confirmed", "In Production")
+PAGE = 40
+RISK_DAYS = 7  # an unfinished order shipping within this many days is at risk
+RISK_BEHIND = 25  # or one this many % behind where it should be by now (straight line from PO Date to Ship Date)
+FIELDS = ["name", "customer", "customer_name", "customer_po_number", "status", "order_date", "ship_date", "order_qty",
+	"sales_order", "production_plan", "work_orders"]
+SORTS = {
+	"ship_date": (lambda o: (not o["ship_date"], o["ship_date"] or "", o["po_date"]), False, "ship_date is null, ship_date asc"),
+	"po_date_desc": (lambda o: (o["po_date"], o["name"]), True, "order_date desc, name desc"),
+	"po_date": (lambda o: (o["po_date"], o["name"]), False, "order_date asc, name asc"),
+	"progress": (lambda o: (o["pct"], o["ship_date"] or "9999"), False, "ship_date desc"),
+	"progress_desc": (lambda o: (o["pct"], o["ship_date"] or ""), True, "ship_date desc"),
+}
 
 
 @frappe.whitelist()
-def get_data(shipped=0):
-	fields = ["name", "customer", "customer_name", "customer_po_number", "status", "order_date", "ship_date",
-		"order_qty", "sales_order", "production_plan", "work_orders"]
-	orders = frappe.get_list(
-		"Customer Order",
-		filters={"status": ["in", ("Draft", "Confirmed", "In Production")]},
-		fields=fields,
-		order_by="ship_date is null, ship_date asc, order_date asc",
-		limit=0,
-	)
-	if cint(shipped):
-		orders += frappe.get_list(
-			"Customer Order", filters={"status": "Shipped"}, fields=fields, order_by="ship_date desc", limit=SHIPPED_LIMIT
+def get_data(search=None, customer=None, status=None, schedule=None, sort="ship_date", shipped=0, start=0, focus=None):
+	start = cint(start)
+	key, reverse, shipped_order = SORTS.get(sort) or SORTS["ship_date"]
+	common = base_filters(search, customer)
+
+	opened = rows_for(frappe.get_list("Customer Order", fields=FIELDS, limit=0,
+		filters=[["status", "in", OPEN]] + common["filters"], or_filters=common["or_filters"]))
+	counts = {
+		"all": len(opened),
+		"not_started": sum(o["group"] == "not_started" for o in opened),
+		"production": sum(o["group"] == "production" for o in opened),
+		"ready": sum(o["group"] == "ready" for o in opened),
+		"late": sum(o["schedule"] == "late" for o in opened),
+		"risk": sum(o["schedule"] == "risk" for o in opened),
+	}
+
+	only_shipped = status == "shipped"
+	shown = [] if only_shipped else [
+		o for o in opened if (not status or o["group"] == status) and (not schedule or o["schedule"] == schedule)
+	]
+	shown.sort(key=key, reverse=reverse)
+	if focus and not start:  # an order just added from this page comes first, so it is seen
+		shown.sort(key=lambda o: o["name"] != focus)
+	page = shown[start : start + PAGE]
+
+	with_shipped = only_shipped or (cint(shipped) and not status and not schedule)
+	shipped_total = 0
+	if with_shipped:
+		shipped_filters = [["status", "=", "Shipped"]] + common["filters"]
+		shipped_total = frappe.get_list("Customer Order", fields=["count(name) as n"], filters=shipped_filters,
+			or_filters=common["or_filters"])[0].n
+		room = PAGE - len(page)
+		if room > 0:
+			page += rows_for(frappe.get_list("Customer Order", fields=FIELDS, filters=shipped_filters,
+				or_filters=common["or_filters"], order_by=shipped_order, start=max(start - len(shown), 0), page_length=room))
+	counts["shipped"] = shipped_total
+
+	total = len(shown) + shipped_total
+	return {"orders": page, "total": total, "more": start + len(page) < total, "counts": counts}
+
+
+def base_filters(search, customer):
+	filters, or_filters = [], []
+	if customer:
+		filters.append(["customer", "=", customer])
+	text = (search or "").strip()
+	if text:
+		like = f"%{text}%"
+		styles = frappe.get_all("Style", filters={"style_name": ["like", like]}, pluck="name", limit=200)
+		parents = frappe.get_all(
+			"Customer Order Style",
+			filters={"parenttype": "Customer Order"},
+			or_filters=[["style", "like", like]] + ([["style", "in", styles]] if styles else []),
+			pluck="parent",
+			limit=1000,
 		)
+		or_filters = [["customer_po_number", "like", like], ["name", "like", like], ["customer_name", "like", like]]
+		if parents:
+			or_filters.append(["name", "in", list(set(parents))])
+	return {"filters": filters, "or_filters": or_filters}
+
+
+def rows_for(orders):
+	if not orders:
+		return []
 	look = Lookup(orders)
-	return {"orders": [order_row(o, look) for o in orders]}
+	return [order_row(o, look) for o in orders]
 
 
 class Lookup:
-	"""What the orders need from other documents, read once for all of them."""
+	"""Everything the orders' rows need from other documents, read once for all of them."""
 
 	def __init__(self, orders):
-		names = [o.name for o in orders] or [""]
+		names = [o.name for o in orders]
 		self.styles = {}
 		for r in frappe.get_all(
 			"Customer Order Style",
@@ -43,82 +109,197 @@ class Lookup:
 		):
 			self.styles.setdefault(r.parent, []).append(r)
 		rows = [r for group in self.styles.values() for r in group]
+		plms = list({r.plm for r in rows if r.plm}) or [""]
+
 		self.style = {
 			s.name: s
-			for s in frappe.get_all(
-				"Style", filters={"name": ["in", [r.style for r in rows] or [""]]}, fields=["name", "style_name", "image"]
-			)
+			for s in frappe.get_all("Style", filters={"name": ["in", list({r.style for r in rows}) or [""]]},
+				fields=["name", "style_name", "image"])
 		}
-		self.with_skus = set(
-			frappe.get_all(
+		# the route of each PLM: its Operations tab, in order
+		self.route = {}
+		for r in frappe.get_all("PLM Operation", filters={"parent": ["in", plms], "parenttype": "PLM"},
+			fields=["parent", "operation", "operation_type"], order_by="parent, idx"):
+			if r.operation:
+				self.route.setdefault(r.parent, []).append(r)
+		self.with_skus = set(frappe.get_all("PLM SKU", filters={"parent": ["in", plms], "parenttype": "PLM"},
+			pluck="parent", distinct=True))
+
+		values = {"names": names}
+		# pieces: bundle scans from Cutting on
+		self.scanned = {}
+		for r in frappe.db.sql(
+			"""select b.customer_order, b.style, bo.operation, sum(bo.qty) as qty
+			from `tabBundle Operation` bo join `tabBundle` b on b.name = bo.parent
+			where b.customer_order in %(names)s and b.status != 'Cancelled'
+			group by b.customer_order, b.style, bo.operation""",
+			values,
+			as_dict=True,
+		):
+			self.scanned[(r.customer_order, r.style, r.operation)] = flt(r.qty)
+		# fabric steps before Cutting (booked in kg, not scanned): their SKUs' in-house Work Orders and
+		# outsourced subcontracting POs / orders of the order, as fabric_progress reads them for one order
+		fabric_ops = {}
+		for plm, route in self.route.items():
+			for op, stage in zip(route, operation_stages([x.operation for x in route])):
+				if stage == "fabric":
+					fabric_ops.setdefault(plm, set()).add(op.operation)
+		self.fabric_items = {}
+		if fabric_ops:
+			for r in frappe.get_all(
 				"PLM SKU",
-				filters={"parent": ["in", [r.plm for r in rows if r.plm] or [""]], "parenttype": "PLM"},
-				pluck="parent",
+				filters={"parent": ["in", list(fabric_ops)], "parenttype": "PLM",
+					"operation": ["in", list({o for ops in fabric_ops.values() for o in ops})]},
+				fields=["parent", "operation", "item"],
 				distinct=True,
-			)
-		)
-		self.docstatus = {}
-		for doctype, field in (("Sales Order", "sales_order"), ("Production Plan", "production_plan")):
-			made = [o[field] for o in orders if o[field]]
-			for d in frappe.get_all(doctype, filters={"name": ["in", made or [""]]}, fields=["name", "docstatus"]):
-				self.docstatus[(doctype, d.name)] = d.docstatus
+			):
+				if r.item and r.operation in fabric_ops[r.parent]:
+					self.fabric_items.setdefault((r.parent, r.operation), set()).add(r.item)
+		items = list({i for group in self.fabric_items.values() for i in group})
+		self.booked = {}
+		if items:
+			values["items"] = items
+			for kind, sql in (
+				("wo", """select customer_order, production_item as item, sum(qty) as qty, sum(produced_qty) as done
+					from `tabWork Order` where docstatus = 1 and customer_order in %(names)s and production_item in %(items)s
+					group by customer_order, production_item"""),
+				("sco", """select po.customer_order, sci.item_code as item, sum(sci.qty) as qty, sum(sci.received_qty) as done
+					from `tabSubcontracting Order Item` sci
+					join `tabSubcontracting Order` sco on sco.name = sci.parent
+					join `tabPurchase Order` po on po.name = sco.purchase_order
+					where sco.docstatus = 1 and po.customer_order in %(names)s and sci.item_code in %(items)s
+					group by po.customer_order, sci.item_code"""),
+				("po", """select po.customer_order, poi.fg_item as item, sum(poi.fg_item_qty) as qty, 0 as done
+					from `tabPurchase Order Item` poi join `tabPurchase Order` po on po.name = poi.parent
+					where po.docstatus = 1 and po.customer_order in %(names)s and poi.fg_item in %(items)s
+					group by po.customer_order, poi.fg_item"""),
+			):
+				for r in frappe.db.sql(sql, values, as_dict=True):
+					f = self.booked.setdefault((r.customer_order, r.item), {})
+					f[kind] = flt(r.qty)
+					f[kind + "_done"] = flt(r.done)
+
+	def fabric(self, customer_order, plm, operation):
+		"""Planned and done qty of a fabric step for the order: in-house qty plus the outsourced qty
+		(the PO or its Subcontracting Order, whichever is more)."""
+		got = [self.booked.get((customer_order, i)) or {} for i in self.fabric_items.get((plm, operation), ())]
+		total = lambda key: sum(g.get(key, 0) for g in got)
+		return total("wo") + max(total("po"), total("sco")), total("wo_done") + total("sco_done")
+
+
+def style_operations(o, r, look):
+	"""The style's PLM route, each operation with how far it is (as production_status works it out)."""
+	route = look.route.get(r.plm) or []
+	qty = flt(r.total_qty)
+	ops = []
+	for op, stage in zip(route, operation_stages([x.operation for x in route])):
+		if stage == "fabric":
+			planned, done = look.fabric(o.name, r.plm, op.operation)
+			pct = min(round(done * 100 / planned), 100) if planned else 0
+			ops.append({"operation": op.operation, "stage": stage, "type": op.operation_type, "done": done,
+				"of": planned, "pct": pct})
+		else:
+			done = look.scanned.get((o.name, r.style, op.operation), 0)
+			ops.append({"operation": op.operation, "stage": stage, "type": op.operation_type, "done": done,
+				"of": qty, "pct": min(round(done * 100 / qty), 100) if qty else 0})
+	cut = next((x["done"] for x in ops if x["stage"] != "fabric"), 0)
+	for x in ops:
+		# a fabric step with nothing booked: cutting can't start before it, so it is at least as far
+		if x["stage"] == "fabric" and not x["of"] and cut and qty:
+			x["pct"] = min(round(cut * 100 / qty), 100)
+	return ops
 
 
 def order_row(o, look):
 	rows = look.styles.get(o.name, [])
-	styles = [
-		{
-			"style": r.style,
-			"style_name": (look.style.get(r.style) or {}).get("style_name"),
-			"image": (look.style.get(r.style) or {}).get("image"),
-			"qty": flt(r.total_qty),
-			"plm": r.plm,
-			"operations": [],
-		}
-		for r in rows
-	]
-	totals = {"finished": 0, "cut": 0}
-	if o.status != "Draft":
-		status = production_status(o.name)
-		totals = status["totals"]
-		made = {s["style"]: s for s in status["styles"]}
-		for s in styles:
-			p = made.get(s["style"]) or {}
-			s.update(
-				operations=p.get("operations") or [], finished=p.get("finished") or 0, not_cut=p.get("not_cut") or 0,
-				pct=average([op["pct"] for op in p.get("operations") or []]),
-			)
-
+	shipped = o.status == "Shipped"
+	styles = []
+	for r in rows:
+		ops = style_operations(o, r, look)
+		if o.status == "Draft":  # nothing counts before the order is confirmed
+			ops = [dict(x, pct=0, done=0) for x in ops]
+		styles.append({"qty": flt(r.total_qty) or 1, "operations": ops})
 	operations = merge_operations(styles)
+	if shipped:
+		for op in operations:
+			op.update(state="done", pct=100)
 	started = any(op["pct"] or op["done"] for op in operations)
 	finished = bool(operations) and all(op["state"] == "done" for op in operations)
-	steps = planning_steps(o, rows, look, started) + operations
-	shipped = o.status == "Shipped"
-	if shipped:
-		for step in steps:
-			step["state"] = "done"
-		group, now = "shipped", _("Shipped")
-	else:
-		group = "ready" if finished else "production" if started else "not_started"
-		now = mark_now(steps, finished, started)
+	pct = 100 if shipped else average([op["pct"] for op in operations])
+	confirmed = o.status != "Draft"
+	route = [{"label": _("Confirmed"), "state": "done" if confirmed else "now" if not operations else "todo"}]
+	route += [{k: op[k] for k in ("label", "state", "pct", "note", "outsourced")} for op in operations]
 
+	if shipped:
+		group, now = "shipped", _("Shipped")
+	elif finished:
+		group, now = "ready", _("Ready to Ship")
+	elif started:
+		group = "production"
+		now = ", ".join(op["label"] for op in operations if op["state"] == "now")
+	else:
+		group, now = "not_started", _("Not Started")
+	if not shipped and not finished and not any(r["state"] == "now" for r in route):
+		nxt = next((r for r in route if r["state"] == "todo"), None)
+		if nxt and confirmed:
+			nxt["state"] = "next"
+			if started:  # between departments: the last one is done, the next has not begun
+				now = _("Next: {0}").format(nxt["label"])
+
+	days_left = date_diff(o.ship_date, nowdate()) if o.ship_date else None
+	main = look.style.get(rows[0].style) if rows else None
 	return {
 		"name": o.name,
 		"po": o.customer_po_number,
 		"customer": o.customer_name or o.customer,
 		"status": o.status,
+		"styles": [r.style for r in rows],
+		"style_name": (main or {}).get("style_name"),
+		"image": next((look.style[r.style].image for r in rows if look.style.get(r.style) and look.style[r.style].image), None),
 		"qty": flt(o.order_qty),
-		"finished": flt(totals["finished"]),
-		"order_date": str(o.order_date or ""),
+		"po_date": str(o.order_date or ""),
 		"ship_date": str(o.ship_date or ""),
-		"days_left": date_diff(o.ship_date, nowdate()) if o.ship_date else None,
-		"late": bool(o.ship_date and not shipped and date_diff(o.ship_date, nowdate()) < 0),
+		"days_left": days_left,
+		"schedule": schedule_of(o, pct, days_left, shipped, finished),
 		"group": group,
 		"now": now,
-		"pct": 100 if shipped else average([op["pct"] for op in operations]),
-		"steps": steps,
-		"styles": styles,
+		"hint": None if started or shipped else next_action(o, rows, look),
+		"pct": pct,
+		"route": route,
+		"has_route": bool(operations),
 	}
+
+
+def schedule_of(o, pct, days_left, shipped, finished):
+	if shipped:
+		return "shipped"
+	if days_left is None:
+		return "none"
+	if finished:
+		return "ontime"
+	if days_left < 0:
+		return "late"
+	if days_left <= RISK_DAYS:
+		return "risk"
+	span = date_diff(o.ship_date, o.order_date) if o.order_date else 0
+	if span > 0:
+		expected = min(max(date_diff(nowdate(), o.order_date), 0) * 100 / span, 100)
+		if pct + RISK_BEHIND < expected:
+			return "risk"
+	return "ontime"
+
+
+def next_action(o, rows, look):
+	"""Before production starts: the one thing that has to be done next (shown as a hint, not as a stage)."""
+	if o.status == "Draft":
+		return _("Confirm the order")
+	if not rows or any(not r.plm for r in rows):
+		return _("Create PLM")
+	if any(not look.route.get(r.plm) for r in rows):
+		return _("Add operations in the PLM")
+	if any(r.plm not in look.with_skus for r in rows):
+		return _("Create SKUs in the PLM")
+	return None
 
 
 def average(values):
@@ -127,15 +308,15 @@ def average(values):
 
 
 def merge_operations(styles):
-	"""The operations of all the order's styles as one line of steps, each as far as its styles are on average."""
+	"""The operations of all the order's styles as one route, each as far as its styles are, weighted by qty."""
 	merged = {}
 	for s in styles:
 		before = None
 		for op in s["operations"]:
 			name = op["operation"]
 			if name not in merged:
-				merged[name] = {"label": name, "rows": [], "after": before}
-			merged[name]["rows"].append((op, s["qty"] or 1))
+				merged[name] = {"rows": [], "after": before}
+			merged[name]["rows"].append((op, s["qty"]))
 			before = name
 
 	# an operation only a later style has goes right after the one it follows in that style
@@ -147,68 +328,75 @@ def merge_operations(styles):
 	out = []
 	for name in names:
 		rows = merged[name]["rows"]
-		weight = sum(qty for _op, qty in rows)
+		weight = sum(qty for _op, qty in rows) or 1
 		all_done = all(op["pct"] >= 100 for op, _qty in rows)
 		pct = 100 if all_done else min(int(sum(op["pct"] * qty for op, qty in rows) / weight), 99)
-		pieces = all(op["stage"] != "fabric" for op, _qty in rows)
 		done = sum(flt(op["done"]) for op, _qty in rows)
-		dates = sorted(op["last_on"] for op, _qty in rows if op.get("last_on"))
-		started = sorted(op["first_on"] for op, _qty in rows if op.get("first_on"))
+		pieces = all(op["stage"] != "fabric" for op, _qty in rows)
+		of = sum(flt(op["of"]) for op, _qty in rows)
 		out.append(
 			{
 				"label": name,
-				"kind": "operation",
 				"pct": pct,
 				"done": done,
 				"state": "done" if all_done else "now" if pct or done else "todo",
-				# fabric is in kg: a percentage says more than the weight
-				"note": f"{done:g} / {sum(flt(op['of']) for op, _qty in rows):g}" if pieces else f"{pct}%",
-				"date": dates[-1] if all_done and dates else started[0] if started else None,
+				"note": f"{done:g} / {of:g}" if pieces else f"{pct}%",
 				"outsourced": all(op["type"] == "Outsourced" for op, _qty in rows),
 			}
 		)
 	return out
 
 
-def planning_steps(o, rows, look, started):
-	"""Confirm, PLM, Sales Order, Production Plan and Work Orders. Once production has started, one that was
-	never made is only left out, not something to wait for."""
-
-	def step(label, done, action, note=None):
-		state = "done" if done else "skip" if started else "todo"
-		return {"label": label, "kind": "planning", "note": note, "state": state, "action": action}
-
-	def document(doctype, name):
-		docstatus = look.docstatus.get((doctype, name)) if name else None
-		draft = docstatus == 0
-		action = _("Submit {0}") if draft else _("Create {0}")
-		return step(_(doctype), docstatus == 1, action.format(_(doctype)), _("Draft") if draft else None)
-
-	plms = [r for r in rows if r.plm]
-	with_skus = [r for r in plms if r.plm in look.with_skus]
-	if rows and len(plms) < len(rows):
-		plm_action, plm_note = _("Create PLM"), f"{len(plms)} / {len(rows)}"
-	else:
-		plm_action = _("Create > SKUs in PLM")
-		plm_note = f"{len(with_skus)} / {len(rows)}" if len(with_skus) < len(rows) else None
-	return [
-		step(_("Confirmed"), o.status != "Draft", _("Confirm Order")),
-		step(_("PLM"), rows and len(with_skus) == len(rows), plm_action, plm_note),
-		document("Sales Order", o.sales_order),
-		document("Production Plan", o.production_plan),
-		step(_("Work Orders"), cint(o.work_orders) > 0, _("Create Work Orders")),
-	]
-
-
-def mark_now(steps, finished, started):
-	"""The steps going on now, in words. When nothing is, the first one left becomes the step of now."""
-	if finished:
-		return _("Ready to Ship")
-	going = [s["label"] for s in steps if s["state"] == "now"]  # more than one can go on at a time
-	if going:
-		return ", ".join(going)
-	left = next((s for s in steps if s["state"] == "todo"), None)
-	if not left:
-		return _("In Production") if started else _("Add operations in the PLM")
-	left["state"] = "now"
-	return left.get("action") or _("Waiting for {0}").format(left["label"])
+@frappe.whitelist()
+def get_order_detail(name):
+	"""One order opened in the list: each style's PLM route, department by department."""
+	co = frappe.get_doc("Customer Order", name)
+	co.check_permission("read")
+	status = production_status(name) if co.status != "Draft" else {"styles": []}
+	made = {s["style"]: s for s in status["styles"]}
+	plms = {r.plm: r for r in co.styles if r.plm}
+	plm_info = {
+		p.name: p
+		for p in frappe.get_all("PLM", filters={"name": ["in", list(plms) or [""]]},
+			fields=["name", "route", "dress_category", "modified"])
+	}
+	styles = []
+	for r in co.styles:
+		s = made.get(r.style) or {}
+		ops = s.get("operations") or [] if r.plm else []  # without a PLM there is no route yet
+		for op in ops:
+			op["pending"] = max(flt(op["of"]) - flt(op["done"]), 0)
+			op["state"] = "done" if op["pct"] >= 100 else "now" if op["pct"] or op["done"] else "todo"
+			if co.status == "Shipped":
+				op.update(state="done", pct=100)
+		info = plm_info.get(r.plm) or {}
+		styles.append(
+			{
+				"style": r.style,
+				"style_name": frappe.db.get_value("Style", r.style, "style_name"),
+				"qty": flt(r.total_qty),
+				"plm": r.plm,
+				"routing": info.get("route"),
+				"operations": ops,
+				"finished": (s.get("finished") or 0) if r.plm else 0,
+				"not_cut": s.get("not_cut") if r.plm else None,
+			}
+		)
+	return {
+		"name": co.name,
+		"order_type": co.order_type,
+		"mode_of_delivery": co.mode_of_delivery,
+		"port": co.port,
+		"incoterm": co.incoterm,
+		"merchandiser": co.merchandiser and frappe.utils.get_fullname(co.merchandiser),
+		"comments": co.comments,
+		"revision": co.revision,
+		"delivered_qty": co.delivered_qty,
+		"documents": [
+			{"doctype": "Sales Order", "name": co.sales_order},
+			{"doctype": "Production Plan", "name": co.production_plan},
+		],
+		"work_orders": cint(co.work_orders),
+		"styles": styles,
+		"confirmed_on": next((str(getdate(l.changed_on)) for l in co.status_log if l.status == "Confirmed" and l.changed_on), None),
+	}

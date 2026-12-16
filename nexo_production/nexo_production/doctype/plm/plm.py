@@ -545,12 +545,7 @@ class PLM(Document):
 	def sku_stages(self):
 		"""What each operation outputs: "fabric" before Cutting, "part" (cut panels) from Cutting until
 		Stitching, "garment" from Stitching on. Without a Cutting operation everything is "garment"."""
-		ops = [op.operation.lower() for op in self.operations]
-		cutting = next((i for i, op in enumerate(ops) if "cut" in op), None)
-		if cutting is None:
-			return ["garment"] * len(ops)
-		stitching = next((i for i, op in enumerate(ops) if i > cutting and "stitch" in op), cutting + 1)
-		return ["fabric" if i < cutting else "part" if i < stitching else "garment" for i in range(len(ops))]
+		return operation_stages([op.operation for op in self.operations])
 
 	@frappe.whitelist()
 	def create_boms(self):
@@ -1064,3 +1059,13 @@ def job_messages():
 		if text:
 			out.append(frappe.utils.strip_html(text))
 	return "<br>".join(out)
+
+
+def operation_stages(operations):
+	"""What each operation of a route outputs (see PLM.sku_stages), from the operation names alone."""
+	ops = [(op or "").lower() for op in operations]
+	cutting = next((i for i, op in enumerate(ops) if "cut" in op), None)
+	if cutting is None:
+		return ["garment"] * len(ops)
+	stitching = next((i for i, op in enumerate(ops) if i > cutting and "stitch" in op), cutting + 1)
+	return ["fabric" if i < cutting else "part" if i < stitching else "garment" for i in range(len(ops))]

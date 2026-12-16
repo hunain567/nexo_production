@@ -1,6 +1,14 @@
 frappe.ui.form.on("Customer Order", {
 	after_save(frm) {
 		frm.revising = false;
+		if (frm.from_order_status) {
+			// started from Order Status > Add Customer Order: back to the list, where it now shows
+			frm.from_order_status = false;
+			frappe.nexo_order_status_new = frm.doc.name;
+			// after the form has finished moving to the saved order's address
+			setTimeout(() => frappe.set_route("order-status"), 300);
+			return;
+		}
 		frm.refresh();
 	},
 	setup(frm) {
@@ -22,6 +30,12 @@ frappe.ui.form.on("Customer Order", {
 			// came from Create > Customer Order in a Style
 			open_add_items(frm, "", frappe.nexo_order_style);
 			delete frappe.nexo_order_style;
+		}
+		if (frappe.nexo_order_from_status && frm.is_new()) {
+			// came from Order Status > Add Customer Order with the header filled in: the styles next
+			delete frappe.nexo_order_from_status;
+			frm.from_order_status = true;
+			open_add_items(frm);
 		}
 		const open = ["Confirmed", "In Production"].includes(frm.doc.status);
 		// A confirmed order's Style Detail is changed only through Revise Order, with a reason.
