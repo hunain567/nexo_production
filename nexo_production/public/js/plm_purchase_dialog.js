@@ -396,7 +396,11 @@ nexo_production.load_material_status = function (frm) {
 	if (frm.is_new() || frm.material_status_loading) return;
 	frm.material_status_loading = true;
 	frappe
-		.call({ method: "nexo_production.material_planning.get_material_status", args: { plm: frm.doc.name } })
+		// unsaved changes count too, so the column follows what is typed
+		.call({
+			method: "nexo_production.material_planning.get_material_status",
+			args: { plm: frm.doc.name, doc: frm.is_dirty() ? frm.doc : null },
+		})
 		.then((r) => {
 			frm.material_status = { doc: frm.doc.name, items: {} };
 			(r.message || []).forEach((x) => (frm.material_status.items[x.item_code] = x));

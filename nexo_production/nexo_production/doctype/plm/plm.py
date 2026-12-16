@@ -364,6 +364,19 @@ class PLM(Document):
 		for row in self.accessories:
 			row.required_qty = flt(row.consumption) * self.planned_qty_for(row.size, row.team)
 
+	@frappe.whitelist()
+	def recalculate(self):
+		"""Everything that follows from what is entered, worked out for the open form without saving it."""
+		self.set_planned_qty()
+		self.set_fabric_required()
+		self.set_accessory_qty()
+		for row in self.packing_items:
+			# while a row is being filled in, no error: it is checked on save
+			per_pack = row.pieces_per_pack or 0
+			row.required_qty = math.ceil(self.planned_qty_for(row.size) / per_pack) if per_pack > 0 else 0
+		self.set_calculations()
+		self.set_costs()
+
 	def set_packing_qty(self):
 		for row in self.packing_items:
 			if (row.pieces_per_pack or 0) <= 0:

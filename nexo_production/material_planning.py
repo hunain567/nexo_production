@@ -78,7 +78,7 @@ def used_by_orders(orders, items):
 	return {(r.customer_order, r.item_code): flt(r.qty) for r in rows}
 
 
-def commitments(items, plm_name, own_order, bought=None):
+def commitments(items, plm_name, own_order, bought=None, own_needs=None):
 	"""What open orders confirmed before this one still need of each item and have not used yet.
 	Returns ({item: this PLM's own share}, {item: [orders holding it]}). Orders that are Draft or Cancelled hold nothing.
 	bought: on_order(); what an order has bought for itself is taken off what it holds of the stock."""
@@ -98,6 +98,9 @@ def commitments(items, plm_name, own_order, bought=None):
 		)
 	plms = frappe.get_all("PLM", filters={"customer_order": ["in", list(info)]}, fields=["name", "customer_order"])
 	needs = needs_of_plms([p.name for p in plms], items)
+	if own_needs is not None:
+		# the open form, not what was last saved
+		needs[plm_name] = own_needs
 	used = used_by_orders(list(info), items)
 
 	order_need, own_need = {}, {}
@@ -248,16 +251,22 @@ def company_of(plm):
 
 
 @frappe.whitelist()
-def get_material_status(plm):
-	doc = frappe.get_doc("PLM", plm)
-	doc.check_permission("read")
+def get_material_status(plm, doc=None):
+	"""doc: the open form with unsaved changes, else the saved PLM is read."""
+	saved = frappe.get_doc("PLM", plm)
+	saved.check_permission("read")
+	doc = frappe.get_doc(frappe.parse_json(doc)) if doc else saved
+	if doc.name != saved.name or doc.customer_order != saved.customer_order:
+		frappe.throw(_("The form does not match PLM {0}.").format(plm))
 	company = company_of(doc)
 	needs = plm_needs(doc)
 	items = list(needs)
 	if not items:
 		return []
 	coming = on_order(items, company)
-	own_left, held = commitments(items, doc.name, doc.customer_order, coming)
+	own_left, held = commitments(
+		items, doc.name, doc.customer_order, coming, {item: n.required for item, n in needs.items()}
+	)
 	stock = stock_of(items, company)
 	ordered_by = order_purchase_orders(doc.customer_order, items)
 

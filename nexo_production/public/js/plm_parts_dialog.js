@@ -338,6 +338,7 @@ nexo_production.PartsDialog = class PartsDialog {
 				frm.refresh_fields();
 				frm.dirty();
 				show_parts_summary(frm);
+				recalc_plm(frm);
 				this.dialog.hide();
 				frappe.show_alert({ message: __("Parts updated. Save the PLM."), indicator: "green" });
 			})
@@ -628,6 +629,7 @@ nexo_production.AccessoriesDialog = class AccessoriesDialog {
 		frm.refresh_field("accessories");
 		frm.dirty();
 		show_accessory_summary(frm);
+		recalc_plm(frm);
 		this.dialog.hide();
 		frappe.show_alert({ message: __("Accessories updated. Save the PLM."), indicator: "green" });
 	}
@@ -825,6 +827,7 @@ nexo_production.PackingDialog = class PackingDialog {
 		frm.refresh_field("packing_items");
 		frm.dirty();
 		show_packing_summary(frm);
+		recalc_plm(frm);
 		this.dialog.hide();
 		frappe.show_alert({ message: __("Packing items updated. Save the PLM."), indicator: "green" });
 	}
@@ -1269,16 +1272,50 @@ frappe.ui.form.on("PLM", {
 	},
 });
 
+// Figures that follow from what is typed (planned qty, fabric and accessories required, packing, costs) are worked
+// out on the server for the open form, without saving, a moment after the typing stops.
+function recalc_plm(frm) {
+	clearTimeout(frm.recalc_timer);
+	frm.recalc_timer = setTimeout(() => {
+		if (frm.recalc_running) return recalc_plm(frm);
+		frm.recalc_running = true;
+		Promise.resolve(frm.call({ method: "recalculate", doc: frm.doc }))
+			.then(() => {
+				frm.refresh_fields();
+				frm.dirty();
+				show_parts_summary(frm);
+				show_fabric_summary(frm);
+				show_accessory_summary(frm);
+				show_packing_summary(frm);
+				show_costing_summary(frm);
+				nexo_production.load_material_status(frm);
+			})
+			.finally(() => (frm.recalc_running = false));
+	}, 400);
+}
+
+frappe.ui.form.on("PLM", {
+	extra_percent: (frm) => recalc_plm(frm),
+});
+
+frappe.ui.form.on("PLM Quantity", {
+	order_qty: (frm) => recalc_plm(frm),
+	quantities_remove: (frm) => recalc_plm(frm),
+});
+
 frappe.ui.form.on("PLM Packing Item", {
-	item: (frm) => show_packing_summary(frm),
-	pieces_per_pack: (frm) => show_packing_summary(frm),
-	packing_items_remove: (frm) => show_packing_summary(frm),
+	item: (frm) => (show_packing_summary(frm), recalc_plm(frm)),
+	pieces_per_pack: (frm) => (show_packing_summary(frm), recalc_plm(frm)),
+	size: (frm) => recalc_plm(frm),
+	packing_items_remove: (frm) => (show_packing_summary(frm), recalc_plm(frm)),
 });
 
 frappe.ui.form.on("PLM Accessory", {
-	item: (frm) => show_accessory_summary(frm),
-	consumption: (frm) => show_accessory_summary(frm),
-	accessories_remove: (frm) => show_accessory_summary(frm),
+	item: (frm) => (show_accessory_summary(frm), recalc_plm(frm)),
+	consumption: (frm) => (show_accessory_summary(frm), recalc_plm(frm)),
+	size: (frm) => recalc_plm(frm),
+	team: (frm) => recalc_plm(frm),
+	accessories_remove: (frm) => (show_accessory_summary(frm), recalc_plm(frm)),
 });
 
 frappe.ui.form.on("PLM Part", {
@@ -1286,10 +1323,24 @@ frappe.ui.form.on("PLM Part", {
 	fabric: (frm) => show_parts_summary(frm),
 	marker: (frm) => show_parts_summary(frm),
 	parts_remove: (frm) => show_parts_summary(frm),
+	// yields change the fabric to buy
+	cutting_yield: (frm) => recalc_plm(frm),
+	printing_yield: (frm) => recalc_plm(frm),
+	designing_yield: (frm) => recalc_plm(frm),
+	heat_transfer_yield: (frm) => recalc_plm(frm),
+	handwork_yield: (frm) => recalc_plm(frm),
+	printing: (frm) => recalc_plm(frm),
+	designing: (frm) => recalc_plm(frm),
+	heat_transfer: (frm) => recalc_plm(frm),
+	handwork: (frm) => recalc_plm(frm),
 });
 
 frappe.ui.form.on("PLM Marker", {
-	consumption: (frm) => show_parts_summary(frm),
+	consumption: (frm) => (show_parts_summary(frm), recalc_plm(frm)),
+});
+
+frappe.ui.form.on("PLM Marker Color", {
+	fabric_color: (frm) => recalc_plm(frm),
 });
 
 

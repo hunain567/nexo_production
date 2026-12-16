@@ -155,7 +155,7 @@
    "fieldname": "extra_percent",
    "fieldtype": "Percent",
    "label": "Extra %",
-   "default": "5",
+   "default": "0",
    "description": "Loaded from the Customer Order. Planned Qty = Order Qty + Extra %."
   },
   {
