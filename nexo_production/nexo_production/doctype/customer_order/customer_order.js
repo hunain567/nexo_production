@@ -384,6 +384,10 @@ class AddItemsDialog {
 		this.show_all = false;
 		// one line per color, colorway and team; qty by size, and the order's own rows by size
 		this.lines = [];
+		// teams of the style: every color gets a line for each team
+		this.teams = [];
+		// a "Create a new ..." window is open for this field
+		this.making = {};
 		this.make();
 	}
 
@@ -428,6 +432,12 @@ class AddItemsDialog {
 					get_query: () => ({ filters: { name: ["not in", this.lines.map((l) => l.color)] } }),
 				},
 				{ fieldname: "color_list", fieldtype: "HTML" },
+				{
+					fieldname: "team", fieldtype: "Link", label: __("Team"), options: "Team",
+					description: __("Optional. Every color gets a line for each team."),
+					get_query: () => ({ filters: { disabled: 0, name: ["not in", this.teams] } }),
+				},
+				{ fieldname: "team_list", fieldtype: "HTML" },
 				{ fieldtype: "Section Break", label: __("Size") },
 				{
 					fieldname: "size_type", fieldtype: "Link", label: __("Size Type"), options: "Size Type", only_select: 1,
@@ -470,12 +480,15 @@ class AddItemsDialog {
 			.add-items-dialog .ai-grid input { width: 64px; height: 32px; border: 0; padding: 0 6px; text-align: right; background: transparent; color: var(--text-color); }
 			.add-items-dialog .ai-grid input:focus { outline: 2px solid var(--primary); outline-offset: -2px; }
 			.add-items-dialog .ai-grid .ai-total { font-weight: 600; }
+			.add-items-dialog .ai-grid .ai-left { text-align: left; }
+			.add-items-dialog .ai-grid input.ai-colorway { width: 90px; text-align: left; }
 		</style>`).appendTo(this.dialog.$body);
 		this.bind();
 		// a click outside doesn't close the window and lose the entry; the close button does
 		this.dialog.get_close_btn().show();
 		this.dialog.show();
-		this.pick_colors_one_after_another();
+		this.pick_one_after_another("color", "Color", (color) => this.add_color(color), (name) => this.new_color(name));
+		this.pick_one_after_another("team", "Team", (team) => this.add_team(team), (name) => this.new_team(name));
 		// Create a new Style in the list of styles opens the short window, not the full form
 		this.dialog.get_field("style").new_doc = () => this.new_style(this.dialog.get_field("style").get_input_value());
 		this.draw_style();
@@ -648,6 +661,7 @@ class AddItemsDialog {
 			line.qty[r.size] = cint(r.qty);
 			if (r.size) this.sizes.add(r.size);
 		});
+		this.teams = [...new Set(this.lines.map((l) => l.team).filter(Boolean))];
 	}
 
 	// Only the sizes of the type are shown. A ticked size of another type stays while it has a quantity.
@@ -710,29 +724,33 @@ class AddItemsDialog {
 	// the picked color moves from the field into the lines
 	// A color picked from the list is added at once and the list opens again for the next one.
 	// The field itself stays empty: the chosen colors are the chips under it.
-	pick_colors_one_after_another() {
-		const field = this.dialog.get_field("color");
+	// A color or team picked from the list is added at once and the list opens again for the next one.
+	// The field itself stays empty: the chosen ones are the chips under it.
+	pick_one_after_another(fieldname, doctype, add, new_doc) {
+		const field = this.dialog.get_field(fieldname);
 		field.parse_validate_and_set_in_model = (value) => {
-			const color = cstr(value).trim();
+			const text = cstr(value).trim();
 			field.$input.val("");
-			if (!color) return Promise.resolve();
-			// a name typed and left without picking it from the list counts only if that color exists
-			return frappe.db.get_value("Color", color, "name").then((r) => {
+			if (!text) return Promise.resolve();
+			// a name typed and left without picking it from the list counts only if it exists
+			return frappe.db.get_value(doctype, text, "name").then((r) => {
 				const name = (r.message || {}).name;
 				if (!name) {
-					// no warning when the name was typed to make it with "Create a new Color"
+					// no warning when the name was typed to make it with "Create a new ..."
 					setTimeout(() => {
-						if (!this.making_color) frappe.show_alert({ message: __("Color {0} not found", [frappe.utils.escape_html(color)]), indicator: "orange" });
+						if (!this.making[fieldname]) {
+							frappe.show_alert({ message: __("{0} {1} not found", [__(doctype), frappe.utils.escape_html(text)]), indicator: "orange" });
+						}
 					}, 400);
 					return;
 				}
-				if (!this.lines.some((l) => l.color === name)) this.add_line(name);
+				add(name);
 				this.draw();
 			});
 		};
-		// "Create a new Color" in the list opens a short window with the typed name in it
-		field.new_doc = () => this.new_color(field.get_input_value());
-		// a color taken out again is offered again
+		// "Create a new ..." in the list opens a short window with the typed name in it
+		field.new_doc = () => new_doc(field.get_input_value());
+		// one taken out again is offered again
 		field.$input.on("focus", () => (field.$input.cache = {}));
 		// the list puts the picked name in the box after it is picked: empty it and show the list again
 		field.$input.on("awesomplete-selectcomplete", () => {
@@ -742,14 +760,77 @@ class AddItemsDialog {
 		});
 	}
 
+	add_color(color) {
+		// a color already in the order keeps its colorway
+		const colorway = (this.lines.find((l) => l.color === color) || {}).colorway || "";
+		(this.teams.length ? this.teams : [""]).forEach((team) => {
+			if (!this.lines.some((l) => l.color === color && l.team === team)) this.add_line(color, team, colorway);
+		});
+	}
+
+	add_team(team) {
+		if (this.teams.includes(team)) return;
+		if (!this.teams.length) {
+			// the colors entered so far become the colors of this team, with their quantities
+			this.lines.forEach((l) => !l.team && (l.team = team));
+		} else {
+			const colors = [];
+			this.lines.forEach((l) => !colors.some((c) => c.color === l.color) && colors.push(l));
+			colors.forEach((c) => {
+				if (!this.lines.some((l) => l.color === c.color && l.team === team)) this.add_line(c.color, team, c.colorway);
+			});
+		}
+		this.teams.push(team);
+	}
+
+	remove_team(team) {
+		this.teams = this.teams.filter((t) => t !== team);
+		if (this.teams.length) {
+			this.lines = this.lines.filter((l) => l.team !== team);
+		} else {
+			// the last team out: the colors stay, without a team
+			this.lines.forEach((l) => l.team === team && (l.team = ""));
+		}
+	}
+
+	// One team after another: the window stays open until it is closed with ×.
+	new_team(name) {
+		name = cstr(name).trim();
+		const added = [];
+		this.making.team = true;
+		const dialog = new frappe.ui.Dialog({
+			title: __("New Team"),
+			on_hide: () => (this.making.team = false),
+			fields: [
+				{ fieldname: "team_name", fieldtype: "Data", label: __("Team Name"), reqd: 1, default: name },
+				{ fieldname: "added", fieldtype: "HTML" },
+			],
+			primary_action_label: __("Save"),
+			primary_action: (values) =>
+				frappe
+					.call({ method: "frappe.client.insert", args: { doc: { doctype: "Team", team_name: values.team_name.trim() } }, freeze: true })
+					.then((r) => {
+						this.add_team(r.message.name);
+						this.draw();
+						const field = this.dialog.get_field("team");
+						field.$input.val("");
+						field.$input.cache = {};
+						added.push(r.message.name);
+						ready_for_next(dialog, "team_name", added);
+					}),
+		});
+		dialog.show();
+		dialog.get_field("team_name").$input.focus();
+	}
+
 	// One color after another: the window stays open until it is closed with ×.
 	new_color(name) {
 		name = cstr(name).trim();
 		const added = [];
-		this.making_color = true;
+		this.making.color = true;
 		const dialog = new frappe.ui.Dialog({
 			title: __("New Color"),
-			on_hide: () => (this.making_color = false),
+			on_hide: () => (this.making.color = false),
 			fields: [
 				{ fieldname: "color_name", fieldtype: "Data", label: __("Color Name"), reqd: 1, default: name },
 				{ fieldname: "added", fieldtype: "HTML" },
@@ -764,7 +845,7 @@ class AddItemsDialog {
 					})
 					.then((r) => {
 						const color = r.message.name;
-						if (!this.lines.some((l) => l.color === color)) this.add_line(color);
+						this.add_color(color);
 						this.draw();
 						const field = this.dialog.get_field("color");
 						field.$input.val("");
@@ -777,7 +858,6 @@ class AddItemsDialog {
 		dialog.get_field("color_name").$input.focus();
 	}
 
-	// colorway and team come only from rows already in the order
 	add_line(color, team, colorway) {
 		const line = { color, team: team || "", colorway: colorway || "", qty: {}, rows: {} };
 		this.lines.push(line);
@@ -786,11 +866,12 @@ class AddItemsDialog {
 
 	draw() {
 		const esc = frappe.utils.escape_html;
-		this.wrapper("color_list").html(
-			[...new Set(this.lines.map((l) => l.color))]
-				.map((v) => `<span class="ai-chip">${esc(v)}<button type="button" data-value="${encodeURIComponent(v)}" title="${__("Remove")}">&times;</button></span>`)
-				.join("")
-		);
+		const chips = (values, kind) =>
+			values
+				.map((v) => `<span class="ai-chip">${esc(v)}<button type="button" data-kind="${kind}" data-value="${encodeURIComponent(v)}" title="${__("Remove")}">&times;</button></span>`)
+				.join("");
+		this.wrapper("color_list").html(chips([...new Set(this.lines.map((l) => l.color))], "color"));
+		this.wrapper("team_list").html(chips(this.teams, "team"));
 		const shown = this.shown_sizes();
 		const link = (action, label) => `<button type="button" class="btn btn-default btn-xs" data-sizes="${action}">${label}</button>`;
 		this.wrapper("size_list").html(
@@ -814,19 +895,31 @@ class AddItemsDialog {
 			return;
 		}
 		const label = (l, s) => esc([l.color, l.colorway, l.team, s].filter(Boolean).join(" "));
+		const teams = lines.some((l) => l.team);
+		const colors = new Set(lines.map((l) => l.color)).size;
+		const links = [
+			colors > 1 && !lines.some((l) => l.colorway)
+				? `<button type="button" class="btn btn-default btn-xs ai-letters">${__("Colorway A, B, C")}</button>`
+				: "",
+			lines.length > 1 ? `<button type="button" class="btn btn-default btn-xs ai-copy">${__("Copy first row to all rows")}</button>` : "",
+		].join("");
 		$grid.html(`
-			${lines.length > 1 ? `<div class="ai-links"><button type="button" class="btn btn-default btn-xs ai-copy">${__("Copy first row to all rows")}</button></div>` : ""}
+			${links ? `<div class="ai-links">${links}</div>` : ""}
 			<div class="ai-scroll"><table class="ai-grid">
-				<thead><tr><th class="ai-name">${__("Color")}</th>
+				<thead><tr><th class="ai-name">${__("Color")}</th><th class="ai-left">${__("Colorway")}</th>
+					${teams ? `<th class="ai-left">${__("Team")}</th>` : ""}
 					${this.grid_sizes.map((s) => `<th>${esc(s)}</th>`).join("")}<th>${__("Total")}</th><th></th></tr></thead>
 				<tbody>${lines
-					.map((l, y) => `<tr><td class="ai-name">${esc(l.color)}${l.colorway || l.team ? `<div class="text-muted small">${esc([l.colorway, l.team].filter(Boolean).join(" / "))}</div>` : ""}</td>
+					.map((l, y) => `<tr><td class="ai-name">${esc(l.color)}</td>
+						<td class="ai-cell"><input class="ai-colorway" type="text" autocomplete="off" data-y="${y}" value="${esc(l.colorway || "")}"
+							placeholder="${__("Optional")}" aria-label="${__("Colorway of {0}", [esc(l.color)])}"></td>
+						${teams ? `<td class="ai-left">${esc(l.team || "")}</td>` : ""}
 						${this.grid_sizes
 							.map((s, x) => `<td class="ai-cell"><input class="ai-qty" type="text" inputmode="numeric" autocomplete="off" data-y="${y}" data-x="${x}" value="${this.qty(y, x) || ""}" aria-label="${label(l, s)}"></td>`)
 							.join("")}<td class="ai-total" data-row-total="${y}"></td>
 						<td class="ai-act"><button type="button" class="ai-remove-line" data-y="${y}" title="${__("Remove")}">&times;</button></td></tr>`)
 					.join("")}</tbody>
-				<tfoot><tr><td class="ai-name ai-total">${__("Total")}</td>
+				<tfoot><tr><td class="ai-name ai-total">${__("Total")}</td><td></td>${teams ? "<td></td>" : ""}
 					${this.grid_sizes.map((s, x) => `<td class="ai-total" data-col-total="${x}"></td>`).join("")}<td class="ai-total" data-grand-total></td><td></td></tr></tfoot>
 			</table></div>
 			<div class="text-muted small" style="margin-top:8px">${__("Quantities can be pasted from Excel. A color or size taken out here is removed from this style in the order.")}</div>`);
@@ -877,7 +970,8 @@ class AddItemsDialog {
 		const cell = (el) => [cint($(el).attr("data-y")), cint($(el).attr("data-x"))];
 		$body.on("click", ".ai-chip button", (e) => {
 			const value = decodeURIComponent($(e.currentTarget).attr("data-value"));
-			this.lines = this.lines.filter((l) => l.color !== value);
+			if ($(e.currentTarget).attr("data-kind") === "team") this.remove_team(value);
+			else this.lines = this.lines.filter((l) => l.color !== value);
 			this.draw();
 		});
 		$body.on("click", ".ai-remove-line", (e) => {
@@ -899,6 +993,15 @@ class AddItemsDialog {
 			$(e.currentTarget).attr("data-style-action") === "new" ? this.new_style() : this.add_photo()
 		);
 		$body.on("click", ".ai-add-size", () => this.add_size());
+		// each line keeps its own colorway: one color can come in two colorways (Branded, Unbranded)
+		$body.on("input", ".ai-colorway", (e) => {
+			this.lines[cint($(e.currentTarget).attr("data-y"))].colorway = e.currentTarget.value.trim();
+		});
+		$body.on("click", ".ai-letters", () => {
+			const colors = [...new Set(this.lines.map((l) => l.color))];
+			this.lines.forEach((l) => (l.colorway = String.fromCharCode(65 + colors.indexOf(l.color))));
+			this.draw_grid();
+		});
 		$body.on("click", ".ai-copy", () => {
 			for (let y = 1; y < this.lines.length; y++) {
 				this.grid_sizes.forEach((s, x) => this.set_qty(y, x, this.qty(0, x)));
@@ -990,11 +1093,13 @@ class AddItemsDialog {
 		done();
 	}
 
-	// Size Type, sizes and colors stay selected for the next style.
+	// Size Type, sizes, colors and teams stay selected for the next style.
 	next_style() {
-		const colors = new Set(this.lines.map((l) => l.color));
+		// colors with their colorways, and teams, stay for the next style; quantities start empty
+		const colors = [];
+		this.lines.forEach((l) => !colors.some((c) => c.color === l.color) && colors.push({ color: l.color, colorway: l.colorway }));
 		this.lines = [];
-		colors.forEach((color) => this.add_line(color));
+		colors.forEach((c) => (this.teams.length ? this.teams : [""]).forEach((team) => this.add_line(c.color, team, c.colorway)));
 		this.last_style = "";
 		this.dialog.set_value("style", "").then(() => this.draw());
 		this.dialog.get_field("style").$input.trigger("focus");
