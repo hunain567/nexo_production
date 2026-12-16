@@ -440,6 +440,11 @@ class AddItemsDialog {
 					get_query: () => ({ filters: { disabled: 0, name: ["not in", this.teams] } }),
 				},
 				{ fieldname: "team_list", fieldtype: "HTML" },
+				{
+					fieldname: "colorway", fieldtype: "Data", label: __("Colorway"),
+					description: __("Optional. Entered once, it goes on every line of this style."),
+					onchange: () => this.colorway_changed(),
+				},
 				{ fieldtype: "Section Break", label: __("Size") },
 				{
 					fieldname: "size_type", fieldtype: "Link", label: __("Size Type"), options: "Size Type", only_select: 1,
@@ -483,7 +488,6 @@ class AddItemsDialog {
 			.add-items-dialog .ai-grid input:focus { outline: 2px solid var(--primary); outline-offset: -2px; }
 			.add-items-dialog .ai-grid .ai-total { font-weight: 600; }
 			.add-items-dialog .ai-grid .ai-left { text-align: left; }
-			.add-items-dialog .ai-grid input.ai-colorway { width: 90px; text-align: left; }
 		</style>`).appendTo(this.dialog.$body);
 		this.bind();
 		// a click outside doesn't close the window and lose the entry; the close button does
@@ -636,6 +640,7 @@ class AddItemsDialog {
 				if (style !== this.style) return;
 				this.team_colorway = r.message || {};
 				let changed = false;
+				if ((this.dialog.get_value("colorway") || "").trim()) return;
 				this.lines.forEach((l) => {
 					if (l.team && !l.colorway && this.team_colorway[l.team]) {
 						l.colorway = this.team_colorway[l.team];
@@ -691,6 +696,8 @@ class AddItemsDialog {
 			if (r.size) this.sizes.add(r.size);
 		});
 		this.teams = [...new Set(this.lines.map((l) => l.team).filter(Boolean))];
+		const colorways = [...new Set(this.lines.map((l) => l.colorway))];
+		this.dialog.fields_dict.colorway.set_input(colorways.length === 1 ? colorways[0] : "");
 	}
 
 	// Only the sizes of the type are shown. A ticked size of another type stays while it has a quantity.
@@ -791,6 +798,8 @@ class AddItemsDialog {
 
 	// A team brings its own colorway; without teams, a color already in the order keeps its colorway.
 	colorway_for(color, team) {
+		const typed = (this.dialog.get_value("colorway") || "").trim();
+		if (typed) return typed;
 		if (team) return this.team_colorway[team] || "";
 		return (this.lines.find((l) => l.color === color && !l.team) || {}).colorway || "";
 	}
@@ -808,7 +817,7 @@ class AddItemsDialog {
 			this.lines.forEach((l) => {
 				if (l.team) return;
 				l.team = team;
-				l.colorway = l.colorway || this.team_colorway[team] || "";
+				l.colorway = l.colorway || this.colorway_for(l.color, team);
 			});
 		} else {
 			const colors = [];
@@ -895,6 +904,14 @@ class AddItemsDialog {
 		dialog.get_field("color_name").$input.focus();
 	}
 
+	// The Colorway box: what is typed there is the colorway of every line.
+	colorway_changed() {
+		const typed = (this.dialog.get_value("colorway") || "").trim();
+		if (typed) this.lines.forEach((l) => (l.colorway = typed));
+		else this.lines.forEach((l) => (l.colorway = l.team ? this.team_colorway[l.team] || "" : ""));
+		this.draw_grid();
+	}
+
 	add_line(color, team, colorway) {
 		const line = { color, team: team || "", colorway: colorway || this.team_colorway[team] || "", qty: {}, rows: {} };
 		this.lines.push(line);
@@ -933,24 +950,22 @@ class AddItemsDialog {
 		}
 		const label = (l, s) => esc([l.color, l.colorway, l.team, s].filter(Boolean).join(" "));
 		const teams = lines.some((l) => l.team);
-		const links = lines.length > 1 ? `<button type="button" class="btn btn-default btn-xs ai-copy">${__("Copy first row to all rows")}</button>` : "";
+		const colorways = lines.some((l) => l.colorway);
 		$grid.html(`
-			${links ? `<div class="ai-links">${links}</div>` : ""}
 			<div class="ai-scroll"><table class="ai-grid">
-				<thead><tr><th class="ai-name">${__("Color")}</th><th class="ai-left">${__("Colorway")}</th>
+				<thead><tr><th class="ai-name">${__("Color")}</th>${colorways ? `<th class="ai-left">${__("Colorway")}</th>` : ""}
 					${teams ? `<th class="ai-left">${__("Team")}</th>` : ""}
 					${this.grid_sizes.map((s) => `<th>${esc(s)}</th>`).join("")}<th>${__("Total")}</th><th></th></tr></thead>
 				<tbody>${lines
 					.map((l, y) => `<tr><td class="ai-name">${esc(l.color)}</td>
-						<td class="ai-cell"><input class="ai-colorway" type="text" autocomplete="off" data-y="${y}" value="${esc(l.colorway || "")}"
-							placeholder="${__("Optional")}" aria-label="${__("Colorway of {0}", [esc(l.color)])}"></td>
+						${colorways ? `<td class="ai-left">${esc(l.colorway || "")}</td>` : ""}
 						${teams ? `<td class="ai-left">${esc(l.team || "")}</td>` : ""}
 						${this.grid_sizes
 							.map((s, x) => `<td class="ai-cell"><input class="ai-qty" type="text" inputmode="numeric" autocomplete="off" data-y="${y}" data-x="${x}" value="${this.qty(y, x) || ""}" aria-label="${label(l, s)}"></td>`)
 							.join("")}<td class="ai-total" data-row-total="${y}"></td>
 						<td class="ai-act"><button type="button" class="ai-remove-line" data-y="${y}" title="${__("Remove")}">&times;</button></td></tr>`)
 					.join("")}</tbody>
-				<tfoot><tr><td class="ai-name ai-total">${__("Total")}</td><td></td>${teams ? "<td></td>" : ""}
+				<tfoot><tr><td class="ai-name ai-total">${__("Total")}</td>${colorways ? "<td></td>" : ""}${teams ? "<td></td>" : ""}
 					${this.grid_sizes.map((s, x) => `<td class="ai-total" data-col-total="${x}"></td>`).join("")}<td class="ai-total" data-grand-total></td><td></td></tr></tfoot>
 			</table></div>
 			<div class="text-muted small" style="margin-top:8px">${__("Quantities can be pasted from Excel. A color or size taken out here is removed from this style in the order.")}</div>`);
@@ -1024,16 +1039,6 @@ class AddItemsDialog {
 			$(e.currentTarget).attr("data-style-action") === "new" ? this.new_style() : this.add_photo()
 		);
 		$body.on("click", ".ai-add-size", () => this.add_size());
-		// each line keeps its own colorway: one color can come in two colorways (Branded, Unbranded)
-		$body.on("input", ".ai-colorway", (e) => {
-			this.lines[cint($(e.currentTarget).attr("data-y"))].colorway = e.currentTarget.value.trim();
-		});
-		$body.on("click", ".ai-copy", () => {
-			for (let y = 1; y < this.lines.length; y++) {
-				this.grid_sizes.forEach((s, x) => this.set_qty(y, x, this.qty(0, x)));
-			}
-			this.show_totals();
-		});
 		$body.on("input", ".ai-qty", (e) => {
 			const [y, x] = cell(e.currentTarget);
 			const digits = e.currentTarget.value.replace(/\D/g, "");
