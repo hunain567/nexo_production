@@ -189,7 +189,7 @@ def planning_steps(o, rows, look, started):
 	if rows and len(plms) < len(rows):
 		plm_action, plm_note = _("Create PLM"), f"{len(plms)} / {len(rows)}"
 	else:
-		plm_action = _("Create SKUs in PLM")
+		plm_action = _("Create > SKUs in PLM")
 		plm_note = f"{len(with_skus)} / {len(rows)}" if len(with_skus) < len(rows) else None
 	return [
 		step(_("Confirmed"), o.status != "Draft", _("Confirm Order")),

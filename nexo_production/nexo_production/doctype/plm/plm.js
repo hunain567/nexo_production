@@ -28,26 +28,32 @@ frappe.ui.form.on("PLM", {
 		}
 		render_sku_summary(frm);
 		render_bom_list(frm);
+		// Style menu: Get Style Data first, then the Save as options
+		if (frm.doc.docstatus === 0 && frm.doc.style) {
+			frm.add_custom_button(__("Get Style Data"), () => get_style_data(frm), __("Style"));
+		}
 		if (!frm.is_new()) {
-			frm.add_custom_button(__("Create SKUs"), () =>
-				run_plm_job(frm, "create_skus")
-			);
+			// everything this PLM makes, in the order it is made
+			const create = __("Create");
+			frm.add_custom_button(__("SKUs"), () => run_plm_job(frm, "create_skus"), create);
 			if ((frm.doc.skus || []).length) {
-				frm.add_custom_button(__("Create BOMs"), () =>
-					run_plm_job(frm, "create_boms")
-				);
+				frm.add_custom_button(__("BOMs"), () => run_plm_job(frm, "create_boms"), create);
 			}
-			frm.add_custom_button(__("Cutting Plan"), () =>
-				void new nexo_production.CuttingPlanDialog({ customer_order: frm.doc.customer_order, plm: frm.doc.name })
+			frm.add_custom_button(
+				__("Cutting Plan"),
+				() => void new nexo_production.CuttingPlanDialog({ customer_order: frm.doc.customer_order, plm: frm.doc.name }),
+				create
 			);
 			if ((frm.doc.parts || []).length || (frm.doc.accessories || []).length) {
-				frm.add_custom_button(__("Purchase Order"), () => new nexo_production.PurchaseDialog(frm), __("Create"));
+				frm.add_custom_button(__("Purchase Order"), () => new nexo_production.PurchaseDialog(frm), create);
 			}
 			save_as_buttons(frm);
 			check_order_revision(frm);
-			frm.add_custom_button(__("Customer Order"), () =>
-				frappe.set_route("Form", "Customer Order", frm.doc.customer_order)
-			);
+			if (frm.doc.customer_order) {
+				frm.page.add_menu_item(__("Open Customer Order"), () =>
+					frappe.set_route("Form", "Customer Order", frm.doc.customer_order)
+				);
+			}
 		}
 	},
 });
@@ -55,10 +61,10 @@ frappe.ui.form.on("PLM", {
 // What was entered here, kept for the next order.
 function save_as_buttons(frm) {
 	if (!(frm.doc.parts || []).length) return;
-	const group = __("Save As");
-	if (frappe.model.can_write("Style")) frm.add_custom_button(__("Style Data"), () => save_to_style(frm), group);
+	const group = __("Style");
+	if (frappe.model.can_write("Style")) frm.add_custom_button(__("Save as Style Data"), () => save_to_style(frm), group);
 	if (((frm.doc.accessories || []).length || (frm.doc.packing_items || []).length) && frappe.model.can_create("Customer Accessories")) {
-		frm.add_custom_button(__("Customer Accessories"), () => save_customer_accessories(frm), group);
+		frm.add_custom_button(__("Save as Customer Accessories"), () => save_customer_accessories(frm), group);
 	}
 }
 
@@ -169,7 +175,7 @@ function render_sku_summary(frm) {
 	const wrapper = frm.get_field("sku_summary").$wrapper;
 	const rows = frm.doc.skus || [];
 	if (!rows.length) {
-		wrapper.html(`<div class="text-muted small">${__("Click Create SKUs when the PLM is complete.")}</div>`);
+		wrapper.html(`<div class="text-muted small">${__("Click Create > SKUs when the PLM is complete.")}</div>`);
 		return;
 	}
 	const count = {};
@@ -192,7 +198,7 @@ function render_bom_list(frm) {
 	const wrapper = frm.get_field("bom_list").$wrapper;
 	const rows = frm.doc.skus || [];
 	if (!rows.length) {
-		wrapper.html(`<div class="text-muted small">${__("Click Create SKUs, then Create BOMs.")}</div>`);
+		wrapper.html(`<div class="text-muted small">${__("Click Create > SKUs, then Create > BOMs.")}</div>`);
 		return;
 	}
 	const esc = frappe.utils.escape_html;
@@ -249,13 +255,6 @@ function check_order_revision(frm) {
 
 
 // Get Style Data: copy route, parts, markers, marker colors, accessories and packing from the Style.
-frappe.ui.form.on("PLM", {
-	refresh(frm) {
-		if (frm.doc.docstatus === 0 && frm.doc.style) {
-			frm.add_custom_button(__("Get Style Data"), () => get_style_data(frm));
-		}
-	},
-});
 
 function get_style_data(frm) {
 	frappe

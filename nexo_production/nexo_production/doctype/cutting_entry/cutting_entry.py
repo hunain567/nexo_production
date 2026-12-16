@@ -51,7 +51,7 @@ class CuttingEntry(Document):
 		for row in self.items:
 			skus = operation_skus(plm, self.operation, row.color, row.team, row.size)
 			if not skus:
-				frappe.throw(_("No {0} SKUs for {1} {2}. Click Create SKUs on {3}.").format(self.operation, row.color, row.size, self.plm))
+				frappe.throw(_("No {0} SKUs for {1} {2}. Click Create > SKUs on {3}.").format(self.operation, row.color, row.size, self.plm))
 			for item in skus:
 				allocations = allocate(item, self.customer_order, cint(row.cut_qty))
 				if not allocations:

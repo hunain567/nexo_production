@@ -546,7 +546,7 @@ class PLM(Document):
 		"""One BOM per SKU, made for the SKU's planned qty. Each BOM takes the SKU of the step before it:
 		fabric -> processed fabric -> cut panels -> stitched garment (+ accessories) -> ... -> packed (+ packing)."""
 		if not self.skus:
-			frappe.throw(_("Click Create SKUs first."))
+			frappe.throw(_("Click Create > SKUs first."))
 		# Forget BOMs that were cancelled or switched off, so they are made again.
 		for row in self.skus:
 			if row.bom and not frappe.db.exists("BOM", {"name": row.bom, "docstatus": 1, "is_active": 1}):
@@ -742,7 +742,7 @@ class PLM(Document):
 		last = next((op.operation for op, st in reversed(list(zip(self.operations, stages))) if st == "garment"), None)
 		rows = [r for r in self.skus if r.operation == last] if last else []
 		if not rows:
-			frappe.throw(_("Click Create SKUs first."))
+			frappe.throw(_("Click Create > SKUs first."))
 		return rows
 
 	def check_ready_for_skus(self):

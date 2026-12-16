@@ -335,7 +335,7 @@ class CustomerOrder(Document):
 		plms = {row.style: frappe.get_doc("PLM", row.plm) for row in self.styles}
 		no_skus = [plm.name for plm in plms.values() if not plm.skus]
 		if no_skus:
-			frappe.throw(_("Click Create SKUs and Create BOMs on {0} first.").format(", ".join(no_skus)))
+			frappe.throw(_("Click Create > SKUs and Create > BOMs on {0} first.").format(", ".join(no_skus)))
 		return plms
 
 
