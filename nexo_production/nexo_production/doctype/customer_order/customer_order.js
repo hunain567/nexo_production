@@ -388,6 +388,8 @@ class AddItemsDialog {
 		this.teams = [];
 		// a "Create a new ..." window is open for this field
 		this.making = {};
+		// {team: colorway} of the chosen style, so a team brings its colorway
+		this.team_colorway = {};
 		this.make();
 	}
 
@@ -621,9 +623,36 @@ class AddItemsDialog {
 		if (po && po !== (this.frm.doc.customer_po_number || "")) this.frm.set_value("customer_po_number", po);
 	}
 
+	// The Standard Colorway of the style: each team's colorway fills in by itself.
+	load_team_colorways(style) {
+		this.team_colorway = {};
+		if (!style) return;
+		frappe
+			.call({
+				method: "nexo_production.nexo_production.doctype.customer_order.customer_order.team_colorways",
+				args: { style },
+			})
+			.then((r) => {
+				if (style !== this.style) return;
+				this.team_colorway = r.message || {};
+				let changed = false;
+				this.lines.forEach((l) => {
+					if (l.team && !l.colorway && this.team_colorway[l.team]) {
+						l.colorway = this.team_colorway[l.team];
+						changed = true;
+					}
+				});
+				if (changed) this.draw_grid();
+			});
+	}
+
 	style_changed() {
 		const style = this.style;
 		this.draw_style();
+		if (style !== this.colorways_of) {
+			this.colorways_of = style;
+			this.load_team_colorways(style);
+		}
 		if (style === this.last_style) return;
 		if (this.edit_style) {
 			// another style for the same lines
@@ -760,11 +789,15 @@ class AddItemsDialog {
 		});
 	}
 
+	// A team brings its own colorway; without teams, a color already in the order keeps its colorway.
+	colorway_for(color, team) {
+		if (team) return this.team_colorway[team] || "";
+		return (this.lines.find((l) => l.color === color && !l.team) || {}).colorway || "";
+	}
+
 	add_color(color) {
-		// a color already in the order keeps its colorway
-		const colorway = (this.lines.find((l) => l.color === color) || {}).colorway || "";
 		(this.teams.length ? this.teams : [""]).forEach((team) => {
-			if (!this.lines.some((l) => l.color === color && l.team === team)) this.add_line(color, team, colorway);
+			if (!this.lines.some((l) => l.color === color && l.team === team)) this.add_line(color, team, this.colorway_for(color, team));
 		});
 	}
 
@@ -772,12 +805,16 @@ class AddItemsDialog {
 		if (this.teams.includes(team)) return;
 		if (!this.teams.length) {
 			// the colors entered so far become the colors of this team, with their quantities
-			this.lines.forEach((l) => !l.team && (l.team = team));
+			this.lines.forEach((l) => {
+				if (l.team) return;
+				l.team = team;
+				l.colorway = l.colorway || this.team_colorway[team] || "";
+			});
 		} else {
 			const colors = [];
 			this.lines.forEach((l) => !colors.some((c) => c.color === l.color) && colors.push(l));
 			colors.forEach((c) => {
-				if (!this.lines.some((l) => l.color === c.color && l.team === team)) this.add_line(c.color, team, c.colorway);
+				if (!this.lines.some((l) => l.color === c.color && l.team === team)) this.add_line(c.color, team, this.colorway_for(c.color, team));
 			});
 		}
 		this.teams.push(team);
@@ -859,7 +896,7 @@ class AddItemsDialog {
 	}
 
 	add_line(color, team, colorway) {
-		const line = { color, team: team || "", colorway: colorway || "", qty: {}, rows: {} };
+		const line = { color, team: team || "", colorway: colorway || this.team_colorway[team] || "", qty: {}, rows: {} };
 		this.lines.push(line);
 		return line;
 	}
@@ -896,13 +933,7 @@ class AddItemsDialog {
 		}
 		const label = (l, s) => esc([l.color, l.colorway, l.team, s].filter(Boolean).join(" "));
 		const teams = lines.some((l) => l.team);
-		const colors = new Set(lines.map((l) => l.color)).size;
-		const links = [
-			colors > 1 && !lines.some((l) => l.colorway)
-				? `<button type="button" class="btn btn-default btn-xs ai-letters">${__("Colorway A, B, C")}</button>`
-				: "",
-			lines.length > 1 ? `<button type="button" class="btn btn-default btn-xs ai-copy">${__("Copy first row to all rows")}</button>` : "",
-		].join("");
+		const links = lines.length > 1 ? `<button type="button" class="btn btn-default btn-xs ai-copy">${__("Copy first row to all rows")}</button>` : "";
 		$grid.html(`
 			${links ? `<div class="ai-links">${links}</div>` : ""}
 			<div class="ai-scroll"><table class="ai-grid">
@@ -996,11 +1027,6 @@ class AddItemsDialog {
 		// each line keeps its own colorway: one color can come in two colorways (Branded, Unbranded)
 		$body.on("input", ".ai-colorway", (e) => {
 			this.lines[cint($(e.currentTarget).attr("data-y"))].colorway = e.currentTarget.value.trim();
-		});
-		$body.on("click", ".ai-letters", () => {
-			const colors = [...new Set(this.lines.map((l) => l.color))];
-			this.lines.forEach((l) => (l.colorway = String.fromCharCode(65 + colors.indexOf(l.color))));
-			this.draw_grid();
 		});
 		$body.on("click", ".ai-copy", () => {
 			for (let y = 1; y < this.lines.length; y++) {
@@ -1099,7 +1125,9 @@ class AddItemsDialog {
 		const colors = [];
 		this.lines.forEach((l) => !colors.some((c) => c.color === l.color) && colors.push({ color: l.color, colorway: l.colorway }));
 		this.lines = [];
-		colors.forEach((c) => (this.teams.length ? this.teams : [""]).forEach((team) => this.add_line(c.color, team, c.colorway)));
+		colors.forEach((c) =>
+			(this.teams.length ? this.teams : [""]).forEach((team) => this.add_line(c.color, team, team ? this.colorway_for(c.color, team) : c.colorway))
+		);
 		this.last_style = "";
 		this.dialog.set_value("style", "").then(() => this.draw());
 		this.dialog.get_field("style").$input.trigger("focus");

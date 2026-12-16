@@ -153,17 +153,28 @@ class PLM(Document):
 
 	def set_marker_colors(self):
 		"""One row per garment color, team and marker. A new row takes the color this team had for the marker
-		in the style's last PLM, else the style default, else the garment color. Colors entered are kept."""
+		in the style's last PLM, else the team's color in the style's Standard Colorway, else the style default,
+		else the garment color. Colors entered are kept; an empty colorway is taken from the team."""
 		existing = {(r.garment_color, r.team or "", r.marker): r.fabric_color for r in self.marker_colors}
+		# a team's colors from the style's Standard Colorway, whatever main color it was saved with
+		team_colors = {}
+		team_colorway = {}
+		for r in self.marker_colors:
+			if r.team:
+				team_colors.setdefault((r.team, r.marker), r.fabric_color)
+				if r.colorway:
+					team_colorway.setdefault(r.team, r.colorway)
 		previous = self.previous_marker_colors()
 		combos = list(dict.fromkeys((q.color, q.team or "", q.colorway or "") for q in self.quantities))
 
 		self.set("marker_colors", [])
 		for color, team, colorway in combos:
+			colorway = colorway or team_colorway.get(team, "")
 			for m in self.markers:
 				fabric_color = (
 					existing.get((color, team, m.marker))
 					or previous.get((color, team, m.marker))
+					or (team and team_colors.get((team, m.marker)))
 					or existing.get((color, "", m.marker))
 					or color
 				)

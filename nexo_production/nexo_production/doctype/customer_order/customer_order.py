@@ -379,6 +379,30 @@ def item_changes(old_rows, new_rows):
 
 
 @frappe.whitelist()
+def team_colorways(style):
+	"""{team: colorway} of a style: its Standard Colorway (the style's Marker Colors), else the latest order of it."""
+	frappe.has_permission("Style", "read", style, throw=True)
+	out = {}
+	for r in frappe.get_all(
+		"PLM Marker Color",
+		filters={"parenttype": "Style", "parent": style, "team": ["is", "set"], "colorway": ["is", "set"]},
+		fields=["team", "colorway"],
+		order_by="idx",
+	):
+		out.setdefault(r.team, r.colorway)
+	for r in frappe.db.sql(
+		"""select i.team, i.colorway from `tabCustomer Order Item` i
+		join `tabCustomer Order` co on co.name = i.parent
+		where i.style = %s and co.docstatus < 2 and ifnull(i.team, '') != '' and ifnull(i.colorway, '') != ''
+		order by co.creation desc""",
+		style,
+		as_dict=True,
+	):
+		out.setdefault(r.team, r.colorway)
+	return out
+
+
+@frappe.whitelist()
 def production_status(customer_order):
 	"""Where each style of the order is now: per operation how much is done (bundle scans from Cutting on,
 	Work Orders for the fabric steps before it), and the pieces sitting at each operation right now."""
