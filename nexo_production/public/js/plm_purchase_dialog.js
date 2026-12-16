@@ -57,6 +57,7 @@ nexo_production.PurchaseDialog = class PurchaseDialog {
 			})
 		);
 		this.$body = this.dialog.fields_dict.table.$wrapper;
+		this.open_pos = new Set();
 		this.make_bar();
 		this.bind();
 		this.dialog.show();
@@ -202,9 +203,7 @@ nexo_production.PurchaseDialog = class PurchaseDialog {
 			</tr></thead>
 			<tbody>${body || `<tr><td colspan="10" style="${td}" class="text-muted">${__("Nothing to show.")}</td></tr>`}</tbody>
 		</table>${this.ordered_html(td, th)}</div>
-		<div class="text-muted small" style="margin-top:8px">
-			${__("Reserved: stock that orders confirmed before this one still need. Available = In Stock − Reserved. Ordered: bought for this order, not received yet. To Order = Required − Available − Ordered.")}
-		</div>`);
+`);
 		this.draw_bar();
 		this.draw_summary();
 	}
@@ -229,17 +228,22 @@ nexo_production.PurchaseDialog = class PurchaseDialog {
 				<th style="${th};text-align:right">${__("Received")}</th></tr></thead>
 			<tbody>${pos
 				.map(
-					(po) => `<tr><td colspan="3" style="${td};background:var(--subtle-accent)">
-						<a href="/app/purchase-order/${encodeURIComponent(po.purchase_order)}" target="_blank"><b>${esc(po.purchase_order)}</b></a>
+					(po) => {
+						const open = this.open_pos.has(po.purchase_order);
+						return `<tr class="pod-po" data-po="${esc(po.purchase_order)}" role="button" style="cursor:pointer"><td colspan="3" style="${td};background:var(--subtle-accent)">
+						${frappe.utils.icon(open ? "down" : "right", "sm")}
+						<a href="/app/purchase-order/${encodeURIComponent(po.purchase_order)}" target="_blank" class="pod-po-link" style="margin-left:4px"><b>${esc(po.purchase_order)}</b></a>
 						<span class="text-muted" style="margin:0 6px">·</span>${esc(po.supplier)}
+						<span class="text-muted" style="margin:0 6px">·</span>${po.items.length === 1 ? __("1 item") : __("{0} items", [po.items.length])}
 						<span class="indicator-pill ${color[po.status] || "gray"}" style="margin-left:8px">${esc(__(po.status))}</span></td></tr>
-					${po.items
+					${!open ? "" : po.items
 						.map(
 							(i) => `<tr><td style="${td}">${esc(i.item_name)}${i.item_name !== i.item_code ? ` <span class="text-muted small">${esc(i.item_code)}</span>` : ""}</td>
 							<td style="${td};text-align:right;white-space:nowrap">${num(i.qty)} ${esc(i.uom || "")}</td>
 							<td style="${td};text-align:right;white-space:nowrap">${num(i.received)}</td></tr>`
 						)
-						.join("")}`
+						.join("")}`;
+					}
 				)
 				.join("")}</tbody></table>`;
 	}
@@ -304,6 +308,13 @@ nexo_production.PurchaseDialog = class PurchaseDialog {
 			this.draw();
 		});
 		this.$body.on("change", ".pod-rate", (e) => (this.rows[index(e.currentTarget)].rate = flt(e.currentTarget.value)));
+		// a Purchase Order's items show when its line is clicked; its number opens the order
+		this.$body.on("click", ".pod-po", (e) => {
+			if ($(e.target).closest(".pod-po-link").length) return;
+			const po = e.currentTarget.dataset.po;
+			this.open_pos.has(po) ? this.open_pos.delete(po) : this.open_pos.add(po);
+			this.draw();
+		});
 		this.$body.on("click", ".pod-held", (e) => nexo_production.show_committed(this.rows[cint(e.currentTarget.dataset.i)]));
 	}
 
