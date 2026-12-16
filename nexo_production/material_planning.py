@@ -199,6 +199,33 @@ def on_order(items, company):
 	return out
 
 
+def order_purchase_orders(customer_order, items):
+	"""{item: [Purchase Orders of this customer order]}, not cancelled, newest first."""
+	out = {}
+	for r in frappe.db.sql(
+		"""
+		select po.name, po.supplier, po.status, po.docstatus, poi.item_code,
+			sum(poi.stock_qty) qty, sum(poi.received_qty * poi.conversion_factor) received
+		from `tabPurchase Order Item` poi join `tabPurchase Order` po on po.name = poi.parent
+		where po.customer_order = %(order)s and po.docstatus < 2 and poi.item_code in %(items)s
+		group by po.name, poi.item_code
+		order by po.creation desc
+		""",
+		{"order": customer_order, "items": items},
+		as_dict=True,
+	):
+		out.setdefault(r.item_code, []).append(
+			{
+				"purchase_order": r.name,
+				"supplier": r.supplier,
+				"status": r.status if r.docstatus else "Draft",
+				"qty": flt(r.qty, 3),
+				"received": flt(r.received, 3),
+			}
+		)
+	return out
+
+
 def last_purchase(item, company):
 	"""Supplier and rate of the last submitted Purchase Order of an item, shown as a hint."""
 	last = frappe.db.sql(
@@ -232,6 +259,7 @@ def get_material_status(plm):
 	coming = on_order(items, company)
 	own_left, held = commitments(items, doc.name, doc.customer_order, coming)
 	stock = stock_of(items, company)
+	ordered_by = order_purchase_orders(doc.customer_order, items)
 
 	rows = []
 	for item, need in needs.items():
@@ -260,6 +288,7 @@ def get_material_status(plm):
 				"on_order_general": flt(general, 3),
 				"to_order": flt(to_order, 3),
 				"last_purchase": last_purchase(item, company),
+				"purchase_orders": ordered_by.get(item, []),
 				"rate": need.rate or flt(frappe.db.get_value("Item", item, "last_purchase_rate")),
 			}
 		)

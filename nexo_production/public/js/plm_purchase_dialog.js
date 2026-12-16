@@ -105,10 +105,16 @@ nexo_production.PurchaseDialog = class PurchaseDialog {
 		frappe.show_alert({ message: __("{0} items set to {1}", [chosen.length, frappe.utils.escape_html(supplier)]), indicator: "green" });
 	}
 
+	// bought in full for this order: shown under its Purchase Order, not in the list to buy
+	fully_ordered(r) {
+		return r.to_order <= 0 && !flt(r.qty) && (r.purchase_orders || []).length > 0;
+	}
+
 	visible() {
 		const { only_short, only_open } = this.filters;
 		return this.rows
 			.map((r, i) => [r, i])
+			.filter(([r]) => !this.fully_ordered(r))
 			.filter(([r]) => (!only_short || r.to_order > 0 || flt(r.qty) > 0) && (!only_open || !r.supplier));
 	}
 
@@ -150,7 +156,9 @@ nexo_production.PurchaseDialog = class PurchaseDialog {
 								<td style="${td}${right}">${num(r.in_stock)}${r.on_order_general ? `<div class="text-muted small">${__("+{0} coming", [num(r.on_order_general)])}</div>` : ""}</td>
 								<td style="${td}${right}">${committed}</td>
 								<td style="${td}${right}">${num(r.free)}</td>
-								<td style="${td}${right}">${num(r.on_order)}</td>
+								<td style="${td}${right}">${num(r.on_order)}${(r.purchase_orders || [])
+									.map((po) => `<div class="small"><a href="/app/purchase-order/${encodeURIComponent(po.purchase_order)}" target="_blank">${esc(po.purchase_order)}</a></div>`)
+									.join("")}</td>
 								<td style="${td};width:120px">
 									<input type="number" min="0" step="any" class="form-control input-xs pod-qty" value="${flt(r.qty, 3)}"
 										style="text-align:right;${over ? "border:1px solid var(--orange-500)" : ""}" title="${over ? __("More than needed") : ""}">
@@ -176,12 +184,47 @@ nexo_production.PurchaseDialog = class PurchaseDialog {
 				<th style="${th}">${__("Supplier")}</th>
 			</tr></thead>
 			<tbody>${body || `<tr><td colspan="10" style="${td}" class="text-muted">${__("Nothing to show.")}</td></tr>`}</tbody>
-		</table></div>
+		</table>${this.ordered_html(td, th)}</div>
 		<div class="text-muted small" style="margin-top:8px">
 			${__("Reserved: stock that orders confirmed before this one still need. Available = In Stock − Reserved. Ordered: bought for this order, not received yet. To Order = Required − Available − Ordered.")}
 		</div>`);
 		this.draw_bar();
 		this.draw_summary();
+	}
+
+	// Items already bought for this order, grouped by their Purchase Order.
+	ordered_html(td, th) {
+		const esc = (v) => frappe.utils.escape_html(v == null ? "" : String(v));
+		const num = nexo_production.qty_text;
+		const by_po = {};
+		this.rows.forEach((r) =>
+			(r.purchase_orders || []).forEach((po) => {
+				const group = (by_po[po.purchase_order] = by_po[po.purchase_order] || { ...po, items: [] });
+				group.items.push({ ...po, item_code: r.item_code, item_name: r.item_name, uom: r.uom });
+			})
+		);
+		const pos = Object.values(by_po);
+		if (!pos.length) return "";
+		const color = { Draft: "red", "To Receive and Bill": "orange", "To Receive": "orange", "To Bill": "blue", Completed: "green" };
+		return `<div style="margin-top:16px;font-weight:600">${__("Already Ordered")}</div>
+			<table style="width:100%;border-collapse:collapse;margin-top:6px">
+			<thead><tr><th style="${th}">${__("Item")}</th><th style="${th};text-align:right">${__("Ordered")}</th>
+				<th style="${th};text-align:right">${__("Received")}</th></tr></thead>
+			<tbody>${pos
+				.map(
+					(po) => `<tr><td colspan="3" style="${td};background:var(--subtle-accent)">
+						<a href="/app/purchase-order/${encodeURIComponent(po.purchase_order)}" target="_blank"><b>${esc(po.purchase_order)}</b></a>
+						<span class="text-muted" style="margin:0 6px">·</span>${esc(po.supplier)}
+						<span class="indicator-pill ${color[po.status] || "gray"}" style="margin-left:8px">${esc(__(po.status))}</span></td></tr>
+					${po.items
+						.map(
+							(i) => `<tr><td style="${td}">${esc(i.item_name)}${i.item_name !== i.item_code ? ` <span class="text-muted small">${esc(i.item_code)}</span>` : ""}</td>
+							<td style="${td};text-align:right;white-space:nowrap">${num(i.qty)} ${esc(i.uom || "")}</td>
+							<td style="${td};text-align:right;white-space:nowrap">${num(i.received)}</td></tr>`
+						)
+						.join("")}`
+				)
+				.join("")}</tbody></table>`;
 	}
 
 	draw_bar() {
@@ -209,7 +252,7 @@ nexo_production.PurchaseDialog = class PurchaseDialog {
 			to_buy.length
 				? `<div style="margin-top:12px"><div style="font-weight:600;margin-bottom:6px">${__("Purchase Orders to create")}</div>
 					${Object.entries(by_supplier).map(([s, n]) => pill("green", `${esc(s)}: ${items(n)}`)).join("")}
-					${missing ? pill("red", `${__("Supplier not set")}: ${items(missing)}`) : ""}</div>`
+					${missing ? pill("gray", `${__("No supplier yet, order later")}: ${items(missing)}`) : ""}</div>`
 				: ""
 		);
 	}
@@ -248,14 +291,12 @@ nexo_production.PurchaseDialog = class PurchaseDialog {
 	}
 
 	create() {
-		const chosen = this.rows.filter((r) => flt(r.qty) > 0);
-		if (!chosen.length) return frappe.msgprint(__("Nothing to order. Enter a quantity in To Order."));
-		const no_supplier = chosen.filter((r) => !r.supplier);
-		if (no_supplier.length) {
-			return frappe.msgprint(
-				__("Set the supplier of {0} items: {1}", [no_supplier.length, frappe.utils.escape_html(no_supplier.map((r) => r.item_name).join(", "))])
-			);
-		}
+		const to_buy = this.rows.filter((r) => flt(r.qty) > 0);
+		if (!to_buy.length) return frappe.msgprint(__("Nothing to order. Enter a quantity in To Order."));
+		// only the items that have a supplier are ordered now; the rest wait for a later round
+		const chosen = to_buy.filter((r) => r.supplier);
+		if (!chosen.length) return frappe.msgprint(__("Set the supplier of the items you want to order now."));
+		const later = to_buy.length - chosen.length;
 		const over = chosen.filter((r) => flt(r.qty) > r.to_order + 0.0005).map((r) => r.item_name);
 		const go = () =>
 			frappe
@@ -279,8 +320,15 @@ nexo_production.PurchaseDialog = class PurchaseDialog {
 					});
 					nexo_production.load_material_status(this.frm);
 				});
-		if (over.length) {
-			frappe.confirm(__("You are ordering more than needed for: {0}. Continue?", [frappe.utils.escape_html(over.join(", "))]), go);
+		const notes = [];
+		if (later) {
+			notes.push(
+				__("{0} items have no supplier yet. They are not ordered now; open this window again when you know their supplier.", [later])
+			);
+		}
+		if (over.length) notes.push(__("You are ordering more than needed for: {0}.", [frappe.utils.escape_html(over.join(", "))]));
+		if (notes.length) {
+			frappe.confirm(`${notes.map((n) => `<p>${n}</p>`).join("")}<p>${__("Create the Purchase Orders?")}</p>`, go);
 		} else {
 			go();
 		}
