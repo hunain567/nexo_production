@@ -283,11 +283,15 @@ def order_row(o, look):
 
 
 def wip_stage(lying, operations, finished):
-	"""The stage the goods are in: the department most of the open bundles wait for (pieces per department in
-	the tooltip); before cutting, the fabric step going on."""
+	"""The stage the goods are in: the department of the order's PLM route that most of its open bundles wait
+	for (pieces per department in the tooltip); before cutting, the fabric step going on."""
+	# no route in the PLM yet, or nothing started: there is no stage to show
+	if not operations or not any(op["pct"] or op["done"] for op in operations):
+		return None
+	order = [op["label"] for op in operations]
+	lying = {op: qty for op, qty in (lying or {}).items() if op in order and qty}
 	if lying:
-		order = [op["label"] for op in operations]
-		stages = sorted(lying.items(), key=lambda kv: order.index(kv[0]) if kv[0] in order else 99)
+		stages = sorted(lying.items(), key=lambda kv: order.index(kv[0]))
 		main = max(stages, key=lambda kv: kv[1])[0]
 		return {"stage": main, "more": len(stages) - 1,
 			"tip": ", ".join(f"{op}: {qty:g}" for op, qty in stages)}

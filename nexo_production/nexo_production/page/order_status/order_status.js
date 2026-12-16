@@ -265,38 +265,11 @@ class OrderStatus {
 		frappe.show_alert({ message: __("Customer Order {0} saved.", [name]), indicator: "green" });
 	}
 
-	// Header first in a small window, then the Customer Order form opens with its Add Style window, so all the
-	// Customer Order's own checks and steps stay as they are. Saving brings you back here.
+	// The Customer Order form opens with its Add Style window (customer, PO number, style, colors, sizes), so all
+	// the Customer Order's own checks and steps stay as they are. Saving brings you back here.
 	add_order() {
-		frappe.model.with_doctype("Customer Order", () => {
-			const meta = frappe.get_meta("Customer Order");
-			const pick = ["customer", "customer_po_number", "order_date", "ship_date", "order_type", "mode_of_delivery",
-				"port", "incoterm", "merchandiser", "designer", "comments"];
-			const fields = [];
-			pick.forEach((fieldname, i) => {
-				const df = meta.fields.find((f) => f.fieldname === fieldname);
-				if (!df) return;
-				fields.push({
-					fieldname, fieldtype: df.fieldtype, options: df.options, reqd: df.reqd,
-					label: fieldname === "order_date" ? __("PO Date") : __(df.label),
-					default: fieldname === "order_date" ? frappe.datetime.get_today() : fieldname === "merchandiser" ? frappe.session.user : df.default,
-					get_query: fieldname === "designer" ? () => ({ query: "nexo_production.nexo_production.doctype.customer_order.customer_order.designer_query" }) : null,
-				});
-				if (i === 3 || i === 7) fields.push({ fieldtype: "Column Break" });
-			});
-			const dialog = new frappe.ui.Dialog({
-				title: __("Add Customer Order"),
-				size: "large",
-				fields,
-				primary_action_label: __("Next: Add Styles"),
-				primary_action: (values) => {
-					dialog.hide();
-					frappe.nexo_order_from_status = true;
-					frappe.new_doc("Customer Order", values);
-				},
-			});
-			dialog.show();
-		});
+		frappe.nexo_order_from_status = true;
+		frappe.new_doc("Customer Order");
 	}
 }
 
