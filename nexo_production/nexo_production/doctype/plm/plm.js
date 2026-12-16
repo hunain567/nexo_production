@@ -40,6 +40,9 @@ frappe.ui.form.on("PLM", {
 			frm.add_custom_button(__("Cutting Plan"), () =>
 				void new nexo_production.CuttingPlanDialog({ customer_order: frm.doc.customer_order, plm: frm.doc.name })
 			);
+			if ((frm.doc.parts || []).length || (frm.doc.accessories || []).length) {
+				frm.add_custom_button(__("Purchase Order"), () => new nexo_production.PurchaseDialog(frm), __("Create"));
+			}
 			save_as_buttons(frm);
 			check_order_revision(frm);
 			frm.add_custom_button(__("Customer Order"), () =>

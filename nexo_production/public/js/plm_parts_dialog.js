@@ -470,7 +470,7 @@ function show_fabric_summary(frm) {
 	if (fabrics.length) {
 		html = `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse">
 			<thead><tr><th style="${th}">${__("Fabric")}</th><th style="${th};text-align:right">${__("Total Required")}</th>
-				<th style="${th}">${__("Garment Color")}</th><th style="${th}">${__("Part Color")}</th>
+				${available_th(frm, th)}<th style="${th}">${__("Garment Color")}</th><th style="${th}">${__("Part Color")}</th>
 				<th style="${th};text-align:right">${__("Required Qty")}</th></tr></thead><tbody>
 			${fabrics
 				.map((fabric, n) => {
@@ -486,7 +486,8 @@ function show_fabric_summary(frm) {
 							const shared = i
 								? ""
 								: `<td style="${cell}" ${span}><b>${esc(name)}</b><div class="text-muted small">${esc(fabric)}</div></td>
-								<td style="${cell};text-align:right" ${span}><b>${num(total.required_qty)}</b> ${uom}</td>`;
+								<td style="${cell};text-align:right" ${span}><b>${num(total.required_qty)}</b> ${uom}</td>
+								${nexo_production.available_cell(frm, fabric, cell, span) || ""}`;
 							return `<tr>${shared}<td style="${cell}">${esc(r.garment_color || "")}</td><td style="${cell}">${esc(r.part_color || "")}</td>
 								<td style="${cell};text-align:right">${r.fabric ? `${num(r.required_qty)} ${esc(r.uom || "")}` : ""}</td></tr>`;
 						})
@@ -667,7 +668,7 @@ function show_accessory_summary(frm) {
 	if (rows.length) {
 		html = `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse">
 			<thead><tr><th style="${th}">${__("Item")}</th>${cols.map((f) => `<th style="${th}">${label[f]}</th>`).join("")}
-				<th style="${th};text-align:right">${__("Consumption")}</th><th style="${th};text-align:right">${__("Required Qty")}</th></tr></thead><tbody>
+				<th style="${th};text-align:right">${__("Consumption")}</th><th style="${th};text-align:right">${__("Required Qty")}</th>${available_th(frm, th)}</tr></thead><tbody>
 			${Object.keys(by_item)
 				.map((item, n) => {
 					const list = by_item[item];
@@ -682,7 +683,8 @@ function show_accessory_summary(frm) {
 								: `<td style="${cell}" ${span}><b>${esc(r.item_name || item)}</b>${r.item_name && r.item_name !== item ? `<div class="text-muted small">${esc(item)}</div>` : ""}</td>`;
 							return `<tr>${head}${cols.map((f) => `<td style="${cell}">${esc(r[f] || "")}</td>`).join("")}
 								<td style="${cell};text-align:right">${format_number(r.consumption, null, 3)} ${uom}</td>
-								<td style="${cell};text-align:right"><b>${format_number(r.required_qty, null, 0)}</b> ${uom}</td></tr>`;
+								<td style="${cell};text-align:right"><b>${format_number(r.required_qty, null, 0)}</b> ${uom}</td>
+								${i ? "" : nexo_production.available_cell(frm, item, cell, span) || ""}</tr>`;
 						})
 						.join("");
 				})
@@ -860,7 +862,7 @@ function show_packing_summary(frm) {
 	if (rows.length) {
 		html = `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse">
 			<thead><tr><th style="${th}">${__("Item")}</th><th style="${th}">${__("Type")}</th>${with_size ? `<th style="${th}">${__("Size")}</th>` : ""}
-				<th style="${th};text-align:right">${__("Pieces per Pack")}</th><th style="${th};text-align:right">${__("Required Qty")}</th></tr></thead><tbody>
+				<th style="${th};text-align:right">${__("Pieces per Pack")}</th><th style="${th};text-align:right">${__("Required Qty")}</th>${available_th(frm, th)}</tr></thead><tbody>
 			${Object.keys(by_item)
 				.map((item, n) => {
 					const list = by_item[item];
@@ -874,7 +876,8 @@ function show_packing_summary(frm) {
 								<td style="${cell}" ${span}>${esc(__(r.item_type || ""))}</td>`;
 							return `<tr>${head}${with_size ? `<td style="${cell}">${esc(r.size || __("All Sizes"))}</td>` : ""}
 								<td style="${cell};text-align:right">${cint(r.pieces_per_pack)}</td>
-								<td style="${cell};text-align:right"><b>${format_number(r.required_qty, null, 0)}</b> ${esc(r.uom || "")}</td></tr>`;
+								<td style="${cell};text-align:right"><b>${format_number(r.required_qty, null, 0)}</b> ${esc(r.uom || "")}</td>
+								${i ? "" : nexo_production.available_cell(frm, item, cell, span) || ""}</tr>`;
 						})
 						.join("");
 				})
@@ -1228,8 +1231,27 @@ function show_artwork_bar(frm) {
 	$box.find(".paw-rows").html(`${__("Rows")} (${rows.length}) ${frappe.utils.icon(open ? "up-line" : "down", "sm")}`);
 }
 
+// The Available column: shown once the stock of the PLM's materials is loaded.
+function available_th(frm, th) {
+	return nexo_production.available_cell(frm, "", "") === null ? "" : `<th style="${th}">${__("Available")}</th>`;
+}
+
+function watch_material_status(frm) {
+	frm.material_status_redraw = () => {
+		show_fabric_summary(frm);
+		show_accessory_summary(frm);
+		show_packing_summary(frm);
+	};
+	if (!frm.material_status_click) {
+		frm.material_status_click = true;
+		frm.$wrapper.on("click", ".nx-available", () => new nexo_production.PurchaseDialog(frm));
+	}
+	nexo_production.load_material_status(frm);
+}
+
 frappe.ui.form.on("PLM", {
 	refresh(frm) {
+		watch_material_status(frm);
 		show_artwork_bar(frm);
 		show_parts_summary(frm);
 		show_fabric_summary(frm);
@@ -1238,6 +1260,7 @@ frappe.ui.form.on("PLM", {
 		show_costing_summary(frm);
 	},
 	after_save(frm) {
+		nexo_production.load_material_status(frm);
 		show_parts_summary(frm);
 		show_fabric_summary(frm);
 		show_accessory_summary(frm);

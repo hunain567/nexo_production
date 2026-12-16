@@ -36,6 +36,21 @@ def requirements(production_plan):
 		as_dict=True,
 	):
 		requested[(r.item_code, r.kind)] = flt(r.qty)
+	# bought straight from the PLM (Create Purchase Order), not through a request of this plan
+	customer_order = frappe.db.get_value("Production Plan", production_plan, "customer_order")
+	if customer_order:
+		for r in frappe.db.sql(
+			"""
+			select poi.item_code, sum(poi.stock_qty) qty
+			from `tabPurchase Order Item` poi join `tabPurchase Order` po on po.name = poi.parent
+			where po.customer_order = %s and po.docstatus < 2 and ifnull(poi.material_request, '') = ''
+			group by poi.item_code
+			""",
+			customer_order,
+			as_dict=True,
+		):
+			key = (r.item_code, "Purchase")
+			requested[key] = requested.get(key, 0) + flt(r.qty)
 
 	result = []
 	for r in rows:
