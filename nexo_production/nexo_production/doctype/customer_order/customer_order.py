@@ -20,6 +20,7 @@ NEXT_STATUS = {
 
 class CustomerOrder(Document):
 	def validate(self):
+		self.validate_order_category()
 		self.validate_dates()
 		self.validate_items()
 		self.set_styles()
@@ -30,6 +31,15 @@ class CustomerOrder(Document):
 	def on_update(self):
 		if self.flags.revised_styles:
 			self.sync_plms(self.flags.revised_styles)
+
+	def validate_order_category(self):
+		"""Club or Bulk is needed by the time the order is confirmed (the form asks for it from the start). A Draft
+		from Customer Order Import can be saved without it; orders confirmed before the field existed stay as they are."""
+		if self.order_category or self.status == "Draft":
+			return
+		before = self.get_doc_before_save()
+		if self.is_new() or (before and before.status == "Draft"):
+			frappe.throw(_("Select the Order Category: Club or Bulk."))
 
 	def validate_dates(self):
 		if self.ship_date and getdate(self.ship_date) < getdate(self.order_date):

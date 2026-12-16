@@ -21,6 +21,7 @@ def make_order(**kw):
 			"doctype": "Customer Order",
 			"customer": "_Test Nexo Customer",
 			"customer_po_number": "E31469-A",
+			"order_category": "Bulk",
 			"items": [
 				{"style": "HERIPDPLY", "colorway": "A", "color": "Deep Royal", "size": "1X", "qty": 26},
 				{"style": "HERIPDPLY", "colorway": "A", "color": "Deep Royal", "size": "2X", "qty": 35},

@@ -98,6 +98,7 @@ def make():
 				"customer": customers[cust],
 				"customer_po_number": CUSTOMERS[cust][1] + str(random.randint(10000, 99999) if CUSTOMERS[cust][1] != "4500" else random.randint(100000, 999999)),
 				"order_type": "Export",
+				"order_category": random.choice(("Club", "Bulk")),
 				"status": "Confirmed" if progress is None else "In Production",
 				"order_date": order_date,
 				"ship_date": add_days(today, ship_in),

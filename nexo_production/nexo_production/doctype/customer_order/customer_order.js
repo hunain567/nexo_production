@@ -30,6 +30,12 @@ frappe.ui.form.on("Customer Order", {
 		);
 		frm.toggle_display("section_revision", Boolean(frm.revising));
 		compact_header(frm);
+		// the left sidebar starts closed so the order gets the full width; the toggle next to the title opens it
+		if (!frm.sidebar_closed_once && !(frappe.utils.is_xs() || frappe.utils.is_sm())) {
+			frm.sidebar_closed_once = true;
+			frm.page.wrapper.find(".layout-side-section").hide();
+			frm.page.update_sidebar_icon();
+		}
 		if (!frm.is_new()) frm.add_custom_button(__("Print"), () => print_order_sheet(frm));
 		add_items_button(frm);
 		frm.style_info = {};
@@ -109,12 +115,14 @@ function compact_header(frm) {
 			.co-compact .help-box { display: none; }
 			.co-compact [data-fieldname="customer_po_number"] { order: 1; } .co-compact [data-fieldname="customer"] { order: 2; }
 			.co-compact [data-fieldname="order_date"] { order: 3; } .co-compact [data-fieldname="ship_date"] { order: 4; }
-			.co-compact [data-fieldname="status"] { order: 5; } .co-compact [data-fieldname="designer"] { order: 6; }
+			.co-compact [data-fieldname="order_category"] { order: 5; } .co-compact [data-fieldname="status"] { order: 6; }
+			.co-compact [data-fieldname="designer"] { order: 7; }
 			@media (max-width: 767px) { .co-compact .section-body { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 		</style>`).appendTo("head");
 	}
 	// the customer's name is already shown with the Customer link
 	frm.toggle_display("customer_name", false);
+	frm.set_df_property("order_category", "reqd", 1);
 	frm.fields_dict.customer_po_number.$wrapper.closest(".form-section").addClass("co-compact");
 }
 
@@ -457,6 +465,15 @@ class AddItemsDialog {
 					fieldname: "customer_po_number", fieldtype: "Data", label: __("Customer PO Number"), reqd: 1,
 					default: this.frm.doc.customer_po_number,
 					onchange: () => this.set_po_number(),
+				},
+				{ fieldtype: "Column Break" },
+				{
+					fieldname: "order_category", fieldtype: "Select", label: __("Order Category"), options: ["", "Club", "Bulk"],
+					reqd: 1, default: this.frm.doc.order_category,
+					onchange: () => {
+						const value = this.dialog.get_value("order_category");
+						if (value && value !== this.frm.doc.order_category) this.frm.set_value("order_category", value);
+					},
 				},
 				{ fieldtype: "Section Break", hide_border: 1 },
 				{
@@ -1134,6 +1151,10 @@ class AddItemsDialog {
 		}
 		if (!(this.dialog.get_value("customer_po_number") || "").trim()) {
 			frappe.msgprint(__("Enter the Customer PO Number."));
+			return;
+		}
+		if (!this.dialog.get_value("order_category")) {
+			frappe.msgprint(__("Select the Order Category: Club or Bulk."));
 			return;
 		}
 		this.set_po_number();
