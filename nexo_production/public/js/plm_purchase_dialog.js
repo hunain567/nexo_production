@@ -188,7 +188,9 @@ nexo_production.PurchaseDialog = class PurchaseDialog {
 						.join("")}`;
 			})
 			.join("");
-		this.$body.html(`<div style="overflow-x:auto;max-height:55vh;overflow-y:auto"><table style="width:100%;border-collapse:collapse">
+		// redrawing must not jump the list back to the top
+		const scroll = this.$body.find(".pod-scroll").scrollTop() || 0;
+		this.$body.html(`<div class="pod-scroll" style="overflow-x:auto;max-height:55vh;overflow-y:auto"><table style="width:100%;border-collapse:collapse">
 			<thead style="position:sticky;top:0;z-index:1"><tr>
 				<th style="${th};text-align:center"><input type="checkbox" class="pod-pick-all" ${all ? "checked" : ""} title="${__("Select all")}"></th>
 				<th style="${th}">${__("Item")}</th>
@@ -204,6 +206,7 @@ nexo_production.PurchaseDialog = class PurchaseDialog {
 			<tbody>${body || `<tr><td colspan="10" style="${td}" class="text-muted">${__("Nothing to show.")}</td></tr>`}</tbody>
 		</table>${this.ordered_html(td, th)}</div>
 `);
+		this.$body.find(".pod-scroll").scrollTop(scroll);
 		this.draw_bar();
 		this.draw_summary();
 	}
