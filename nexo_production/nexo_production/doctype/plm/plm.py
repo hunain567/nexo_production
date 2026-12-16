@@ -565,6 +565,8 @@ class PLM(Document):
 		before = {row.item: row.bom for row in self.skus}
 		# Makes missing BOMs and a new version of every BOM whose input changed (e.g. a process added to a part).
 		issues = self.update_boms()
+		# the Finished Items' BOMs take the packed SKUs' BOMs, so they are made once those exist
+		self.sync_finished_items()
 		self.save()
 		changed = [row.item for row in self.skus if row.bom != before.get(row.item)]
 		if issues:
@@ -686,8 +688,8 @@ class PLM(Document):
 			merged[item] = merged.get(item, 0) + item_qty
 		items = []
 		for item, item_qty in merged.items():
-			uom = frappe.db.get_value("Item", item, "stock_uom")
-			if frappe.db.get_value("UOM", uom, "must_be_whole_number"):
+			uom = frappe.get_cached_value("Item", item, "stock_uom")
+			if frappe.get_cached_value("UOM", uom, "must_be_whole_number"):
 				item_qty = math.ceil(round(item_qty, 6))
 			items.append({"item_code": item, "qty": flt(item_qty, 4), "uom": uom, "stock_uom": uom, "conversion_factor": 1})
 		return items
@@ -709,8 +711,9 @@ class PLM(Document):
 				"items": items,
 			}
 		)
+		# made as submitted in one go: ERPNext's BOM checks run once, not on save and again on submit
+		bom.docstatus = 1
 		bom.insert()
-		bom.submit()
 		if self.operation_type(row.operation) == "Outsourced":
 			ensure_subcontracting_bom(row.item, bom.name, row.operation)
 		return bom.name

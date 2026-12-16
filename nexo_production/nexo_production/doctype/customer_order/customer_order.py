@@ -583,6 +583,14 @@ def fabric_progress(customer_order, plm, operation):
 	)
 
 
+def finished_goods_group():
+    """The Item Group of the items customers buy, made on a site that does not have it yet."""
+    if not frappe.db.exists("Item Group", "Finished Goods"):
+        root = frappe.db.get_value("Item Group", {"is_group": 1, "parent_item_group": ["in", ["", None]]})
+        frappe.get_doc({"doctype": "Item Group", "item_group_name": "Finished Goods", "parent_item_group": root}).insert()
+    return "Finished Goods"
+
+
 def finished_item(plm, sku):
     """The Finished Item the customer buys for a packed SKU (1 packed pc -> 1 finished pc).
     Made once and reused."""
@@ -602,7 +610,7 @@ def finished_item(plm, sku):
             "doctype": "Item",
             "item_code": code[:140],
             "item_name": name[:140],
-            "item_group": "Finished Goods",
+            "item_group": finished_goods_group(),
             "stock_uom": sku.uom,
             "is_stock_item": 1,
             "include_item_in_manufacturing": 1,
@@ -615,22 +623,7 @@ def finished_item(plm, sku):
         }
     )
     item.insert()
-    bom = frappe.get_doc(
-        {
-            "doctype": "BOM",
-            "item": item.name,
-            "company": default_company(),
-            "quantity": 1,
-            "is_active": 1,
-            "is_default": 1,
-            "rm_cost_as_per": "Valuation Rate",
-            "plm": plm.name,
-            "style": plm.style,
-            "items": [{"item_code": sku.item, "qty": 1, "uom": sku.uom}],
-        }
-    )
-    bom.insert()
-    bom.submit()
+    ensure_finished_bom(plm, sku, item.name)
     return item.name
 
 
@@ -638,6 +631,9 @@ def ensure_finished_bom(plm, sku, item):
     """New BOM version for the Finished Item when the packed SKU got a newer BOM."""
     default = frappe.db.get_value("Item", item, "default_bom")
     packed_bom = frappe.db.get_value("Item", sku.item, "default_bom")
+    # made after the packed SKU has its BOM (Create > BOMs), so it points at it
+    if not packed_bom:
+        return
     if default:
         rows = frappe.get_all("BOM Item", filters={"parent": default}, fields=["item_code", "bom_no"])
         if all(r.item_code != sku.item or not packed_bom or r.bom_no == packed_bom for r in rows):
@@ -656,5 +652,6 @@ def ensure_finished_bom(plm, sku, item):
             "items": [{"item_code": sku.item, "qty": 1, "uom": sku.uom, "bom_no": packed_bom}],
         }
     )
+    # made as submitted in one go: ERPNext's BOM checks run once
+    bom.docstatus = 1
     bom.insert()
-    bom.submit()

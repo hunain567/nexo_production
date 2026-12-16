@@ -1252,6 +1252,122 @@ function watch_material_status(frm) {
 	nexo_production.load_material_status(frm);
 }
 
+// The details of one Finished Item: what it is, the packed SKU it is made from and its BOM, each one click away.
+function show_finished_item(row) {
+	const esc = (v) => frappe.utils.escape_html(v == null ? "" : String(v));
+	const link = (doctype, name) =>
+		name ? `<a href="/app/${frappe.router.slug(doctype)}/${encodeURIComponent(name)}" target="_blank">${esc(name)}</a>` : `<span class="text-muted">${__("Not made yet")}</span>`;
+	const td = "padding:7px 10px;border-bottom:1px solid var(--border-color)";
+	const lines = [
+		[__("Item"), link("Item", row.item)],
+		[__("Item Name"), esc(row.item_name)],
+		[__("Color"), esc(row.color)],
+		[__("Team"), esc(row.team || "")],
+		[__("Size"), esc(row.size)],
+		[__("Qty"), format_number(row.qty, null, 0)],
+		[__("Packed SKU"), link("Item", row.source_item)],
+		[__("BOM"), link("BOM", row.bom)],
+	].filter(([, value]) => value !== "");
+	frappe.msgprint({
+		title: __("Finished Item"),
+		message: `<table style="width:100%;border-collapse:collapse">${lines
+			.map(([label, value]) => `<tr><td style="${td};width:140px" class="text-muted">${label}</td><td style="${td}">${value}</td></tr>`)
+			.join("")}</table>`,
+	});
+}
+
+// Finished Items as one table of sizes, one line per color and team, like Size Detail.
+function show_finished_summary(frm) {
+	const field = frm.get_field("finished_items");
+	if (!field) return;
+	let $box = field.$wrapper.parent().children(".plm-finished-summary");
+	if (!$box.length) {
+		$box = $(`<div class="plm-finished-summary" style="margin-bottom:15px">
+			<div class="pfi-table"></div>
+			<div style="margin-top:10px"><a class="pfi-rows nx-toggle" role="button" tabindex="0"></a></div>
+		</div>`).insertBefore(field.$wrapper);
+		$box.on("click", ".pfi-cell", (e) => {
+			const row = (frm.doc.finished_items || []).find((r) => r.name === e.currentTarget.dataset.row);
+			if (row) show_finished_item(row);
+		});
+		$box.on("click keydown", ".pfi-rows", (e) => {
+			if (e.type === "keydown" && e.key !== "Enter") return;
+			e.preventDefault();
+			frm.finished_rows_open = { doc: frm.doc.name, open: field.$wrapper.css("display") === "none" };
+			show_finished_summary(frm);
+		});
+	}
+	const esc = (v) => frappe.utils.escape_html(v == null ? "" : String(v));
+	const rows = frm.doc.finished_items || [];
+	const td = "padding:6px 10px;border:1px solid var(--border-color);vertical-align:middle";
+	const th = `${td};background:var(--subtle-fg);font-weight:600;text-align:left;white-space:nowrap`;
+	const num = `${td};text-align:right;white-space:nowrap`;
+	let html;
+	if (rows.length) {
+		// sizes in the order of Size Detail
+		const order = [...new Set((frm.doc.quantities || []).map((q) => q.size))];
+		const sizes = [...new Set(rows.map((r) => r.size || ""))].sort((a, b) => {
+			const x = order.indexOf(a), y = order.indexOf(b);
+			return (x < 0 ? 999 : x) - (y < 0 ? 999 : y);
+		});
+		const teams = rows.some((r) => r.team);
+		const lines = [];
+		const cell = {};
+		rows.forEach((r) => {
+			const key = `${r.color || ""}\u0000${r.team || ""}`;
+			if (!cell[key]) {
+				cell[key] = {};
+				lines.push({ key, color: r.color, team: r.team, names: [] });
+			}
+			// the name without its size ending is the same for every size of a colour and team
+			const name = r.item_name || "";
+			const tail = r.size ? `-${r.size}` : "";
+			const base = tail && name.endsWith(tail) ? name.slice(0, -tail.length) : name;
+			const line = lines.find((x) => x.key === key);
+			if (base && !line.names.includes(base)) line.names.push(base);
+			cell[key][r.size || ""] = r;
+		});
+		const col = sizes.map(() => 0);
+		const no_bom = rows.filter((r) => !r.bom).length;
+		const body = lines
+			.map((l) => {
+				let total = 0;
+				const cells = sizes
+					.map((s, x) => {
+						const r = cell[l.key][s];
+						if (!r) return `<td style="${num}"></td>`;
+						total += flt(r.qty);
+						col[x] += flt(r.qty);
+						const flag = r.bom ? "" : `<span class="indicator-pill red" style="margin-left:4px" title="${__("No BOM yet")}">!</span>`;
+						return `<td style="${num}"><a class="pfi-cell" data-row="${esc(r.name)}" role="button" title="${esc(r.item)}">${format_number(r.qty, null, 0)}</a>${flag}</td>`;
+					})
+					.join("");
+				return `<tr><td style="${td}">${l.names.map(esc).join("<br>")}</td><td style="${td}"><b>${esc(l.color)}</b></td>${teams ? `<td style="${td}">${esc(l.team || "")}</td>` : ""}
+					${cells}<td style="${num}"><b>${format_number(total, null, 0)}</b></td></tr>`;
+			})
+			.join("");
+		const grand = col.reduce((a, b) => a + b, 0);
+		html = `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse">
+			<thead><tr><th style="${th}">${__("Item Name")}</th><th style="${th}">${__("Color")}</th>${teams ? `<th style="${th}">${__("Team")}</th>` : ""}
+				${sizes.map((s) => `<th style="${th};text-align:right">${esc(s)}</th>`).join("")}<th style="${th};text-align:right">${__("Total")}</th></tr></thead>
+			<tbody>${body}</tbody>
+			<tfoot><tr style="background:var(--subtle-fg)"><td style="${td}" colspan="${teams ? 3 : 2}"><b>${__("Total")}</b></td>
+				${col.map((v) => `<td style="${num}"><b>${format_number(v, null, 0)}</b></td>`).join("")}<td style="${num}"><b>${format_number(grand, null, 0)}</b></td></tr></tfoot>
+		</table></div>
+		<div class="small" style="margin-top:6px;${no_bom ? "color:var(--red-600)" : "color:var(--text-muted)"}">
+			${no_bom
+				? __("{0} of {1} Finished Items have no BOM yet. Click Create > BOMs.", [no_bom, rows.length])
+				: __("{0} Finished Items, all with a BOM. Click a quantity to see its Item, Packed SKU and BOM.", [rows.length])}
+		</div>`;
+	} else {
+		html = `<div class="text-muted">${__("No Finished Items yet. Click Create > SKUs.")}</div>`;
+	}
+	$box.find(".pfi-table").html(html);
+	const chosen = frm.finished_rows_open && frm.finished_rows_open.doc === frm.doc.name && frm.finished_rows_open.open;
+	field.$wrapper.toggle(Boolean(chosen));
+	$box.find(".pfi-rows").toggle(rows.length > 0).html(`${__("Rows")} (${rows.length}) ${frappe.utils.icon(chosen ? "up-line" : "down", "sm")}`);
+}
+
 frappe.ui.form.on("PLM", {
 	refresh(frm) {
 		watch_material_status(frm);
@@ -1261,6 +1377,7 @@ frappe.ui.form.on("PLM", {
 		show_accessory_summary(frm);
 		show_packing_summary(frm);
 		show_costing_summary(frm);
+		show_finished_summary(frm);
 	},
 	after_save(frm) {
 		nexo_production.load_material_status(frm);
