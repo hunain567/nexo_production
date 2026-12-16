@@ -672,18 +672,25 @@ class AddItemsDialog {
 		return [...this.type_sizes, ...this.all_sizes.filter((s) => this.sizes.has(s) && !this.type_sizes.includes(s))];
 	}
 
+	// One size after another: the window stays open until it is closed with ×.
 	add_size() {
 		const type = this.last_type;
-		frappe.prompt(
-			{
-				fieldname: "size", fieldtype: "Data", label: __("Size"), reqd: 1,
-				description: type ? __("Added to Size Type {0} too", [frappe.utils.escape_html(type)]) : "",
-			},
-			({ size }) =>
+		const added = [];
+		const dialog = new frappe.ui.Dialog({
+			title: __("Add Size"),
+			fields: [
+				{
+					fieldname: "size", fieldtype: "Data", label: __("Size"), reqd: 1,
+					description: type ? __("Added to Size Type {0} too", [frappe.utils.escape_html(type)]) : "",
+				},
+				{ fieldname: "added", fieldtype: "HTML" },
+			],
+			primary_action_label: __("Add"),
+			primary_action: ({ size }) =>
 				frappe
 					.call({
 						method: "nexo_production.nexo_production.doctype.size_type.size_type.add_size",
-						args: { size, size_type: type },
+						args: { size: size.trim(), size_type: type },
 						freeze: true,
 					})
 					.then((r) => {
@@ -692,11 +699,12 @@ class AddItemsDialog {
 						if (type && type === this.last_type && !this.type_sizes.includes(name)) this.type_sizes.push(name);
 						this.sizes.add(name);
 						this.draw();
-						frappe.show_alert({ message: __("Size {0} added.", [frappe.utils.escape_html(name)]), indicator: "green" });
+						if (!added.includes(name)) added.push(name);
+						ready_for_next(dialog, "size", added);
 					}),
-			__("Add Size"),
-			__("Add")
-		);
+		});
+		dialog.show();
+		dialog.get_field("size").$input.focus();
 	}
 
 	// the picked color moves from the field into the lines
@@ -711,7 +719,13 @@ class AddItemsDialog {
 			// a name typed and left without picking it from the list counts only if that color exists
 			return frappe.db.get_value("Color", color, "name").then((r) => {
 				const name = (r.message || {}).name;
-				if (!name) return frappe.show_alert({ message: __("Color {0} not found", [frappe.utils.escape_html(color)]), indicator: "orange" });
+				if (!name) {
+					// no warning when the name was typed to make it with "Create a new Color"
+					setTimeout(() => {
+						if (!this.making_color) frappe.show_alert({ message: __("Color {0} not found", [frappe.utils.escape_html(color)]), indicator: "orange" });
+					}, 400);
+					return;
+				}
 				if (!this.lines.some((l) => l.color === name)) this.add_line(name);
 				this.draw();
 			});
@@ -728,13 +742,17 @@ class AddItemsDialog {
 		});
 	}
 
+	// One color after another: the window stays open until it is closed with ×.
 	new_color(name) {
 		name = cstr(name).trim();
+		const added = [];
+		this.making_color = true;
 		const dialog = new frappe.ui.Dialog({
 			title: __("New Color"),
-			static: true,
+			on_hide: () => (this.making_color = false),
 			fields: [
 				{ fieldname: "color_name", fieldtype: "Data", label: __("Color Name"), reqd: 1, default: name },
+				{ fieldname: "added", fieldtype: "HTML" },
 			],
 			primary_action_label: __("Save"),
 			primary_action: (values) =>
@@ -745,18 +763,18 @@ class AddItemsDialog {
 						freeze: true,
 					})
 					.then((r) => {
-						dialog.hide();
 						const color = r.message.name;
 						if (!this.lines.some((l) => l.color === color)) this.add_line(color);
 						this.draw();
 						const field = this.dialog.get_field("color");
 						field.$input.val("");
 						field.$input.cache = {};
-						frappe.show_alert({ message: __("Color {0} made.", [frappe.utils.escape_html(color)]), indicator: "green" });
+						added.push(color);
+						ready_for_next(dialog, "color_name", added);
 					}),
 		});
-		dialog.get_close_btn().show();
 		dialog.show();
+		dialog.get_field("color_name").$input.focus();
 	}
 
 	// colorway and team come only from rows already in the order
@@ -1082,4 +1100,16 @@ function size_detail_html(frm, rows, size_order, can_edit) {
 			${sizes.map((z) => `<th class="text-right">${esc(z)}</th>`).join("")}<th class="text-right">${__("Total")}</th></tr></thead>
 		<tbody>${body}<tr style="background:var(--subtle-fg)"><td colspan="4"><b>${__("Total")}</b></td>${cells(rows, true)}</tr></tbody>
 	</table></div>`;
+}
+
+// After one is added: the box empties for the next one, and what was added so far is listed under it.
+function ready_for_next(dialog, fieldname, added) {
+	const field = dialog.get_field(fieldname);
+	field.set_value("");
+	dialog.fields_dict.added.html(
+		`<div class="text-muted small" style="margin-top:-4px">${__("Added")}: ${added
+			.map((v) => `<span class="indicator-pill green" style="margin:2px 4px 2px 0">${frappe.utils.escape_html(v)}</span>`)
+			.join("")}</div>`
+	);
+	setTimeout(() => field.$input.focus(), 100);
 }
