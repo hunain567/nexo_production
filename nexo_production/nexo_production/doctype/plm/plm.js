@@ -28,6 +28,7 @@ frappe.ui.form.on("PLM", {
 		}
 		render_sku_summary(frm);
 		render_bom_list(frm);
+		if (!frm.is_new()) frm.add_custom_button(__("Print"), () => print_plm_sheet(frm));
 		// Style menu: Get Style Data first, then the Save as options
 		if (frm.doc.docstatus === 0 && frm.doc.style) {
 			frm.add_custom_button(__("Get Style Data"), () => get_style_data(frm), __("Style"));
@@ -57,6 +58,19 @@ frappe.ui.form.on("PLM", {
 		}
 	},
 });
+
+// The PLM Order Sheet, straight to the print window.
+function print_plm_sheet(frm) {
+	if (frm.is_dirty()) return void frappe.msgprint(__("Save first."));
+	const args = new URLSearchParams({
+		doctype: frm.doctype,
+		name: frm.doc.name,
+		format: "PLM Order Sheet",
+		no_letterhead: 1,
+		trigger_print: 1,
+	});
+	window.open(`/printview?${args}`, "_blank");
+}
 
 // What was entered here, kept for the next order.
 function save_as_buttons(frm) {
