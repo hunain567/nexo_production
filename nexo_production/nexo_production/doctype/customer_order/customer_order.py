@@ -421,16 +421,10 @@ def production_status(customer_order):
 	co = frappe.get_doc("Customer Order", customer_order)
 	co.check_permission("read")
 
-	scanned = {}
-	for r in frappe.db.sql(
-		"""select b.style, bo.operation, sum(bo.qty) as qty, min(bo.scanned_on) as first_on, max(bo.scanned_on) as last_on
-		from `tabBundle Operation` bo join `tabBundle` b on b.name = bo.parent
-		where b.customer_order = %s and b.status != 'Cancelled'
-		group by b.style, bo.operation""",
-		customer_order,
-		as_dict=True,
-	):
-		scanned[(r.style, r.operation)] = r
+	from nexo_production.piece_progress import done_by_style, waiting_pieces
+
+	# pieces from Cutting on: bundle scans or quantity bookings, whichever way the order is booked
+	scanned = {(style, op): d for (_co, style, op), d in done_by_style([customer_order]).items()}
 
 	waiting = {}
 	for r in frappe.db.sql(
@@ -441,6 +435,8 @@ def production_status(customer_order):
 		as_dict=True,
 	):
 		waiting[(r.style, r.next_operation)] = flt(r.qty)
+	for (_co, style, op), qty in waiting_pieces([customer_order]).items():
+		waiting[(style, op)] = waiting.get((style, op), 0) + qty
 
 	fabric = {}
 	for r in frappe.db.sql(

@@ -10,14 +10,23 @@ from frappe import _
 from frappe.utils import cint, flt, nowdate
 
 from nexo_production.nexo_production.doctype.bundle.bundle import may_scan_all, scan_bundle, user_operations
-from nexo_production.nexo_production.doctype.cutting_entry.cutting_entry import cutting_plan
+from nexo_production.piece_progress import (
+	BUNDLES,
+	QUANTITY,
+	done_by_size,
+	piece_route,
+	piece_rows,
+	pieces_per_bundle,
+	planned_by_size,
+	settings_mode,
+	tracking_mode,
+)
 from nexo_production.nexo_production.doctype.plm.plm import operation_stages
 from nexo_production.production import BACKGROUND_SUBMIT, submit_in_background
 from nexo_production.routing import routing_rows, routings
 
 OPEN = ("Confirmed", "In Production")
 BACKGROUND_AFTER = 40  # bookings; larger entries are submitted in the background so the page does not time out
-BUNDLE_SIZE = 25  # pieces per bundle suggested on the cutting screen
 
 
 @frappe.whitelist()
@@ -32,14 +41,14 @@ def operations():
 			if name not in ops:
 				ops[name] = {"operation": name, "kind": kind, "order": i}
 	out = sorted(ops.values(), key=lambda o: o["order"])
-	if may_scan_all():
-		return out
-	mine = set(user_operations())
-	can = {
-		"fabric": frappe.has_permission("Master Production Tool", "create"),
-		"cutting": frappe.has_permission("Cutting Entry", "create"),
-	}
-	return [o for o in out if (o["operation"] in mine if o["kind"] == "pieces" else can[o["kind"]])]
+	if not may_scan_all():
+		mine = set(user_operations())
+		can = {
+			"fabric": frappe.has_permission("Master Production Tool", "create"),
+			"cutting": frappe.has_permission("Cutting Entry", "create") or frappe.has_permission("Production Booking", "create"),
+		}
+		out = [o for o in out if (o["operation"] in mine if o["kind"] == "pieces" else can[o["kind"]])]
+	return {"operations": out, "mode": settings_mode()}
 
 
 def order_info(names):
@@ -69,6 +78,17 @@ def waiting(operation, kind):
 			as_dict=True,
 		):
 			rows.append({**r, "detail": _("{0} bundles, {1} pcs").format(r.bundles, cint(r.pieces)), "pieces": cint(r.pieces)})
+		# orders booked by quantity: what the step before has done and this one has not
+		for r in frappe.db.sql(
+			"""select distinct pb.customer_order, pb.plm, pb.style from `tabProduction Booking` pb
+			join `tabCustomer Order` co on co.name = pb.customer_order
+			where pb.docstatus = 1 and co.status in %s""",
+			[OPEN],
+			as_dict=True,
+		):
+			ready = sum(l["pending"] for l in piece_rows(r.plm, operation))
+			if ready > 0:
+				rows.append({**r, "pieces": ready, "detail": _("{0} pcs ready").format(ready)})
 	else:
 		# orders whose Work Orders for this department are not finished yet
 		for r in frappe.db.sql(
@@ -161,6 +181,10 @@ def fabric_rows(operation, customer_order):
 	frappe.clear_messages()
 	before, _plm = step_before(customer_order, operation)
 	pieces, share = step_done(customer_order, before) if before else ({}, 1)
+	team = {}
+	for plm in {r.plm for r in tool.items if r.plm}:
+		for f in frappe.get_cached_doc("PLM", plm).finished_items:
+			team[f.item] = f.team
 	rows = []
 	for r in tool.items:
 		planned, done = flt(r.planned_qty), flt(r.produced_qty)
@@ -173,7 +197,7 @@ def fabric_rows(operation, customer_order):
 		rows.append(
 			{
 				"key": f"{r.item}|{r.finished_item or ''}",
-				"style": r.style, "color": r.color, "size": r.size, "item": r.item, "uom": r.uom,
+				"style": r.style, "color": r.color, "team": team.get(r.finished_item), "size": r.size, "item": r.item, "uom": r.uom,
 				"planned": planned, "done": done, "pending": max(min(came, planned) - done, 0),
 				"per_piece": bool(r.finished_item),
 			}
@@ -205,40 +229,52 @@ def cutting_name(plm):
 
 
 def cutting_rows(customer_order, plm):
+	"""Per color, team and size: planned, cut so far (bundles or bookings) and ready to cut (what the last
+	fabric step has finished, or everything when Cutting is the first step)."""
 	ready, before = cut_ready(customer_order, plm)
+	doc = frappe.get_cached_doc("PLM", plm)
+	cut_op = piece_route(doc)[0].operation
+	done = done_by_size(plm)
+	order = {s.name: s.sort_order or 0 for s in frappe.get_all("Size", fields=["name", "sort_order"])}
 	rows = []
-	for r in cutting_plan(plm):
-		planned, cut = cint(r.planned_qty), cint(r.cut_before)
+	for (color, team, size), planned in planned_by_size(doc).items():
+		cut = cint((done.get((cut_op, color, team, size)) or {}).get("qty"))
 		if ready is None:
 			came = planned
 		elif isinstance(ready, dict):
-			came = cint(ready.get((r.color, r.team or "", r.size), 0))
+			came = cint(ready.get((color, team, size), 0))
 		else:
 			came = int(planned * ready)
-		rows.append({"color": r.color, "team": r.team, "size": r.size, "planned": planned, "done": cut,
+		rows.append({"color": color, "team": team, "size": size, "planned": planned, "done": cut,
 			"pending": max(min(came, planned) - cut, 0)})
+	rows.sort(key=lambda r: (r["color"], r["team"] or "", order.get(r["size"], 0)))
 	return rows, before
 
 
 @frappe.whitelist()
 def detail(operation, kind, customer_order, plm=None):
-	"""What can be entered for one order: sizes with their pending pieces, or the bundles waiting."""
+	"""What can be entered for one order, and how: quantities per color and size, or bundles to scan."""
+	mode = tracking_mode(customer_order)
 	if kind == "fabric":
 		rows, before = fabric_rows(operation, customer_order)
-		return {"rows": rows, "before": before}
+		return {"mode": QUANTITY, "rows": rows, "before": before}
 	if kind == "cutting":
 		rows, before = cutting_rows(customer_order, plm)
-		return {"bundle_size": BUNDLE_SIZE, "rows": rows, "before": before}
+		return {"mode": mode, "bundle_size": pieces_per_bundle(), "rows": rows, "before": before}
+	if mode == QUANTITY:
+		rows = piece_rows(plm, operation)
+		return {"mode": mode, "rows": rows, "before": rows[0]["before"] if rows else None}
 	filters = {"next_operation": operation, "status": ["not in", ["Cancelled", "Completed"]], "customer_order": customer_order}
 	if plm:
 		filters["plm"] = plm
 	return {
+		"mode": mode,
 		"bundles": frappe.get_all(
 			"Bundle",
 			filters=filters,
 			fields=["name", "color", "team", "size", "qty", "bundle_no", "last_operation"],
 			order_by="color, size, bundle_no",
-		)
+		),
 	}
 
 
@@ -271,9 +307,24 @@ def book_fabric(operation, customer_order, rows):
 
 
 @frappe.whitelist()
+def book_pieces(operation, customer_order, plm, rows):
+	"""Quantity mode: the pieces done per color, team and size at Cutting or any later operation."""
+	frappe.has_permission("Production Booking", "create", throw=True)
+	booking = frappe.new_doc("Production Booking")
+	booking.update({"customer_order": customer_order, "plm": plm, "operation": operation, "posting_date": nowdate()})
+	for r in json.loads(rows):
+		if cint(r.get("qty")) > 0:
+			booking.append("items", {"color": r["color"], "team": r.get("team"), "size": r["size"], "qty": cint(r["qty"])})
+	booking.insert()
+	return submit(booking)
+
+
+@frappe.whitelist()
 def book_cutting(customer_order, plm, rows):
-	"""Save a cutting: per color and size the pieces cut and how many bundles they were tied into."""
+	"""Bundle Scanning mode: per color and size the pieces cut and how many bundles they were tied into."""
 	frappe.has_permission("Cutting Entry", "create", throw=True)
+	if tracking_mode(customer_order) != BUNDLES:
+		frappe.throw(_("{0} is booked by quantity: enter the pieces cut, no bundles.").format(customer_order))
 	ready = {(r["color"], r["team"] or "", r["size"]): r["pending"] for r in cutting_rows(customer_order, plm)[0]}
 	entry = frappe.new_doc("Cutting Entry")
 	entry.update({"customer_order": customer_order, "plm": plm, "posting_date": nowdate()})
@@ -284,7 +335,7 @@ def book_cutting(customer_order, plm, rows):
 		if pcs > ready.get((r["color"], r.get("team") or "", r["size"]), 0):
 			frappe.throw(_("{0} {1}: {2} pcs is more than the {3} ready to cut.").format(
 				r["color"], r["size"], pcs, ready.get((r["color"], r.get("team") or "", r["size"]), 0)))
-		n = max(min(n or math.ceil(pcs / BUNDLE_SIZE), pcs), 1)
+		n = max(min(n or math.ceil(pcs / pieces_per_bundle()), pcs), 1)
 		base, extra = divmod(pcs, n)
 		for i in range(n):
 			entry.append("bundles", {"color": r["color"], "team": r.get("team"), "size": r["size"], "qty": base + (1 if i < extra else 0)})

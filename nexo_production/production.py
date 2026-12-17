@@ -410,7 +410,7 @@ def allow_zero_rate_in_production(doc, method=None):
 			row.allow_zero_valuation_rate = 1
 
 
-BACKGROUND_SUBMIT = ("Cutting Entry", "Master Production Tool")
+BACKGROUND_SUBMIT = ("Cutting Entry", "Master Production Tool", "Production Booking")
 SUBMIT_STOPPED_AFTER = 300  # seconds without a new Stock Entry
 
 

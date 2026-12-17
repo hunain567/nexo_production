@@ -1,0 +1,63 @@
+{
+ "doctype": "DocType",
+ "name": "Production Settings",
+ "module": "Nexo Production",
+ "custom": 0,
+ "engine": "InnoDB",
+ "creation": "2026-12-17 17:00:00",
+ "modified": "2026-12-17 17:00:00",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "issingle": 1,
+ "track_changes": 1,
+ "fields": [
+  {
+   "fieldname": "production_tracking",
+   "fieldtype": "Select",
+   "label": "Production Tracking",
+   "options": "Quantity\nBundle Scanning",
+   "default": "Quantity",
+   "reqd": 1,
+   "description": "Quantity: each department enters the pieces done per color and size, no bundles. Bundle Scanning: Cutting makes bundles with tickets and every later department books by scanning them. An order keeps the way it was cut, so changing this only affects orders not cut yet."
+  },
+  {
+   "fieldname": "pieces_per_bundle",
+   "fieldtype": "Int",
+   "label": "Pieces per Bundle",
+   "default": "25",
+   "depends_on": "eval:doc.production_tracking=='Bundle Scanning'",
+   "description": "Suggested on the cutting screen; the cutter can change it."
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Manufacturing Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Manufacturing User",
+   "read": 1
+  }
+ ],
+ "field_order": [
+  "production_tracking",
+  "pieces_per_bundle"
+ ]
+}

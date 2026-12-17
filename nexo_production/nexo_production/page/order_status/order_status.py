@@ -9,6 +9,7 @@ from frappe.utils import cint, date_diff, flt, getdate, nowdate
 
 from nexo_production.nexo_production.doctype.customer_order.customer_order import production_status
 from nexo_production.nexo_production.doctype.plm.plm import operation_stages
+from nexo_production.piece_progress import done_by_style, waiting_pieces
 
 OPEN = ("Draft", "Confirmed", "In Production")
 PAGE = 40
@@ -126,18 +127,10 @@ class Lookup:
 			pluck="parent", distinct=True))
 
 		values = {"names": names}
-		# pieces: bundle scans from Cutting on
-		self.scanned = {}
-		for r in frappe.db.sql(
-			"""select b.customer_order, b.style, bo.operation, sum(bo.qty) as qty
-			from `tabBundle Operation` bo join `tabBundle` b on b.name = bo.parent
-			where b.customer_order in %(names)s and b.status != 'Cancelled'
-			group by b.customer_order, b.style, bo.operation""",
-			values,
-			as_dict=True,
-		):
-			self.scanned[(r.customer_order, r.style, r.operation)] = flt(r.qty)
-		# where the cut pieces are lying now: open bundles by the department they wait for
+		# pieces from Cutting on: bundle scans or quantity bookings, whichever way the order is booked
+		self.scanned = {key: flt(d.qty) for key, d in done_by_style(names).items()}
+		# where the cut pieces are lying now: open bundles by the department they wait for, or for orders
+		# booked by quantity what one department has finished and the next has not
 		self.lying = {}
 		for r in frappe.db.sql(
 			"""select customer_order, next_operation as operation, sum(qty) as qty from `tabBundle`
@@ -148,6 +141,9 @@ class Lookup:
 			as_dict=True,
 		):
 			self.lying.setdefault(r.customer_order, {})[r.operation] = flt(r.qty)
+		for (co, _style, op), qty in waiting_pieces(names).items():
+			ops = self.lying.setdefault(co, {})
+			ops[op] = ops.get(op, 0) + qty
 		# fabric steps before Cutting (booked in kg, not scanned): their SKUs' in-house Work Orders and
 		# outsourced subcontracting POs / orders of the order, as fabric_progress reads them for one order
 		fabric_ops = {}
