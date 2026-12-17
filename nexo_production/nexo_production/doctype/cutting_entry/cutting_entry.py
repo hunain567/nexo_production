@@ -4,12 +4,11 @@ from frappe.model.document import Document
 from frappe.utils import cint
 
 from nexo_production.production import (
-	allocate,
-	book_work_order,
+	cancel_pending,
 	cancel_stock_entries,
-	check_work_order_inputs,
 	cutting_operation,
 	operation_skus,
+	post_booking,
 )
 
 
@@ -45,32 +44,27 @@ class CuttingEntry(Document):
 		self.total_bundles = len(self.get("bundles") or [])
 
 	def bookings(self):
-		"""(work order, qty) for every part's Cutting SKU of every size row."""
+		"""(row, SKU, qty) for every part's Cutting SKU of every size row."""
 		plm = frappe.get_doc("PLM", self.plm)
-		out, missing = [], []
+		out = []
 		for row in self.items:
 			skus = operation_skus(plm, self.operation, row.color, row.team, row.size)
 			if not skus:
 				frappe.throw(_("No {0} SKUs for {1} {2}. Click Create > SKUs on {3}.").format(self.operation, row.color, row.size, self.plm))
-			for item in skus:
-				allocations = allocate(item, self.customer_order, cint(row.cut_qty))
-				if not allocations:
-					missing.append(item)
-				out += [(row, wo, qty) for wo, qty in allocations]
-		if missing:
-			frappe.throw(_("No Work Order for: {0}. Make Work Orders from the Customer Order (Create > Work Orders).").format(", ".join(missing)))
+			out += [(row, item, cint(row.cut_qty)) for item in skus]
 		return out
 
 	def before_submit(self):
 		if not self.get("bundles"):
 			frappe.throw(_("Click Enter Bundles and enter at least one bundle."))
-		check_work_order_inputs([(wo, qty) for _row, wo, qty in self.bookings()])
 
 	def on_submit(self):
 		entries = {}
-		for row, wo, qty in self.bookings():
-			se = book_work_order(wo, qty, self.posting_date, cutting_entry=self.name)
-			entries.setdefault(row.name, []).append(se)
+		for row, item, qty in self.bookings():
+			entries.setdefault(row.name, []).extend(
+				post_booking(item, self.customer_order, qty, self.posting_date, (self.doctype, self.name), self.operation,
+					cutting_entry=self.name)
+			)
 
 		for b in self.bundles:
 			row = next(r for r in self.items if (r.color, r.team or "", r.size) == (b.color, b.team or "", b.size))
@@ -109,6 +103,7 @@ class CuttingEntry(Document):
 		scanned = [b for b in bundles if frappe.db.count("Bundle Operation", {"parent": b}) > 1]
 		if scanned:
 			frappe.throw(_("These bundles are already scanned in later operations; undo those scans first: {0}").format(", ".join(scanned)))
+		cancel_pending(self.doctype, self.name)
 		cancel_stock_entries(frappe.get_all("Stock Entry", filters={"cutting_entry": self.name, "docstatus": 1}, pluck="name"))
 		for b in bundles:
 			frappe.db.set_value("Bundle", b, {"status": "Cancelled", "next_operation": None})

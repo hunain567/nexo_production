@@ -171,6 +171,9 @@ def step_done(customer_order, operation):
 		where docstatus = 1 and customer_order = %s and production_operation = %s""",
 		(customer_order, operation),
 	)[0]
+	done = flt(done) + flt(frappe.db.sql(
+		"""select sum(qty) from `tabPending Stock Entry` where status = 'Pending' and customer_order = %s and operation = %s""",
+		(customer_order, operation))[0][0])
 	return pieces, (flt(done) / flt(qty) if flt(qty) else 0)
 
 
@@ -282,8 +285,9 @@ def submit(doc):
 	"""Submit now, or in the background when it makes many stock entries."""
 	if doc.doctype in BACKGROUND_SUBMIT and len(doc.bookings()) > BACKGROUND_AFTER:
 		return {"name": doc.name, "background": True, "message": submit_in_background(doc.doctype, doc.name)}
+	frappe.flags.nexo_held = 0
 	doc.submit()
-	return {"name": doc.name, "background": False}
+	return {"name": doc.name, "background": False, "held": cint(frappe.flags.nexo_held)}
 
 
 @frappe.whitelist()

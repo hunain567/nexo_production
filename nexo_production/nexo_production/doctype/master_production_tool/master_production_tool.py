@@ -4,10 +4,10 @@ from frappe.model.document import Document
 from frappe.utils import flt
 
 from nexo_production.production import (
-	allocate,
-	book_work_order,
+	cancel_pending,
 	cancel_stock_entries,
-	check_work_order_inputs,
+	held_qty,
+	post_booking,
 	work_orders_for,
 )
 
@@ -90,7 +90,7 @@ class MasterProductionTool(Document):
 			if per_size:
 				continue
 			planned = sum(flt(wo.qty) for wo in wos)
-			produced = sum(flt(wo.produced_qty) for wo in wos)
+			produced = sum(flt(wo.produced_qty) for wo in wos) + held_qty([self.customer_order]).get((self.customer_order, row["item"]), 0)
 			self.append(
 				"items",
 				{
@@ -161,31 +161,22 @@ class MasterProductionTool(Document):
 				)
 		return out
 
-	def before_submit(self):
-		self.check_input_stock()
-
 	def bookings(self):
-		"""(row, work order, qty) per row: a SKU's qty is spread over all its Work Orders.
-		Rows booked per size are entered in pieces and turned into the SKU's own unit here."""
-		result = []
-		for row in self.items:
-			qty = flt(row.qty) * qty_per_piece(row) if row.finished_item else flt(row.qty)
-			for wo, wo_qty in allocate(row.item, self.customer_order, qty):
-				result.append((row, wo, wo_qty))
-		return result
-
-	def check_input_stock(self):
-		check_work_order_inputs([(wo, qty) for _row, wo, qty in self.bookings()])
+		"""(row, SKU, qty) per row. Rows booked per size are entered in pieces and turned into the SKU's
+		own unit here; the qty is spread over the SKU's Work Orders when it is posted."""
+		return [
+			(row, row.item, flt(row.qty) * qty_per_piece(row) if row.finished_item else flt(row.qty))
+			for row in self.items
+		]
 
 	def on_submit(self):
-		entries = {}
-		for row, wo, qty in self.bookings():
-			se = book_work_order(wo, qty, self.posting_date, master_production_tool=self.name)
-			entries.setdefault(row.name, []).append(se)
-		for row in self.items:
-			row.db_set("stock_entry", (entries.get(row.name) or [None])[0])
+		for row, item, qty in self.bookings():
+			entries = post_booking(item, self.customer_order, qty, self.posting_date, (self.doctype, self.name),
+				self.operation, master_production_tool=self.name)
+			row.db_set("stock_entry", entries[0] if entries else None)
 
 	def on_cancel(self):
+		cancel_pending(self.doctype, self.name)
 		cancel_stock_entries(
 			frappe.get_all("Stock Entry", filters={"master_production_tool": self.name, "docstatus": 1}, pluck="name", order_by="creation asc")
 		)

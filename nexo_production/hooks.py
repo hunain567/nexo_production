@@ -15,7 +15,13 @@ jinja = {"methods": ["nexo_production.production.code128_svg", "nexo_production.
 
 doc_events = {
 	"Style": {"validate": "nexo_production.production.set_style_markers"},
-	"Stock Entry": {"validate": "nexo_production.production.allow_zero_rate_in_production"},
+	"Stock Entry": {
+		"validate": "nexo_production.production.allow_zero_rate_in_production",
+		"on_submit": "nexo_production.production.queue_pending",
+	},
+	# stock coming in, or a Work Order made, may free production that is waiting for its Stock Entry
+	"Purchase Receipt": {"on_submit": "nexo_production.production.queue_pending"},
+	"Work Order": {"on_submit": "nexo_production.production.queue_pending"},
 	"Sales Order": {
 		"on_cancel": "nexo_production.production.unlink_from_customer_order",
 		"on_trash": "nexo_production.production.unlink_from_customer_order",
@@ -28,6 +34,8 @@ doc_events = {
 
 # Learning events are history: a draft import (or another record they name) can still be deleted, and its
 # events are kept.
+scheduler_events = {"hourly": ["nexo_production.production.run_pending"]}
+
 ignore_links_on_delete = ["Customer Order Import Learning Event"]
 
 doctype_js = {

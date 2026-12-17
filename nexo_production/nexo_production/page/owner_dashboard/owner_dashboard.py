@@ -166,6 +166,16 @@ def operation_matrix(names, route, orders, scans):
 		{"names": names},
 		as_dict=True,
 	)
+	held = {}
+	for h in frappe.db.sql(
+		"""select customer_order, operation, sum(qty) as qty from `tabPending Stock Entry`
+		where status = 'Pending' and customer_order in %(names)s group by customer_order, operation""",
+		{"names": names},
+		as_dict=True,
+	):
+		held[(h.customer_order, h.operation)] = flt(h.qty)
+	for r in rows:
+		r.produced = flt(r.produced) + held.get((r.customer_order, r.operation), 0)
 	cells = {}
 	for r in rows:
 		cells.setdefault(r.customer_order, {})[r.operation] = (

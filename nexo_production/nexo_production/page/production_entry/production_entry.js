@@ -22,6 +22,7 @@ class ProductionEntry {
 		page.set_secondary_action(__("Refresh"), () => this.load_waiting());
 		if (frappe.user.has_role(["System Manager", "Manufacturing Manager"])) {
 			page.add_menu_item(__("Production Settings"), () => frappe.set_route("Form", "Production Settings"));
+			page.add_menu_item(__("Pending Stock Entries"), () => frappe.set_route("List", "Pending Stock Entry", { status: "Pending" }));
 		}
 		this.$body = $(`<div class="pe">${PE_STYLE}
 			<div class="pe-ops" role="tablist" aria-label="${__("Department")}"></div>
@@ -297,6 +298,9 @@ class ProductionEntry {
 				const m = r.message || {};
 				if (m.background) frappe.show_alert({ message: m.message, indicator: "blue" }, 8);
 				else frappe.show_alert({ message: __("{0} saved.", [m.name]), indicator: "green" });
+				if (m.held && frappe.user.has_role(["Manufacturing Manager", "System Manager"])) {
+					frappe.show_alert({ message: __("Stock entries waiting for material: {0}. They will post by themselves (see Pending Stock Entry).", [m.held]), indicator: "orange" }, 10);
+				}
 				if (call.method === "book_cutting" && m.name) {
 					window.open(`/printview?doctype=${encodeURIComponent("Cutting Entry")}&name=${encodeURIComponent(m.name)}&trigger_print=1&no_letterhead=1`, "_blank");
 				}

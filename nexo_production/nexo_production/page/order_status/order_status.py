@@ -10,6 +10,7 @@ from frappe.utils import cint, date_diff, flt, getdate, nowdate
 from nexo_production.nexo_production.doctype.customer_order.customer_order import production_status
 from nexo_production.nexo_production.doctype.plm.plm import operation_stages
 from nexo_production.piece_progress import done_by_style, waiting_pieces
+from nexo_production.production import held_qty
 
 OPEN = ("Draft", "Confirmed", "In Production")
 PAGE = 40
@@ -185,6 +186,11 @@ class Lookup:
 					f = self.booked.setdefault((r.customer_order, r.item), {})
 					f[kind] = flt(r.qty)
 					f[kind + "_done"] = flt(r.done)
+			# booked and waiting for its Stock Entry counts as done
+			for (co, item), qty in held_qty(names).items():
+				if item in items:
+					f = self.booked.setdefault((co, item), {})
+					f["wo_done"] = f.get("wo_done", 0) + qty
 
 	def fabric(self, customer_order, plm, operation):
 		"""Planned and done qty of a fabric step for the order: in-house qty plus the outsourced qty

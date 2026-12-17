@@ -3,7 +3,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import flt, getdate, now_datetime
 
-from nexo_production.production import default_company, item_warehouse, set_work_order_stores
+from nexo_production.production import default_company, held_qty, item_warehouse, set_work_order_stores
 
 # Statuses in which a change to Style Detail is a revision that flows to the PLMs.
 OPEN_STATUSES = ("Confirmed", "In Production")
@@ -550,6 +550,8 @@ def fabric_progress(customer_order, plm, operation):
 		where customer_order = %s and docstatus = 1 and production_item in %s""",
 		(customer_order, items),
 	)[0]
+	held = held_qty([customer_order])
+	wo = (wo[0], flt(wo[1]) + sum(held.get((customer_order, i), 0) for i in items), wo[2])
 	# outsourced: the subcontracting Purchase Order carries the SKU as fg_item; what came back is on the
 	# Subcontracting Order made from it
 	po_qty = flt(

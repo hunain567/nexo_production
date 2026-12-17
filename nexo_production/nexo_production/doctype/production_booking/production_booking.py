@@ -5,11 +5,10 @@ from frappe.utils import cint
 
 from nexo_production.piece_progress import BUNDLES, piece_route, piece_rows, tracking_mode
 from nexo_production.production import (
-	allocate,
-	book_work_order,
+	cancel_pending,
 	cancel_stock_entries,
-	check_work_order_inputs,
 	operation_skus,
+	post_booking,
 )
 
 
@@ -61,32 +60,25 @@ class ProductionBooking(Document):
 		)
 
 	def bookings(self):
-		"""(row, work order, qty) for every SKU the operation makes for each row. None when outsourced:
-		an outsourced step is only recorded; its stock moves with the subcontracting documents."""
+		"""(row, SKU, qty) for every SKU the operation makes for each row. None when outsourced: an outsourced
+		step is only recorded; its stock moves with the subcontracting documents."""
 		if self.outsourced():
 			return []
 		plm = frappe.get_cached_doc("PLM", self.plm)
-		out, missing = [], []
+		out = []
 		for row in self.items:
 			skus = operation_skus(plm, self.operation, row.color, row.team, row.size)
 			if not skus:
 				frappe.throw(_("No {0} SKUs for {1} {2} in {3}.").format(self.operation, row.color, row.size, self.plm))
-			for item in skus:
-				allocations = allocate(item, self.customer_order, cint(row.qty))
-				if not allocations:
-					missing.append(item)
-				out += [(row, wo, qty) for wo, qty in allocations]
-		if missing:
-			frappe.throw(_("No Work Order for {0}. Make Work Orders from the Customer Order.").format(", ".join(missing)))
+			out += [(row, item, cint(row.qty)) for item in skus]
 		return out
-
-	def before_submit(self):
-		check_work_order_inputs([(wo, qty) for _row, wo, qty in self.bookings()])
 
 	def on_submit(self):
 		entries = {}
-		for row, wo, qty in self.bookings():
-			entries.setdefault(row.name, []).append(book_work_order(wo, qty, self.posting_date))
+		for row, item, qty in self.bookings():
+			entries.setdefault(row.name, []).extend(
+				post_booking(item, self.customer_order, qty, self.posting_date, (self.doctype, self.name), self.operation)
+			)
 		for row in self.items:
 			row.db_set("stock_entries", "\n".join(entries.get(row.name, [])))
 
@@ -94,4 +86,5 @@ class ProductionBooking(Document):
 		names = []
 		for row in self.items:
 			names += [s for s in (row.stock_entries or "").split("\n") if s]
+		cancel_pending(self.doctype, self.name)
 		cancel_stock_entries(names)

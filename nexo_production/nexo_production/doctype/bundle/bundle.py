@@ -4,12 +4,11 @@ from frappe.model.document import Document
 from frappe.utils import now_datetime, nowdate
 
 from nexo_production.production import (
-	allocate,
-	book_work_order,
+	cancel_pending,
 	cancel_stock_entries,
-	check_work_order_inputs,
 	operation_skus,
 	plm_route,
+	post_booking,
 )
 
 
@@ -47,16 +46,12 @@ class Bundle(Document):
 		entries = []
 		if route[operation].operation_type != "Outsourced":
 			plm = frappe.get_doc("PLM", self.plm)
-			bookings = []
-			for item in operation_skus(plm, operation, self.color, self.team, self.size):
-				allocations = allocate(item, self.customer_order, self.qty)
-				if not allocations:
-					frappe.throw(_("No Work Order for {0}. Make Work Orders from the Customer Order.").format(item))
-				bookings += allocations
-			if not bookings:
+			skus = operation_skus(plm, operation, self.color, self.team, self.size)
+			if not skus:
 				frappe.throw(_("No {0} SKUs for this bundle in {1}.").format(operation, self.plm))
-			check_work_order_inputs(bookings)
-			entries = [book_work_order(wo, qty, posting_date or nowdate(), bundle=self.name) for wo, qty in bookings]
+			for item in skus:
+				entries += post_booking(item, self.customer_order, self.qty, posting_date or nowdate(), (self.doctype, self.name),
+					operation, bundle=self.name)
 
 		self.append(
 			"operations",
@@ -77,6 +72,7 @@ class Bundle(Document):
 		if len(self.operations) <= 1:
 			frappe.throw(_("Only the Cutting is booked. Cancel the Cutting Entry to undo it."))
 		last = self.operations[-1]
+		cancel_pending(self.doctype, self.name, last.operation)
 		cancel_stock_entries([s for s in (last.stock_entries or "").split("\n") if s])
 		self.remove(last)
 		self.set_next_operation()

@@ -6,7 +6,7 @@ from contextlib import contextmanager
 
 import frappe
 from frappe import _
-from frappe.utils import flt
+from frappe.utils import cint, flt
 
 
 def default_company():
@@ -205,9 +205,9 @@ def allocate(item_code, customer_order, qty):
 	return [tuple(x) for x in out]
 
 
-def check_work_order_inputs(bookings):
-	"""bookings: [(work_order, qty)]. Each operation consumes the previous operation's output, so stop
-	with a clear message when that output (or a raw material) is not in its store yet."""
+def short_inputs(bookings):
+	"""bookings: [(work_order, qty)]. Each operation consumes the previous operation's output: a line per
+	input (or raw material) that is not in its store in the quantity needed."""
 	need = {}
 	for work_order, qty in bookings:
 		wo_qty = flt(frappe.db.get_value("Work Order", work_order, "qty")) or 1
@@ -234,8 +234,24 @@ def check_work_order_inputs(bookings):
 				item_code, round(qty, 3), warehouse, round(in_stock, 3), how
 			)
 		)
+	return short
+
+
+def check_work_order_inputs(bookings):
+	"""Stop with a clear message when an input is not in its store yet."""
+	short = short_inputs(bookings)
 	if short:
 		frappe.throw("<br>".join(short), title=_("Input not in store yet"))
+
+
+def fit_work_order(work_order, qty):
+	"""A booking may go past a Work Order's qty (pieces turned into meters round up, or more pieces made than
+	planned). The pieces were made, so the Work Order grows to take them instead of stopping the user."""
+	wo = frappe.db.get_value("Work Order", work_order, ["qty", "produced_qty"], as_dict=True)
+	allowance = flt(frappe.db.get_single_value("Manufacturing Settings", "overproduction_percentage_for_work_order"))
+	total = flt(wo.produced_qty) + flt(qty)
+	if total > flt(wo.qty) * (1 + allowance / 100) + 1e-9:
+		frappe.db.set_value("Work Order", work_order, "qty", round(total, 6), update_modified=False)
 
 
 def book_work_order(work_order, qty, posting_date=None, **links):
@@ -245,6 +261,7 @@ def book_work_order(work_order, qty, posting_date=None, **links):
 
 	if frappe.db.get_value("Work Order", work_order, "docstatus") == 0:
 		frappe.get_doc("Work Order", work_order).submit()
+	fit_work_order(work_order, qty)
 	se = frappe.get_doc(make_stock_entry(work_order, "Manufacture", qty))
 	if posting_date:
 		se.set_posting_time = 1
@@ -256,6 +273,144 @@ def book_work_order(work_order, qty, posting_date=None, **links):
 	if frappe.flags.after_production_booking:
 		frappe.flags.after_production_booking()
 	return se.name
+
+
+class WaitingForStock(Exception):
+	"""The entry cannot be made yet; the message says what it is waiting for."""
+
+
+def make_entries(item_code, customer_order, qty, posting_date=None, links=None):
+	"""Manufacture Stock Entries for qty of a SKU over its Work Orders, or WaitingForStock."""
+	allocations = allocate(item_code, customer_order, qty)
+	if not allocations:
+		raise WaitingForStock(_("No Work Order for {0} yet. Make Work Orders from the Customer Order.").format(item_code))
+	short = short_inputs(allocations)
+	if short:
+		raise WaitingForStock("\n".join(frappe.utils.strip_html(s) for s in short))
+	return [book_work_order(wo, q, posting_date, **(links or {})) for wo, q in allocations]
+
+
+def try_entries(item_code, customer_order, qty, posting_date=None, links=None):
+	"""(stock entry names, None) or ([], reason). Anything that fails is rolled back, so the booking that
+	called it still goes through."""
+	frappe.db.savepoint("nexo_stock_entry")
+	try:
+		return make_entries(item_code, customer_order, qty, posting_date, links), None
+	except Exception as e:
+		frappe.db.rollback(save_point="nexo_stock_entry")
+		frappe.clear_messages()
+		if isinstance(e, WaitingForStock):
+			return [], str(e)
+		if not isinstance(e, frappe.ValidationError):
+			frappe.log_error(title=f"Production stock entry for {item_code}")
+		return [], frappe.utils.strip_html(str(e)) or e.__class__.__name__
+
+
+def post_booking(item_code, customer_order, qty, posting_date=None, reference=None, operation=None, **links):
+	"""Book qty of a SKU. The user never gets stopped by stock or Work Orders: when the Stock Entry cannot be
+	made now it is kept as a Pending Stock Entry and made as soon as it can. Returns the entries made now."""
+	if flt(qty) <= 0:
+		return []
+	names, reason = try_entries(item_code, customer_order, qty, posting_date, links)
+	if names:
+		return names
+	frappe.get_doc(
+		{
+			"doctype": "Pending Stock Entry",
+			"status": "Pending",
+			"customer_order": customer_order,
+			"operation": operation or frappe.db.get_value("Item", item_code, "production_operation"),
+			"item_code": item_code,
+			"qty": flt(qty),
+			"posting_date": posting_date or frappe.utils.nowdate(),
+			"reference_doctype": reference[0] if reference else None,
+			"reference_name": reference[1] if reference else None,
+			"links": frappe.as_json(links or {}),
+			"reason": reason,
+			"last_try": frappe.utils.now_datetime(),
+		}
+	).insert(ignore_permissions=True)
+	frappe.flags.nexo_held = cint(frappe.flags.nexo_held) + 1
+	return []
+
+
+def post_pending(names=None):
+	"""Make the Stock Entries of Pending Stock Entries that can be made now, oldest first. One step's entry
+	puts the pieces in the next step's store, so it goes round again while that frees more."""
+	filters = {"status": "Pending"}
+	if names:
+		filters["name"] = ["in", names]
+	posted = 0
+	while True:
+		progress = False
+		for name in frappe.get_all("Pending Stock Entry", filters=filters, pluck="name", order_by="creation asc"):
+			doc = frappe.get_doc("Pending Stock Entry", name)
+			links = frappe.parse_json(doc.links or "{}")
+			links["remarks"] = _("Booked on {0} by {1}").format(frappe.format(doc.posting_date, "Date"), doc.owner)
+			entries, reason = try_entries(doc.item_code, doc.customer_order, doc.qty, None, links)
+			if entries:
+				doc.db_set({"status": "Posted", "stock_entries": "\n".join(entries), "posted_on": frappe.utils.now_datetime(),
+					"reason": None, "last_try": frappe.utils.now_datetime()})
+				posted += 1
+				progress = True
+			else:
+				doc.db_set({"reason": reason, "last_try": frappe.utils.now_datetime()}, update_modified=False)
+			frappe.db.commit()
+		if not progress:
+			break
+	return posted
+
+
+@frappe.whitelist()
+def post_pending_now():
+	frappe.only_for(("Manufacturing Manager", "System Manager"))
+	posted = post_pending()
+	return {"posted": posted, "waiting": frappe.db.count("Pending Stock Entry", {"status": "Pending"})}
+
+
+def run_pending():
+	"""Background job and scheduler: as Administrator, since a store user's receipt can free them."""
+	if not frappe.db.exists("Pending Stock Entry", {"status": "Pending"}):
+		return
+	user = frappe.session.user
+	frappe.set_user("Administrator")
+	try:
+		post_pending()
+	finally:
+		frappe.set_user(user)
+
+
+def queue_pending(doc=None, method=None):
+	"""After stock comes in (a receipt, another step's production, a new Work Order), try the pending entries."""
+	if frappe.flags.in_patch or frappe.flags.in_install or frappe.flags.in_migrate:
+		return
+	if not frappe.db.exists("Pending Stock Entry", {"status": "Pending"}):
+		return
+	frappe.enqueue("nexo_production.production.run_pending", queue="short", job_id="nexo_post_pending",
+		deduplicate=True, enqueue_after_commit=True)
+
+
+def cancel_pending(reference_doctype, reference_name, operation=None):
+	"""A booking is cancelled: its entries made later are cancelled and those still waiting are dropped."""
+	filters = {"reference_doctype": reference_doctype, "reference_name": reference_name, "status": ["!=", "Cancelled"]}
+	if operation:
+		filters["operation"] = operation
+	for doc in frappe.get_all("Pending Stock Entry", filters=filters, fields=["name", "status", "stock_entries"], order_by="creation desc"):
+		if doc.status == "Posted":
+			cancel_stock_entries([s for s in (doc.stock_entries or "").split("\n") if s])
+		frappe.db.set_value("Pending Stock Entry", doc.name, "status", "Cancelled")
+
+
+def held_qty(customer_orders):
+	"""{(customer order, item): qty} booked but still waiting for its Stock Entry. Counted as done, as the
+	department has done the work."""
+	if not customer_orders:
+		return {}
+	out = {}
+	for r in frappe.get_all("Pending Stock Entry", filters={"status": "Pending", "customer_order": ["in", list(customer_orders)]},
+		fields=["customer_order", "item_code", "qty"]):
+		out[(r.customer_order, r.item_code)] = out.get((r.customer_order, r.item_code), 0) + flt(r.qty)
+	return out
 
 
 def cancel_stock_entries(names):
