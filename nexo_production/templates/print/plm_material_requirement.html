@@ -1,0 +1,97 @@
+{%- set s = plm_material_sheet(doc.name) -%}
+{%- set cols = 7 if s.has_rates else 5 -%}
+<style>
+	@page { size: A4 portrait; margin: 8mm; }
+	@media screen {
+		.print-format { width: 8.27in !important; max-width: 8.27in !important; padding: 0.3in !important; min-height: 0 !important; }
+	}
+	.print-format { padding-top: 0 !important; }
+	.mr, .mr td, .mr th, .mr div, .mr span { font-family: "Poppins", "Segoe UI", Arial, Helvetica, sans-serif !important; color: #000; line-height: 1.3 !important; }
+	.mr { font-size: 9.5px !important; }
+	.mr table { width: 100%; border-collapse: collapse; margin: 0 !important; }
+	.mr .company { text-align: center; font-size: 17px !important; font-weight: bold; letter-spacing: .5px; }
+	.mr .bar td { font-size: 9.5px !important; font-weight: bold; padding: 1px 0 !important; border: none !important; vertical-align: bottom !important; }
+	.mr .bar .title { text-align: center; font-size: 10.5px !important; }
+	.mr .items th { border-top: 2px solid #000 !important; border-bottom: 2px solid #000 !important; padding: 3px 4px !important;
+		font-size: 9.5px !important; font-weight: bold; text-align: center; }
+	.mr .items td { border: 1px solid #000 !important; padding: 2px 4px !important; font-size: 8.5px !important; vertical-align: middle !important; }
+	.mr .items .group td { border: none !important; padding: 12px 0 3px !important; font-size: 10.5px !important; font-weight: bold; }
+	.mr .items .sub td { border: none !important; border-top: 1.5px solid #000 !important; font-weight: bold; font-size: 9px !important; }
+	.mr .items .grand td { border: none !important; border-top: 2px solid #000 !important; border-bottom: 2px solid #000 !important;
+		font-weight: bold; font-size: 10px !important; padding: 4px !important; }
+	.mr .c { text-align: center; } .mr .r { text-align: right; }
+	.mr .items tr { page-break-inside: avoid; }
+	.mr .muted { color: #444 !important; font-weight: normal; }
+</style>
+<div class="mr">
+	<div class="company">{{ (s.company or "") | upper }}</div>
+	<table class="bar">
+		<tr>
+			<td style="width:38%">{{ _("Customer PO") }}: {{ doc.customer_po_number or "" }} | {{ _("Style") }}: {{ doc.style or "" }}</td>
+			<td class="title" style="width:30%">{{ _("BOM") }}</td>
+			<td class="r" style="width:32%">{{ frappe.utils.formatdate(frappe.utils.nowdate(), "dd-MMM-yy") }}</td>
+		</tr>
+	</table>
+	<table class="items">
+		<thead>
+			<tr>
+				<th style="width:5%">{{ _("Sr#") }}</th>
+				<th style="width:13%">{{ _("Item Code") }}</th>
+				<th>{{ _("Item Name") }}</th>
+				<th style="width:7%">{{ _("UOM") }}</th>
+				<th style="width:11%" class="r">{{ _("Qty") }}</th>
+				{% if s.has_rates %}
+				<th style="width:9%" class="r">{{ _("Rate") }}</th>
+				<th style="width:11%" class="r">{{ _("Amount") }}</th>
+				{% endif %}
+			</tr>
+		</thead>
+		<tbody>
+			<tr class="group">
+				<td colspan="{{ cols - 1 }}">
+					{{ doc.name }} &nbsp; {{ s.customer or doc.customer or "" }} &nbsp;
+					{{ _("Customer PO") }}: {{ doc.customer_po_number or "" }} &nbsp; {{ _("Style") }}: {{ doc.style or "" }}{% if doc.style_name %} - {{ doc.style_name }}{% endif %}
+				</td>
+				<td class="r">{{ frappe.utils.fmt_money(doc.total_planned_qty or doc.total_order_qty or 0, precision=0) }} {{ _("Pcs") }}</td>
+			</tr>
+			{% for g in s.groups %}
+			<tr class="group">
+				<td colspan="{{ cols - 1 }}">{{ _(g.label) }}</td>
+				<td class="r">{{ g["items"] | length }} {{ _("Items") }}</td>
+			</tr>
+			{% for i in g["items"] %}
+			<tr>
+				<td class="c">{{ loop.index }}</td>
+				<td>{{ i.item }}</td>
+				<td>{{ i.item_name }}</td>
+				<td class="c">{{ i.uom or "" }}</td>
+				<td class="r">{{ frappe.utils.fmt_money(i.qty, precision=3 if g.label == "Fabric" else 0) }}</td>
+				{% if s.has_rates %}
+				<td class="r">{{ frappe.utils.fmt_money(i.rate, precision=2) }}</td>
+				<td class="r">{{ frappe.utils.fmt_money(i.amount, precision=2) }}</td>
+				{% endif %}
+			</tr>
+			{% endfor %}
+			{% if s.has_rates %}
+			<tr class="sub">
+				<td colspan="{{ cols - 1 }}" class="r">{{ _("{0} Cost").format(_(g.label)) }}</td>
+				<td class="r">{{ frappe.utils.fmt_money(g.cost, precision=2) }}</td>
+			</tr>
+			{% endif %}
+			{% endfor %}
+			{% if not s.groups %}
+			<tr><td colspan="{{ cols }}" class="c muted">{{ _("No raw material yet. Fill the PLM's parts, accessories and packing, then save.") }}</td></tr>
+			{% endif %}
+			{% if s.has_rates %}
+			<tr class="grand">
+				<td colspan="{{ cols - 1 }}" class="r">{{ _("Total Material Cost") }}</td>
+				<td class="r">{{ frappe.utils.fmt_money(doc.total_material_cost or 0, precision=2) }}</td>
+			</tr>
+			<tr class="grand">
+				<td colspan="{{ cols - 1 }}" class="r">{{ _("Cost per Piece") }}</td>
+				<td class="r">{{ frappe.utils.fmt_money(doc.cost_per_piece or 0, precision=2) }}</td>
+			</tr>
+			{% endif %}
+		</tbody>
+	</table>
+</div>

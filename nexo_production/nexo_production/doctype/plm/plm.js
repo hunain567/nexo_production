@@ -28,7 +28,11 @@ frappe.ui.form.on("PLM", {
 		}
 		render_sku_summary(frm);
 		render_bom_list(frm);
-		if (!frm.is_new()) frm.add_custom_button(__("Print"), () => print_plm_sheet(frm));
+		if (!frm.is_new()) {
+			// Print menu: the order sheet, and the Calculations tab as a raw material list
+			frm.add_custom_button(__("Order Sheet"), () => print_plm_sheet(frm), __("Print"));
+			frm.add_custom_button(__("Material Requirement"), () => print_plm_sheet(frm, "PLM Material Requirement"), __("Print"));
+		}
 		// Style menu: Get Style Data first, then the Save as options
 		if (frm.doc.docstatus === 0 && frm.doc.style) {
 			frm.add_custom_button(__("Get Style Data"), () => get_style_data(frm), __("Style"));
@@ -59,13 +63,13 @@ frappe.ui.form.on("PLM", {
 	},
 });
 
-// The PLM Order Sheet, straight to the print window.
-function print_plm_sheet(frm) {
+// A PLM print (the Order Sheet unless another format is given), straight to the print window.
+function print_plm_sheet(frm, format) {
 	if (frm.is_dirty()) return void frappe.msgprint(__("Save first."));
 	const args = new URLSearchParams({
 		doctype: frm.doctype,
 		name: frm.doc.name,
-		format: "PLM Order Sheet",
+		format: format || "PLM Order Sheet",
 		no_letterhead: 1,
 		trigger_print: 1,
 	});

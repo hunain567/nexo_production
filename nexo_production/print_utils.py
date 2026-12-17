@@ -141,3 +141,44 @@ def customer_order_sheet(customer_order):
 		size_totals={s: sum(st.size_totals[s] for st in styles) for s in sizes},
 		total=sum(st.total for st in styles),
 	)
+
+
+def plm_material_sheet(plm):
+	"""The PLM's Calculations tab as a print: the raw material the order needs, by Fabric, Accessories and Packing."""
+	doc = frappe.get_doc("PLM", plm)
+	company = frappe.db.get_single_value("Global Defaults", "default_company")
+	uoms = {}
+
+	def stock_uom(item):
+		if item and item not in uoms:
+			uoms[item] = frappe.db.get_value("Item", item, "stock_uom")
+		return uoms.get(item)
+
+	groups = []
+	for label, rows, item, name, qty, uom, cost in (
+		("Fabric", doc.fabric_calculation, "fabric", "fabric_name", "qty_with_yield", "uom", doc.fabric_cost),
+		("Accessories", doc.accessory_calculation, "item", "item_name", "qty", "uom", doc.accessory_cost),
+		("Packing", doc.packing_calculation, "item", "item_name", "qty", None, doc.packing_cost),
+	):
+		items = [
+			frappe._dict(
+				item=r.get(item),
+				item_name=r.get(name) or r.get(item),
+				uom=(r.get(uom) if uom else None) or stock_uom(r.get(item)),
+				qty=r.get(qty) or 0,
+				rate=r.rate or 0,
+				amount=r.amount or 0,
+				yield_percent=r.get("yield_percent"),
+			)
+			for r in rows
+			if r.get(item)
+		]
+		if items:
+			groups.append(frappe._dict(label=label, items=items, cost=cost or 0))
+
+	return frappe._dict(
+		company=frappe.db.get_value("Company", company, "company_name") if company else "",
+		customer=frappe.db.get_value("Customer", doc.customer, "customer_name") if doc.customer else "",
+		groups=groups,
+		has_rates=any(i.rate for g in groups for i in g["items"]),
+	)
