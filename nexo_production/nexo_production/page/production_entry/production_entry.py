@@ -81,17 +81,24 @@ def waiting(operation, kind):
 		):
 			for plm in frappe.get_all("PLM", filters={"customer_order": r.customer_order}, fields=["name", "style"]):
 				if kind == "cutting":
-					plan = cutting_plan(plm.name)
-					planned = sum(cint(p.planned_qty) for p in plan)
-					cut = sum(cint(p.cut_before) for p in plan)
-					if planned <= cut:
-						continue
-					rows.append({"customer_order": r.customer_order, "plm": plm.name, "style": plm.style,
-						"pieces": planned - cut, "detail": _("{0} of {1} pcs to cut").format(planned - cut, planned)})
+					lines, _before = cutting_rows(r.customer_order, plm.name)
+					ready = sum(l["pending"] for l in lines)
+					if ready <= 0:
+						continue  # nothing has come from the step before yet
+					rows.append({"customer_order": r.customer_order, "plm": plm.name, "style": plm.style, "pieces": ready,
+						"detail": _("{0} pcs ready to cut").format(ready)})
 				else:
-					pct = int(flt(r.done) * 100 / flt(r.qty)) if flt(r.qty) else 0
-					rows.append({"customer_order": r.customer_order, "plm": None, "style": plm.style,
-						"pieces": None, "detail": _("{0}% booked").format(pct)})
+					try:
+						lines, _before = fabric_rows(operation, r.customer_order)
+					except frappe.ValidationError:
+						frappe.clear_messages()
+						break
+					ready = sum(l["pending"] for l in lines)
+					if ready <= 0:
+						break
+					per_piece = all(l["per_piece"] for l in lines)
+					rows.append({"customer_order": r.customer_order, "plm": None, "style": plm.style, "pieces": ready,
+						"detail": _("{0} pcs ready").format(cint(ready)) if per_piece else _("{0} ready").format(flt(ready, 2))})
 					break  # one line per order: fabric steps are booked for the whole order
 	info = order_info({r["customer_order"] for r in rows})
 	for r in rows:
@@ -109,32 +116,119 @@ def fabric_tool(operation, customer_order):
 	return tool
 
 
+def step_before(customer_order, operation):
+	"""The fabric step right before this one in the order's PLM route, or None (first step, or Cutting
+	with no fabric steps before it). Work can only be booked here once that step has booked it."""
+	for name in frappe.get_all("PLM", filters={"customer_order": customer_order}, pluck="name"):
+		plm = frappe.get_cached_doc("PLM", name)
+		ops = [op.operation for op in plm.operations]
+		if operation not in ops:
+			continue
+		stages = operation_stages(ops)
+		# walk back over fabric steps this order has no Work Orders for (no part goes through them)
+		for j in range(ops.index(operation) - 1, -1, -1):
+			if stages[j] != "fabric":
+				break
+			if frappe.db.exists("Work Order", {"customer_order": customer_order, "production_operation": ops[j], "docstatus": 1}):
+				return ops[j], plm
+		return None, None
+	return None, None
+
+
+def step_done(customer_order, operation):
+	"""What a fabric step has booked: pieces per finished item (color, team and size), and the share of
+	its Work Orders done (for steps booked per fabric rather than per size)."""
+	pieces = {}
+	try:
+		for r in fabric_tool(operation, customer_order).items:
+			if r.finished_item:
+				pieces[r.finished_item] = pieces.get(r.finished_item, 0) + flt(r.produced_qty)
+	except frappe.ValidationError:
+		pass  # e.g. an outsourced step: only its Work Orders tell how far it is
+	frappe.clear_messages()
+	qty, done = frappe.db.sql(
+		"""select sum(qty), sum(produced_qty) from `tabWork Order`
+		where docstatus = 1 and customer_order = %s and production_operation = %s""",
+		(customer_order, operation),
+	)[0]
+	return pieces, (flt(done) / flt(qty) if flt(qty) else 0)
+
+
+def fabric_rows(operation, customer_order):
+	"""The lines of a fabric step, each with what is ready for it: never more than the step before it has
+	booked (Printing waits for Designing, Heat Transfer for Printing)."""
+	tool = fabric_tool(operation, customer_order)
+	frappe.clear_messages()
+	before, _plm = step_before(customer_order, operation)
+	pieces, share = step_done(customer_order, before) if before else ({}, 1)
+	rows = []
+	for r in tool.items:
+		planned, done = flt(r.planned_qty), flt(r.produced_qty)
+		if not before:
+			came = planned
+		elif r.finished_item and r.finished_item in pieces:
+			came = pieces[r.finished_item]
+		else:
+			came = planned * share
+		rows.append(
+			{
+				"key": f"{r.item}|{r.finished_item or ''}",
+				"style": r.style, "color": r.color, "size": r.size, "item": r.item, "uom": r.uom,
+				"planned": planned, "done": done, "pending": max(min(came, planned) - done, 0),
+				"per_piece": bool(r.finished_item),
+			}
+		)
+	return rows, before
+
+
+def cut_ready(customer_order, plm):
+	"""Pieces per color, team and size that the last fabric step has finished, or None when Cutting comes
+	first and everything is ready."""
+	before, _plm = step_before(customer_order, cutting_name(plm))
+	if not before:
+		return None, None
+	pieces, share = step_done(customer_order, before)
+	doc = frappe.get_cached_doc("PLM", plm)
+	ready = {}
+	# the pieces are booked per finished item (the customer's item: color, team and size)
+	for row in list(doc.finished_items) + list(doc.skus):
+		if row.item in pieces:
+			key = (row.color, row.team or "", row.size)
+			ready[key] = ready.get(key, 0) + pieces.pop(row.item)
+	return (ready if ready else share), before
+
+
+def cutting_name(plm):
+	from nexo_production.production import cutting_operation
+
+	return cutting_operation(frappe.get_cached_doc("PLM", plm)).operation
+
+
+def cutting_rows(customer_order, plm):
+	ready, before = cut_ready(customer_order, plm)
+	rows = []
+	for r in cutting_plan(plm):
+		planned, cut = cint(r.planned_qty), cint(r.cut_before)
+		if ready is None:
+			came = planned
+		elif isinstance(ready, dict):
+			came = cint(ready.get((r.color, r.team or "", r.size), 0))
+		else:
+			came = int(planned * ready)
+		rows.append({"color": r.color, "team": r.team, "size": r.size, "planned": planned, "done": cut,
+			"pending": max(min(came, planned) - cut, 0)})
+	return rows, before
+
+
 @frappe.whitelist()
 def detail(operation, kind, customer_order, plm=None):
 	"""What can be entered for one order: sizes with their pending pieces, or the bundles waiting."""
 	if kind == "fabric":
-		tool = fabric_tool(operation, customer_order)
-		frappe.clear_messages()
-		return {
-			"rows": [
-				{
-					"key": f"{r.item}|{r.finished_item or ''}",
-					"style": r.style, "color": r.color, "size": r.size, "item": r.item, "uom": r.uom,
-					"planned": flt(r.planned_qty), "done": flt(r.produced_qty), "pending": flt(r.qty),
-					"per_piece": bool(r.finished_item),
-				}
-				for r in tool.items
-			]
-		}
+		rows, before = fabric_rows(operation, customer_order)
+		return {"rows": rows, "before": before}
 	if kind == "cutting":
-		return {
-			"bundle_size": BUNDLE_SIZE,
-			"rows": [
-				{"color": r.color, "team": r.team, "size": r.size, "planned": cint(r.planned_qty),
-					"done": cint(r.cut_before), "pending": max(cint(r.planned_qty) - cint(r.cut_before), 0)}
-				for r in cutting_plan(plm)
-			],
-		}
+		rows, before = cutting_rows(customer_order, plm)
+		return {"bundle_size": BUNDLE_SIZE, "rows": rows, "before": before}
 	filters = {"next_operation": operation, "status": ["not in", ["Cancelled", "Completed"]], "customer_order": customer_order}
 	if plm:
 		filters["plm"] = plm
@@ -163,12 +257,14 @@ def book_fabric(operation, customer_order, rows):
 	qty = {r["key"]: flt(r["qty"]) for r in json.loads(rows) if flt(r.get("qty")) > 0}
 	if not qty:
 		frappe.throw(_("Enter the pieces done on at least one size."))
+	ready = {r["key"]: r for r in fabric_rows(operation, customer_order)[0]}
 	tool = fabric_tool(operation, customer_order)
 	frappe.clear_messages()
 	for row in tool.items:
 		key = f"{row.item}|{row.finished_item or ''}"
-		if qty.get(key, 0) > flt(row.qty) + 0.001:
-			frappe.throw(_("{0} {1}: {2} is more than the {3} still to do.").format(row.color, row.size or "", qty[key], flt(row.qty)))
+		if qty.get(key, 0) > flt(ready[key]["pending"]) + 0.001:
+			frappe.throw(_("{0} {1}: {2} is more than the {3} ready for {4}.").format(
+				row.color, row.size or "", qty[key], flt(ready[key]["pending"]), operation))
 		row.qty = qty.get(key, 0)
 	tool.insert()
 	return submit(tool)
@@ -178,12 +274,16 @@ def book_fabric(operation, customer_order, rows):
 def book_cutting(customer_order, plm, rows):
 	"""Save a cutting: per color and size the pieces cut and how many bundles they were tied into."""
 	frappe.has_permission("Cutting Entry", "create", throw=True)
+	ready = {(r["color"], r["team"] or "", r["size"]): r["pending"] for r in cutting_rows(customer_order, plm)[0]}
 	entry = frappe.new_doc("Cutting Entry")
 	entry.update({"customer_order": customer_order, "plm": plm, "posting_date": nowdate()})
 	for r in json.loads(rows):
 		pcs, n = cint(r.get("pcs")), cint(r.get("bundles"))
 		if pcs <= 0:
 			continue
+		if pcs > ready.get((r["color"], r.get("team") or "", r["size"]), 0):
+			frappe.throw(_("{0} {1}: {2} pcs is more than the {3} ready to cut.").format(
+				r["color"], r["size"], pcs, ready.get((r["color"], r.get("team") or "", r["size"]), 0)))
 		n = max(min(n or math.ceil(pcs / BUNDLE_SIZE), pcs), 1)
 		base, extra = divmod(pcs, n)
 		for i in range(n):

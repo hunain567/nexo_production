@@ -22,11 +22,19 @@ class ProductionEntry {
 			<div class="pe-ops" role="tablist" aria-label="${__("Department")}"></div>
 			<div class="pe-scan"></div>
 			<div class="pe-main">
-				<div class="pe-list" aria-label="${__("Orders waiting")}"></div>
+				<div class="pe-list" aria-label="${__("Orders waiting")}">
+					<div class="pe-list-head"><span class="pe-list-title"></span><span class="pe-count"></span></div>
+					<div class="pe-search"><input type="search" class="form-control input-xs" placeholder="${__("Search PO, style or customer")}" aria-label="${__("Search")}"></div>
+					<div class="pe-orders"></div>
+				</div>
 				<div class="pe-detail"></div>
 			</div>
 		</div>`).appendTo(page.main);
 		this.$body.on("click", ".pe-op", (e) => this.select_op(e.currentTarget.dataset.op));
+		this.$body.on("input", ".pe-search input", (e) => {
+			this.search = e.target.value;
+			this.draw_list();
+		});
 		this.$body.on("click", ".pe-order", (e) => this.open_order(this.waiting[+e.currentTarget.dataset.i]));
 		frappe.realtime.on("nexo_bg_submit", (d) => {
 			frappe.show_alert({ message: d.message, indicator: d.ok ? "green" : "red" }, 8);
@@ -55,6 +63,7 @@ class ProductionEntry {
 				data-op="${pe_esc(o.operation)}">${pe_esc(o.operation)}</button>`).join("")
 		);
 		this.draw_scan();
+		this.$body.find(".pe-list-title").text(__("Waiting for {0}", [name]));
 		this.current = null;
 		this.$body.find(".pe-detail").html(`<div class="pe-empty text-muted">${__("Pick an order on the left.")}</div>`);
 		this.load_waiting();
@@ -83,20 +92,28 @@ class ProductionEntry {
 		frappe.call(PE_METHOD + "waiting", { operation: this.operation, kind: this.op.kind }).then((r) => {
 			if (ask !== this.ask) return;
 			this.waiting = r.message || [];
-			this.$body.find(".pe-list").html(
-				`<div class="pe-list-head">${__("Waiting for {0}", [pe_esc(this.operation)])} <span>${this.waiting.length}</span></div>` +
-					(this.waiting.length
-						? this.waiting.map((w, i) => `<button type="button" class="pe-order ${this.is_current(w) ? "on" : ""}" data-i="${i}">
-							<b>${pe_esc(w.po || w.customer_order)}</b><span class="pe-ship">${w.ship_date ? moment(w.ship_date).format("DD MMM") : ""}</span>
-							<small>${pe_esc(w.customer)} · ${pe_esc(w.style)}</small>
-							<small class="pe-what">${pe_esc(w.detail)}</small></button>`).join("")
-						: `<div class="pe-empty text-muted">${__("Nothing waiting.")}</div>`)
-			);
+			this.draw_list();
 			if (this.current) {
 				const again = this.waiting.find((w) => this.is_current(w));
 				again ? this.open_order(again) : this.$body.find(".pe-detail").html(`<div class="pe-empty text-muted">${__("Done. Pick the next order.")}</div>`);
 			}
 		});
+	}
+
+	// The list, filtered by the search box: PO, Customer Order, customer or style.
+	draw_list() {
+		const text = (this.search || "").trim().toLowerCase();
+		const match = (w) => !text || [w.po, w.customer_order, w.customer, w.style].some((v) => (v || "").toLowerCase().includes(text));
+		const shown = this.waiting.map((w, i) => [w, i]).filter(([w]) => match(w));
+		this.$body.find(".pe-count").text(text ? `${shown.length} / ${this.waiting.length}` : this.waiting.length);
+		this.$body.find(".pe-orders").html(
+			shown.length
+				? shown.map(([w, i]) => `<button type="button" class="pe-order ${this.is_current(w) ? "on" : ""}" data-i="${i}">
+					<b>${pe_esc(w.po || w.customer_order)}</b><span class="pe-ship">${w.ship_date ? moment(w.ship_date).format("DD MMM") : ""}</span>
+					<small>${pe_esc(w.customer)} · ${pe_esc(w.style)}</small>
+					<small class="pe-what">${pe_esc(w.detail)}</small></button>`).join("")
+				: `<div class="pe-empty text-muted">${text ? __("No order matches.") : __("Nothing waiting.")}</div>`
+		);
 	}
 
 	is_current(w) {
@@ -123,7 +140,7 @@ class ProductionEntry {
 	fabric(d) {
 		this.rows = d.rows || [];
 		if (!this.rows.length) return `<div class="pe-empty text-muted">${__("Nothing left to book.")}</div>`;
-		const body = this.rows.map((r, i) => `<tr><td>${pe_esc(r.color)}</td><td>${pe_esc(r.size || "")}</td>
+		const body = this.rows.map((r, i) => `<tr class="${r.pending ? "" : "pe-done"}"><td>${pe_esc(r.color)}</td><td>${pe_esc(r.size || "")}</td>
 			<td class="r">${pe_num(r.planned, r.per_piece ? 0 : 2)}</td><td class="r">${pe_num(r.done, r.per_piece ? 0 : 2)}</td>
 			<td class="r"><input type="number" min="0" step="${r.per_piece ? 1 : 0.01}" class="pe-qty" data-i="${i}" value="${r.pending}" aria-label="${__("Qty done")}"></td>
 			<td>${pe_esc(r.per_piece ? __("Pcs") : r.uom)}</td></tr>`).join("");
@@ -131,7 +148,7 @@ class ProductionEntry {
 			<th class="r">${__("Done")}</th><th class="r">${__("Done Now")}</th><th></th></tr></thead><tbody>${body}</tbody>
 			<tfoot><tr><td colspan="4">${__("Total")}</td><td class="r pe-total"></td><td></td></tr></tfoot></table>
 			<div class="pe-actions"><button type="button" class="btn btn-primary btn-sm pe-save">${__("Book {0}", [pe_esc(this.operation)])}</button>
-			<span class="text-muted small">${__("Clear a line or set it to 0 to leave it for later.")}</span></div>`;
+			<span class="text-muted small">${__("Clear a line or set it to 0 to leave it for later.")}</span></div>${pe_before(d.before)}`;
 	}
 
 	// Cutting: per color and size the pieces cut and how many bundles they were tied into.
@@ -146,7 +163,7 @@ class ProductionEntry {
 			<th class="r">${__("Cut Before")}</th><th class="r">${__("Cut Now")}</th><th class="r">${__("Bundles")}</th></tr></thead><tbody>${body}</tbody>
 			<tfoot><tr><td colspan="5">${__("Total")}</td><td class="r pe-total"></td><td class="r pe-total-b"></td></tr></tfoot></table>
 			<div class="pe-actions"><button type="button" class="btn btn-primary btn-sm pe-save">${__("Save Cutting and Print Tickets")}</button>
-			<span class="text-muted small">${__("Pieces are split evenly over the bundles: 50 in 2 = 25 + 25.")}</span></div>`;
+			<span class="text-muted small">${__("Pieces are split evenly over the bundles: 50 in 2 = 25 + 25.")}</span></div>${pe_before(d.before)}`;
 	}
 
 	// Pieces departments: the bundles waiting, all ticked; untick what has not come back yet.
@@ -240,7 +257,11 @@ class ProductionEntry {
 	}
 }
 
+// Under a fabric step or Cutting: only what the step before has booked can be entered.
+const pe_before = (before) => (before ? `<div class="pe-note">${__("Filled in with what {0} has finished; the rest becomes ready as {0} books it.", [pe_esc(before)])}</div>` : "");
+
 const PE_STYLE = `<style>
+.pe-note { margin-top: 8px; font-size: 12px; color: var(--text-muted); }
 .pe { padding: 8px 0 32px; font-size: 13px; }
 .pe-ops { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .pe-op { border: 1px solid var(--border-color); background: var(--fg-color); border-radius: 6px; padding: 6px 14px; font-weight: 500; color: var(--text-muted); }
@@ -253,7 +274,8 @@ const PE_STYLE = `<style>
 .pe-main { display: grid; grid-template-columns: 300px 1fr; gap: 14px; align-items: start; }
 .pe-list { border: 1px solid var(--border-color); border-radius: 8px; background: var(--fg-color); max-height: calc(100vh - 230px); overflow-y: auto; }
 .pe-list-head { padding: 8px 12px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; color: var(--text-muted); border-bottom: 1px solid var(--border-color); }
-.pe-list-head span { float: right; }
+.pe-list-head { display: flex; justify-content: space-between; }
+.pe-search { padding: 8px 10px; border-bottom: 1px solid var(--border-color); position: sticky; top: 0; background: var(--fg-color); z-index: 1; }
 .pe-order { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--border-color); background: none; padding: 8px 12px; border-left: 3px solid transparent; }
 .pe-order:hover { background: var(--subtle-fg, rgba(0,0,0,.03)); }
 .pe-order.on { border-left-color: var(--primary); background: var(--subtle-fg, rgba(0,0,0,.04)); }
