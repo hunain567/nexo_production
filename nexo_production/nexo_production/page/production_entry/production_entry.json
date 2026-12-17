@@ -1,0 +1,23 @@
+{
+ "content": null,
+ "creation": "2026-12-17 16:00:00",
+ "docstatus": 0,
+ "doctype": "Page",
+ "idx": 0,
+ "modified": "2026-12-17 16:00:00",
+ "modified_by": "Administrator",
+ "module": "Nexo Production",
+ "name": "production-entry",
+ "owner": "Administrator",
+ "page_name": "production-entry",
+ "roles": [
+  {"role": "Manufacturing User"},
+  {"role": "Manufacturing Manager"},
+  {"role": "System Manager"}
+ ],
+ "script": null,
+ "standard": "Yes",
+ "style": null,
+ "system_page": 0,
+ "title": "Production Entry"
+}
