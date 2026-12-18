@@ -73,6 +73,83 @@ def unlink_from_customer_order(doc, method=None):
 		frappe.db.set_value("Customer Order", doc.customer_order, "work_orders", 0)
 
 
+SETUP_ERROR = "Production setup stopped"
+
+
+def setup_job_id(customer_order):
+	return f"nexo_setup_production::{customer_order}"
+
+
+def queue_production_setup(doc, method=None):
+	"""Sales Order submitted: its Production Plan and Work Orders are made in the background, so nobody has to
+	make and submit them one by one."""
+	if not doc.get("customer_order"):
+		return
+	# an amended Sales Order takes the place of the cancelled one
+	frappe.db.set_value("Customer Order", doc.customer_order, "sales_order", doc.name, update_modified=False)
+	frappe.enqueue("nexo_production.production.setup_production", queue="long", timeout=1800,
+		job_id=setup_job_id(doc.customer_order), deduplicate=True, enqueue_after_commit=True,
+		customer_order=doc.customer_order)
+
+
+def setup_production(customer_order):
+	"""Production Plan (made and submitted) and its Work Orders for a Customer Order whose Sales Order is
+	submitted. Safe to run again: a step already done is skipped. When a step fails, the reason goes on the
+	Customer Order as a comment for the manager, and Retry runs it again."""
+	user = frappe.session.user
+	frappe.set_user("Administrator")
+	frappe.flags.mute_messages = True
+	try:
+		co = frappe.get_doc("Customer Order", customer_order)
+		if not co.production_plan:
+			co.create_production_plan()
+			co.reload()
+		pp = frappe.get_doc("Production Plan", co.production_plan)
+		if pp.docstatus == 0:
+			pp.submit()
+		if not co.work_orders:
+			co.create_work_orders()
+		frappe.db.commit()
+	except Exception as e:
+		frappe.db.rollback()
+		reason = frappe.utils.strip_html(str(e)) or e.__class__.__name__
+		if not isinstance(e, frappe.ValidationError):
+			frappe.log_error(title=f"Production setup for {customer_order}")
+		frappe.get_doc("Customer Order", customer_order).add_comment("Comment", f"{SETUP_ERROR}: {reason}")
+		frappe.db.commit()
+	finally:
+		frappe.flags.mute_messages = False
+		frappe.set_user(user)
+
+
+@frappe.whitelist()
+def production_setup_state(customer_order):
+	"""For the Customer Order form: waiting (Sales Order not submitted), running, failed with its reason, or done."""
+	frappe.has_permission("Customer Order", "read", customer_order, throw=True)
+	co = frappe.db.get_value("Customer Order", customer_order, ["sales_order", "production_plan", "work_orders"], as_dict=True)
+	if not co.sales_order:
+		return {"state": "none"}
+	if frappe.db.get_value("Sales Order", co.sales_order, "docstatus") != 1:
+		return {"state": "waiting", "sales_order": co.sales_order}
+	if co.work_orders:
+		return {"state": "done", "work_orders": co.work_orders}
+	from frappe.utils.background_jobs import is_job_enqueued
+
+	if is_job_enqueued(setup_job_id(customer_order)):
+		return {"state": "running"}
+	last = frappe.get_all("Comment", filters={"reference_doctype": "Customer Order", "reference_name": customer_order,
+		"comment_type": "Comment", "content": ["like", f"{SETUP_ERROR}%"]}, fields=["content", "creation"],
+		order_by="creation desc", limit=1)
+	return {"state": "failed", "reason": frappe.utils.strip_html(last[0].content).split(": ", 1)[-1] if last else None}
+
+
+@frappe.whitelist()
+def retry_production_setup(customer_order):
+	frappe.has_permission("Customer Order", "write", customer_order, throw=True)
+	frappe.enqueue("nexo_production.production.setup_production", queue="long", timeout=1800,
+		job_id=setup_job_id(customer_order), deduplicate=True, customer_order=customer_order)
+
+
 def set_work_order_stores(production_plan, submit=True):
 	"""Draft Work Orders of a Production Plan: take input from the previous operation's store,
 	put output in the own operation's store, no separate material transfer, then submit them

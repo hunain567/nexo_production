@@ -73,10 +73,8 @@ frappe.ui.form.on("Customer Order", {
 				frm.call({ method, doc: frm.doc, freeze: true }).then(() => frm.reload_doc());
 			if (!frm.doc.sales_order) {
 				frm.add_custom_button(__("Sales Order"), () => run("create_sales_order"), __("Create"));
-			} else if (!frm.doc.production_plan) {
-				frm.add_custom_button(__("Production Plan"), () => run("create_production_plan"), __("Create"));
-			} else if (!frm.doc.work_orders) {
-				frm.add_custom_button(__("Work Orders"), () => run("create_work_orders"), __("Create"));
+			} else {
+				show_production_setup(frm);
 			}
 			if (frm.doc.work_orders) {
 				frm.add_custom_button(__("Work Orders"), () =>
@@ -1313,4 +1311,44 @@ function ready_for_next(dialog, fieldname, added) {
 			.join("")}</div>`
 	);
 	setTimeout(() => field.$input.focus(), 100);
+}
+
+// After the Sales Order is submitted, its Production Plan and Work Orders are made in the background.
+// The form says where that stands, and lets a manager run it again if a step stopped.
+function show_production_setup(frm) {
+	frappe.call({
+		method: "nexo_production.production.production_setup_state",
+		args: { customer_order: frm.doc.name },
+	}).then(({ message: m }) => {
+		if (!m || frm.doc.name !== frm.docname) return;
+		clearTimeout(frm.setup_timer);
+		const so = frm.doc.sales_order;
+		if (m.state === "waiting") {
+			frm.dashboard.set_headline(
+				__("Submit Sales Order {0} after checking the rates. The Production Plan and Work Orders are then made by themselves.", [
+					`<a href="/app/sales-order/${encodeURIComponent(so)}">${frappe.utils.escape_html(so)}</a>`,
+				]),
+				"blue"
+			);
+		} else if (m.state === "running") {
+			frm.dashboard.set_headline(__("Making the Production Plan and Work Orders. This takes a minute."), "orange");
+			// look again until it is done
+			frm.setup_timer = setTimeout(() => frm.reload_doc(), 8000);
+		} else if (m.state === "failed") {
+			// no reason: the Sales Order was submitted before production setup ran by itself
+			frm.dashboard.set_headline(
+				m.reason
+					? __("Production setup stopped: {0}", [frappe.utils.escape_html(m.reason)])
+					: __("The Production Plan and Work Orders are not made yet."),
+				m.reason ? "red" : "blue"
+			);
+			frm.add_custom_button(m.reason ? __("Retry Production Setup") : __("Set Up Production"), () => {
+				frappe.call({
+					method: "nexo_production.production.retry_production_setup",
+					args: { customer_order: frm.doc.name },
+					freeze: true,
+				}).then(() => frm.reload_doc());
+			});
+		}
+	});
 }

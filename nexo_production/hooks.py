@@ -23,6 +23,7 @@ doc_events = {
 	"Purchase Receipt": {"on_submit": "nexo_production.production.queue_pending"},
 	"Work Order": {"on_submit": "nexo_production.production.queue_pending"},
 	"Sales Order": {
+		"on_submit": "nexo_production.production.queue_production_setup",
 		"on_cancel": "nexo_production.production.unlink_from_customer_order",
 		"on_trash": "nexo_production.production.unlink_from_customer_order",
 	},
@@ -32,10 +33,10 @@ doc_events = {
 	},
 }
 
-# Learning events are history: a draft import (or another record they name) can still be deleted, and its
-# events are kept.
 scheduler_events = {"hourly": ["nexo_production.production.run_pending"]}
 
+# Learning events are history: a draft import (or another record they name) can still be deleted, and its
+# events are kept.
 ignore_links_on_delete = ["Customer Order Import Learning Event"]
 
 doctype_js = {

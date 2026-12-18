@@ -231,7 +231,7 @@ class CustomerOrder(Document):
 		for plm in plms.values():
 			plm.db_set("sales_order", so.name)
 		frappe.msgprint(
-			_("Sales Order {0} made as draft with {1} styles. Check and submit it, then click Create Production Plan.").format(
+			_("Sales Order {0} made as draft with {1} styles. Check the rates and submit it: the Production Plan and Work Orders are made by themselves.").format(
 				so.name, len(plms)
 			)
 		)
