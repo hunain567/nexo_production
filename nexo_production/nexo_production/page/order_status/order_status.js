@@ -163,7 +163,9 @@ class OrderStatus {
 		if (this.open.has(name) && !this.details[name]) {
 			frappe.call({ method: OS_METHOD + "get_order_detail", args: { name } }).then((r) => {
 				this.details[name] = r.message;
-				if (this.open.has(name)) $order.find(".os-detail").replaceWith(this.detail(o, r.message));
+				// the list may have been drawn again meanwhile: find the row as it is now
+				const $now = this.$body.find(`.os-order[data-name="${CSS.escape(name)}"]`);
+				if (this.open.has(name)) $now.find(".os-detail").replaceWith(this.detail(o, r.message));
 			});
 		}
 	}
@@ -211,10 +213,8 @@ class OrderStatus {
 	style_table(s) {
 		const head = `<div class="os-style-head">
 			<a href="/app/style/${encodeURIComponent(s.style)}"><b>${os_esc(s.style)}</b></a>
-			<span>${os_num(s.qty)} ${__("pcs")}</span>
+			<span class="text-muted">${os_num(s.qty)} ${__("pcs")}</span>
 			${s.plm ? `<a href="/app/plm/${encodeURIComponent(s.plm)}">${os_esc(s.plm)}</a>` : `<span class="os-hint">${__("No PLM yet")}</span>`}
-			${s.routing ? `<span class="text-muted">${__("Routing")}: ${os_esc(s.routing)}</span>` : ""}
-			${s.not_cut ? `<span class="os-chip">${__("Not cut")} <b>${os_num(s.not_cut)}</b></span>` : ""}
 			${s.finished ? `<span class="os-chip">${__("Finished")} <b>${os_num(s.finished)}</b></span>` : ""}
 		</div>`;
 		if (!s.operations.length) {
@@ -238,9 +238,9 @@ class OrderStatus {
 			})
 			.join("");
 		return `<div class="os-style">${head}
-			<table class="os-ops"><thead><tr><th>${__("Department")}</th><th>${__("Status")}</th><th>${__("Started")}</th><th>${__("Completed")}</th>
+			<div class="os-ops-wrap"><table class="os-ops"><thead><tr><th>${__("Department")}</th><th>${__("Status")}</th><th>${__("Started")}</th><th>${__("Completed")}</th>
 				<th class="r">${__("Completed Qty")}</th><th class="r">${__("Total Qty")}</th><th class="r">${__("Pending Qty")}</th><th class="r">%</th><th class="r">${__("Waiting")}</th></tr></thead>
-			<tbody>${rows}</tbody></table></div>`;
+			<tbody>${rows}</tbody></table></div></div>`;
 	}
 
 	highlight() {
@@ -334,14 +334,21 @@ const OS_STYLE = `<style>
 .os-facts { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0; font-size: 12px; align-content: start; }
 .os-facts dt { font-weight: 400; color: var(--text-muted); } .os-facts dd { margin: 0; overflow-wrap: anywhere; }
 .os-comments { white-space: pre-wrap; }
-.os-style + .os-style { margin-top: 12px; }
-.os-style-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 4px; }
+.os-style + .os-style { margin-top: 16px; }
+.os-style-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 6px; font-size: 13px; }
 .os-chip { font-size: 11px; padding: 0 8px; border-radius: 10px; background: var(--fg-color); border: 1px solid var(--border-color); }
-.os-ops { width: 100%; border-collapse: collapse; background: var(--fg-color); font-size: 12px; }
-.os-ops th { font-weight: 600; color: var(--text-muted); font-size: 11px; padding: 4px 8px; border-bottom: 1px solid var(--border-color); text-align: left; white-space: nowrap; }
-.os-ops td { padding: 4px 8px; border-bottom: 1px solid var(--border-color); white-space: nowrap; }
-.os-ops .r { text-align: right; } .os-ops tr.now td { background: rgba(37, 99, 235, .06); }
-.os-state { font-size: 11px; font-weight: 600; color: var(--text-muted); } .os-state.done { color: #15803d; } .os-state.now { color: #1d4ed8; }
+.os-ops-wrap { border: 1px solid var(--border-color); border-radius: 8px; overflow: hidden; background: var(--fg-color); }
+.os-ops { width: 100%; border-collapse: collapse; font-size: 12px; }
+.os-ops th { font-weight: 600; color: var(--text-muted); font-size: 11px; padding: 7px 12px; background: #eef0f2;
+	border-bottom: 1px solid var(--border-color); text-align: left; white-space: nowrap; }
+.os-ops td { padding: 7px 12px; border-bottom: 1px solid var(--border-color); white-space: nowrap; }
+.os-ops tbody tr:last-child td { border-bottom: 0; }
+.os-ops tbody tr:hover td { background: var(--subtle-fg, #fafafa); }
+.os-ops .r { text-align: right; font-variant-numeric: tabular-nums; }
+.os-state { display: inline-block; font-size: 11px; font-weight: 500; padding: 1px 8px; border-radius: 10px; background: var(--subtle-accent, #f1f2f3); color: var(--text-muted); }
+.os-state.done { background: #dcfce7; color: #166534; } .os-state.now { background: #dbeafe; color: #1e40af; }
+[data-theme="dark"] .os-ops th { background: var(--gray-800, #2a2a2a); }
+[data-theme="dark"] .os-state.done { background: #14532d; color: #bbf7d0; } [data-theme="dark"] .os-state.now { background: #1e3a8a; color: #bfdbfe; }
 .os-out { font-size: 10px; padding: 0 5px; border-radius: 3px; background: #fef3c7; color: #92400e; }
 .os-foot { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 12px; }
 .os-empty { text-align: center; padding: 40px 0; }
@@ -358,6 +365,6 @@ const OS_STYLE = `<style>
 	.os-main > span:nth-child(3), .os-main > span:nth-child(5) { display: none; }
 	.os-route { grid-column: 2 / -1; }
 	.os-detail { grid-template-columns: 1fr; padding-left: 14px; }
-	.os-ops { display: block; overflow-x: auto; }
+	.os-ops-wrap { overflow-x: auto; }
 }
 </style>`;
