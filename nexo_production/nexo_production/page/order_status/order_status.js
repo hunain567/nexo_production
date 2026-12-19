@@ -141,7 +141,10 @@ class OrderStatus {
 				})
 				.join("")
 		);
-		this.$body.find(".os-list").html(
+		// every route step gets the same width, sized for the longest route on the page, so Confirmed and each
+		// step after it line up from row to row
+		const steps = Math.max(1, ...this.orders.map((o) => (o.has_route ? o.route.length : 1)));
+		this.$body.find(".os-list").css("--os-steps", steps).html(
 			this.orders.length
 				? this.orders.map((o) => `<div class="os-order" data-name="${os_esc(o.name)}">${this.row(o)}</div>`).join("")
 				: `<div class="os-empty text-muted">${__("No orders match these filters.")}</div>`
@@ -311,7 +314,7 @@ const OS_STYLE = `<style>
 .os-days { display: block; font-size: 11px; color: var(--text-muted); }
 .os-days.risk { color: #b45309; font-weight: 600; } .os-days.late { color: #dc2626; font-weight: 600; }
 .os-route { display: flex; align-items: flex-start; min-width: 0; overflow-x: auto; padding-bottom: 2px; }
-.os-step { position: relative; flex: 1 1 0; min-width: 62px; text-align: center; }
+.os-step { position: relative; flex: 0 0 calc(100% / var(--os-steps, 8)); min-width: 62px; text-align: center; }
 .os-step::before { content: ""; position: absolute; top: 4px; right: 50%; width: 100%; height: 2px; background: var(--gray-200, #e5e7eb); }
 .os-step:first-child::before { display: none; }
 .os-step.done::before, .os-step.now::before { background: #16a34a; }
@@ -322,7 +325,6 @@ const OS_STYLE = `<style>
 .os-step em { display: block; font-style: normal; font-size: 10.5px; line-height: 1.2; color: var(--text-muted); padding: 0 2px; overflow-wrap: normal; word-break: normal; }
 .os-step small { display: block; font-size: 10.5px; line-height: 1.2; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .os-step.done small { color: var(--text-color); } .os-step.now small { color: var(--text-color); font-weight: 600; }
-.os-step.solo { flex: 0 0 64px; }
 .os-step.done em { color: var(--text-color); } .os-step.now em { color: #1d4ed8; font-weight: 600; }
 .os-noroute { align-self: center; font-size: 11px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 8px; }
 .os-chev { color: var(--text-muted); }
