@@ -89,6 +89,10 @@ def create_sku_fields():
 			"Purchase Order": [
 				dict(fieldname="customer_order", label="Customer Order", fieldtype="Link", options="Customer Order", insert_after="supplier", read_only=1, no_copy=1, in_standard_filter=1),
 			],
+			# MRP puts lines of several orders on one Purchase Order: each line keeps its order
+			"Purchase Order Item": [
+				dict(fieldname="customer_order", label="Customer Order", fieldtype="Link", options="Customer Order", insert_after="item_name", read_only=1, no_copy=1, in_list_view=0),
+			],
 			"Work Order": [
 				dict(fieldname="customer_order", label="Customer Order", fieldtype="Link", options="Customer Order", insert_after="sales_order", read_only=1, in_standard_filter=1),
 				dict(fieldname="production_operation", label="Operation", fieldtype="Link", options="Operation", insert_after="customer_order", read_only=1, in_standard_filter=1),

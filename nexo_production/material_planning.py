@@ -172,7 +172,7 @@ def on_order(items, company):
 
 	for r in frappe.db.sql(
 		"""
-		select coalesce(nullif(po.customer_order, ''), pp.customer_order) customer_order, poi.item_code,
+		select coalesce(nullif(poi.customer_order, ''), nullif(po.customer_order, ''), pp.customer_order) customer_order, poi.item_code,
 			sum((poi.qty - poi.received_qty) * poi.conversion_factor) qty
 		from `tabPurchase Order Item` poi join `tabPurchase Order` po on po.name = poi.parent
 		left join `tabMaterial Request Item` mri on mri.name = poi.material_request_item
@@ -210,7 +210,8 @@ def order_purchase_orders(customer_order, items):
 		select po.name, po.supplier, po.status, po.docstatus, poi.item_code,
 			sum(poi.stock_qty) qty, sum(poi.received_qty * poi.conversion_factor) received
 		from `tabPurchase Order Item` poi join `tabPurchase Order` po on po.name = poi.parent
-		where po.customer_order = %(order)s and po.docstatus < 2 and poi.item_code in %(items)s
+		where coalesce(nullif(poi.customer_order, ''), po.customer_order) = %(order)s and po.docstatus < 2
+			and poi.item_code in %(items)s
 		group by po.name, poi.item_code
 		order by po.creation desc
 		""",

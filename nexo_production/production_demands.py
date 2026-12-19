@@ -43,7 +43,8 @@ def requirements(production_plan):
 			"""
 			select poi.item_code, sum(poi.stock_qty) qty
 			from `tabPurchase Order Item` poi join `tabPurchase Order` po on po.name = poi.parent
-			where po.customer_order = %s and po.docstatus < 2 and ifnull(poi.material_request, '') = ''
+			where coalesce(nullif(poi.customer_order, ''), po.customer_order) = %s and po.docstatus < 2
+				and ifnull(poi.material_request, '') = ''
 			group by poi.item_code
 			""",
 			customer_order,

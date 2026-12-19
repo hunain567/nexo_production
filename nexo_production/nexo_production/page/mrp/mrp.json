@@ -1,0 +1,24 @@
+{
+ "content": null,
+ "creation": "2026-12-19 15:00:00",
+ "docstatus": 0,
+ "doctype": "Page",
+ "idx": 0,
+ "modified": "2026-12-19 15:00:00",
+ "modified_by": "Administrator",
+ "module": "Nexo Production",
+ "name": "mrp",
+ "owner": "Administrator",
+ "page_name": "mrp",
+ "roles": [
+  {"role": "System Manager"},
+  {"role": "Manufacturing Manager"},
+  {"role": "Purchase Manager"},
+  {"role": "Purchase User"}
+ ],
+ "script": null,
+ "standard": "Yes",
+ "style": null,
+ "system_page": 0,
+ "title": "MRP"
+}
