@@ -171,7 +171,7 @@ class OrderStatus {
 	row(o) {
 		const open = this.open.has(o.name);
 		const style = o.styles.length > 1 ? `${o.styles.length} ${__("styles")}` : o.styles[0] || "";
-		const sub = [o.customer, style, o.styles.length === 1 ? o.style_name : ""].filter(Boolean).join(" · ");
+		const sub = [o.customer, style].filter(Boolean).join(" · ");
 		return `<div class="os-row os-main ${o.schedule}" role="button" tabindex="0" data-name="${os_esc(o.name)}" aria-expanded="${open}">
 			<span class="os-thumb">${o.image ? `<img src="${os_esc(o.image)}" alt="" loading="lazy">` : ""}</span>
 			<span class="os-who">
@@ -192,28 +192,18 @@ class OrderStatus {
 	}
 
 	detail(o, d) {
-		const doc = (doctype, name) =>
-			name ? `<a href="/app/${frappe.router.slug(doctype)}/${encodeURIComponent(name)}">${os_esc(name)}</a>` : `<span class="text-muted">-</span>`;
+		const dash = `<span class="text-muted">-</span>`;
 		const facts = [
-			[__("Customer Order"), o.name, doc("Customer Order", o.name)],
+			[__("Customer PO No."), o.po, `<a href="/app/customer-order/${encodeURIComponent(o.name)}">${os_esc(o.po)}</a>`],
+			[__("Customer"), o.customer],
+			[__("Order Category"), d.order_category],
 			[__("PO Date"), o.po_date, os_date(o.po_date)],
 			[__("Ship Date"), o.ship_date, os_date(o.ship_date)],
-			[__("Confirmed On"), d.confirmed_on, os_date(d.confirmed_on)],
-			[__("Order Type"), d.order_type],
-			[__("Mode of Delivery"), d.mode_of_delivery],
-			[__("Port"), d.port],
-			[__("Incoterm"), d.incoterm],
 			[__("Merchandiser"), d.merchandiser],
-			[__("Delivered Qty"), d.delivered_qty, os_num(d.delivered_qty)],
-			[__("Revision"), d.revision],
-			...d.documents.map((x) => [__(x.doctype), x.name, doc(x.doctype, x.name)]),
-			[__("Work Orders"), d.work_orders, `<a href="/app/work-order?customer_order=${encodeURIComponent(o.name)}">${d.work_orders}</a>`],
 		]
-			.filter(([, raw]) => raw)
-			.map(([k, raw, html]) => [k, html || os_esc(raw)]);
+			.map(([k, raw, html]) => [k, raw ? html || os_esc(raw) : dash]);
 		return `<div class="os-detail">
-			<dl class="os-facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}
-				${d.comments ? `<dt>${__("Comments")}</dt><dd class="os-comments">${os_esc(d.comments)}</dd>` : ""}</dl>
+			<dl class="os-facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
 			<div class="os-styles">${d.styles.map((s) => this.style_table(s)).join("") || `<div class="text-muted">${__("No styles yet.")}</div>`}</div>
 		</div>`;
 	}
@@ -221,7 +211,7 @@ class OrderStatus {
 	style_table(s) {
 		const head = `<div class="os-style-head">
 			<a href="/app/style/${encodeURIComponent(s.style)}"><b>${os_esc(s.style)}</b></a>
-			<span class="text-muted">${os_esc(s.style_name)}</span><span>${os_num(s.qty)} ${__("pcs")}</span>
+			<span>${os_num(s.qty)} ${__("pcs")}</span>
 			${s.plm ? `<a href="/app/plm/${encodeURIComponent(s.plm)}">${os_esc(s.plm)}</a>` : `<span class="os-hint">${__("No PLM yet")}</span>`}
 			${s.routing ? `<span class="text-muted">${__("Routing")}: ${os_esc(s.routing)}</span>` : ""}
 			${s.not_cut ? `<span class="os-chip">${__("Not cut")} <b>${os_num(s.not_cut)}</b></span>` : ""}

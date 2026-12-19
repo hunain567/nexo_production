@@ -418,6 +418,7 @@ def get_order_detail(name):
 	return {
 		"name": co.name,
 		"order_type": co.order_type,
+		"order_category": co.order_category,
 		"mode_of_delivery": co.mode_of_delivery,
 		"port": co.port,
 		"incoterm": co.incoterm,
