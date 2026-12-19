@@ -24,9 +24,8 @@ def add_size(size, size_type=None):
 	if existing:
 		name = existing.name
 	else:
-		# after the sizes already there
-		last = frappe.db.get_value("Size", {}, "sort_order", order_by="sort_order desc")
-		name = frappe.get_doc({"doctype": "Size", "size_name": size, "sort_order": last or 0}).insert().name
+		# the Size puts itself in its natural place (XS before S)
+		name = frappe.get_doc({"doctype": "Size", "size_name": size}).insert().name
 
 	if size_type:
 		doc = frappe.get_doc("Size Type", size_type)

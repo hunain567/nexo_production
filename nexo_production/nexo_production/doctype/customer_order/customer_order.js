@@ -352,8 +352,12 @@ function add_items_button(frm) {
 
 function open_add_items(frm, style, new_style) {
 	frappe.db
-		.get_list("Size", { filters: { disabled: 0 }, fields: ["name"], order_by: "sort_order asc, name asc", limit: 0 })
-		.then((sizes) => new AddItemsDialog(frm, sizes.map((s) => s.name), style, new_style));
+		.get_list("Size", { fields: ["name", "sort_order", "disabled"], order_by: "sort_order asc, name asc", limit: 0 })
+		.then((sizes) => {
+			frm.size_order = frm.size_order || {};
+			sizes.forEach((z) => (frm.size_order[z.name] = z.sort_order || 0));
+			new AddItemsDialog(frm, sizes.filter((s) => !s.disabled).map((s) => s.name), style, new_style);
+		});
 }
 
 // Photo, name and category of the styles, fetched once and kept on the form.
@@ -424,7 +428,9 @@ class AddItemsDialog {
 		this.start_style = new_style || "";
 		// a size switched off later can still be in this order
 		const used = (frm.doc.items || []).map((r) => r.size).filter(Boolean);
-		this.all_sizes = [...new Set([...all_sizes, ...used])];
+		// smallest first (the Size's Sort Order)
+		const rank = frm.size_order || {};
+		this.all_sizes = [...new Set([...all_sizes, ...used])].sort((a, b) => (rank[a] || 0) - (rank[b] || 0) || a.localeCompare(b));
 		this.sizes = new Set();
 		// sizes of the chosen Size Type, in its order
 		this.type_sizes = [];

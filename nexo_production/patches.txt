@@ -6,3 +6,4 @@ nexo_production.patches.mark_existing_import_aliases
 nexo_production.patches.set_alias_learning_fields
 nexo_production.patches.add_designer_role
 nexo_production.patches.remove_plm_material_requirement_print
+nexo_production.patches.set_size_sort_order
