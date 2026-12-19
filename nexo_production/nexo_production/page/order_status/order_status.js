@@ -228,7 +228,7 @@ class OrderStatus {
 				<span class="os-sub" title="${os_esc(sub)}">${os_esc(sub)}</span>
 			</span>
 			<span>${os_date(o.po_date)}</span>
-			<span>${os_date(o.ship_date)}${os_days(o)}</span>
+			<span class="os-ship">${os_days(o)}${os_date(o.ship_date)}</span>
 			<span class="r">${os_num(o.qty)}</span>
 			<span class="os-wip" title="${os_esc((o.wip && o.wip.tip) || "")}">${
 				o.wip ? `<span class="os-stage">${os_esc(o.wip.stage)}</span>${o.wip.more ? `<span class="os-more-stages">+${o.wip.more}</span>` : ""}`
@@ -354,7 +354,9 @@ const OS_STYLE = `<style>
 .os-po { font-weight: 600; font-size: 13px; color: var(--text-color); }
 .os-draft { margin-left: 6px; font-size: 10px; padding: 0 5px; border-radius: 3px; background: var(--gray-200, #e5e7eb); color: var(--text-muted); }
 .os-sub, .os-hint { display: block; font-size: 12px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.os-days { display: block; font-size: 11px; color: var(--text-muted); }
+/* the date sits level with PO Date; days left or late is a small note just above it */
+.os-ship { position: relative; }
+.os-days { position: absolute; left: 0; bottom: 100%; font-size: 10px; line-height: 1.1; color: var(--text-muted); white-space: nowrap; }
 .os-days.risk { color: #b45309; font-weight: 600; } .os-days.late { color: #dc2626; font-weight: 600; }
 .os-route { display: flex; align-items: flex-start; min-width: 0; overflow-x: auto; padding-bottom: 2px; }
 .os-step { position: relative; flex: 0 0 calc(100% / var(--os-steps, 8)); min-width: 62px; text-align: center; }
