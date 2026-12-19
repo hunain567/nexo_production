@@ -1321,15 +1321,19 @@ function show_production_setup(frm) {
 		args: { customer_order: frm.doc.name },
 	}).then(({ message: m }) => {
 		if (!m || frm.doc.name !== frm.docname) return;
+		if (m.reload) return frm.reload_doc();
 		clearTimeout(frm.setup_timer);
 		const so = frm.doc.sales_order;
+		const open_so = () => frappe.set_route("Form", "Sales Order", so);
+		frm.add_custom_button(__("Sales Order"), open_so, __("View"));
 		if (m.state === "waiting") {
 			frm.dashboard.set_headline(
-				__("Submit Sales Order {0} after checking the rates. The Production Plan and Work Orders are then made by themselves.", [
-					`<a href="/app/sales-order/${encodeURIComponent(so)}">${frappe.utils.escape_html(so)}</a>`,
+				__("Sales Order {0} is a draft. Open it, check the rates and submit it: the Production Plan and Work Orders are then made by themselves.", [
+					`<a href="/app/sales-order/${encodeURIComponent(so)}" style="text-decoration: underline; font-weight: 600;">${frappe.utils.escape_html(so)}</a>`,
 				]),
 				"blue"
 			);
+			frm.add_custom_button(__("Open Sales Order"), open_so).addClass("btn-primary");
 		} else if (m.state === "running") {
 			frm.dashboard.set_headline(__("Making the Production Plan and Work Orders. This takes a minute."), "orange");
 			// look again until it is done

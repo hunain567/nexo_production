@@ -127,6 +127,15 @@ def production_setup_state(customer_order):
 	"""For the Customer Order form: waiting (Sales Order not submitted), running, failed with its reason, or done."""
 	frappe.has_permission("Customer Order", "read", customer_order, throw=True)
 	co = frappe.db.get_value("Customer Order", customer_order, ["sales_order", "production_plan", "work_orders"], as_dict=True)
+	if co.sales_order and not frappe.db.exists("Sales Order", co.sales_order):
+		# deleted before deleting cleared the link: free the order to make a new one
+		frappe.db.set_value("Customer Order", customer_order, {"sales_order": None, "production_plan": None, "work_orders": 0},
+			update_modified=False)
+		frappe.db.set_value("PLM", {"customer_order": customer_order, "sales_order": co.sales_order}, "sales_order", None)
+		return {"state": "none", "reload": True}
+	if co.production_plan and not frappe.db.exists("Production Plan", co.production_plan):
+		frappe.db.set_value("Customer Order", customer_order, {"production_plan": None, "work_orders": 0}, update_modified=False)
+		co.production_plan, co.work_orders = None, 0
 	if not co.sales_order:
 		return {"state": "none"}
 	if frappe.db.get_value("Sales Order", co.sales_order, "docstatus") != 1:
