@@ -746,7 +746,7 @@ if (!window.plm_job_listener) {
 }
 
 // Details tab laid out like the Customer Order header: four columns, with a large preview of the style's
-// image on the right. Description and Instructions are not used, so they stay hidden.
+// image on the left. Description and Instructions are not used, so they stay hidden.
 function compact_plm_header(frm) {
 	if (!document.getElementById("plm-compact-header")) {
 		$(`<style id="plm-compact-header">
@@ -760,7 +760,7 @@ function compact_plm_header(frm) {
 			.plm-compact [data-fieldname="deadline"] { order: 7; } .plm-compact [data-fieldname="order_revision"] { order: 8; }
 			.plm-compact [data-fieldname="dress_category"] { order: 9; } .plm-compact [data-fieldname="gender"] { order: 10; }
 			.plm-compact [data-fieldname="spec_file"] { order: 11; } .plm-compact [data-fieldname="image"] { order: 12; }
-			.plm-compact .plm-preview { grid-column: 4; grid-row: 1 / span 4; order: 0; margin-bottom: 10px; }
+			.plm-compact .plm-preview { grid-column: 1; grid-row: 1 / span 4; order: 0; margin-bottom: 10px; }
 			.plm-compact .plm-preview a, .plm-compact .plm-preview .plm-noimg { display: flex; align-items: center; justify-content: center;
 				height: 100%; min-height: 220px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--fg-color); overflow: hidden; }
 			.plm-compact .plm-preview img { max-width: 100%; max-height: 300px; object-fit: contain; }
