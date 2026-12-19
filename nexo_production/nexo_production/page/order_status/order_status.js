@@ -12,6 +12,7 @@ const OS_METHOD = "nexo_production.nexo_production.page.order_status.order_statu
 // The counts on top; each one is a quick filter.
 const OS_COUNTS = [
 	{ key: "all", label: "Open Orders", set: { status: "", schedule: "" } },
+	{ key: "draft", label: "Draft", set: { status: "draft", schedule: "" } },
 	{ key: "not_started", label: "Not Started", set: { status: "not_started", schedule: "" } },
 	{ key: "production", label: "In Production", set: { status: "production", schedule: "" } },
 	{ key: "ready", label: "Ready to Ship", set: { status: "ready", schedule: "" } },
@@ -34,6 +35,7 @@ class OrderStatus {
 			fieldname: "status", fieldtype: "Select", label: __("Status"), change: reload,
 			options: [
 				{ value: "", label: __("All Open") },
+				{ value: "draft", label: __("Draft") },
 				{ value: "not_started", label: __("Not Started") },
 				{ value: "production", label: __("In Production") },
 				{ value: "ready", label: __("Ready to Ship") },
@@ -50,17 +52,8 @@ class OrderStatus {
 				{ value: "none", label: __("No Ship Date") },
 			],
 		});
-		this.sort = page.add_field({
-			fieldname: "sort", fieldtype: "Select", label: __("Sort By"), default: "ship_date", change: reload,
-			options: [
-				{ value: "ship_date", label: __("Ship Date (soonest)") },
-				{ value: "po_date_desc", label: __("PO Date (newest)") },
-				{ value: "po_date", label: __("PO Date (oldest)") },
-				{ value: "progress", label: __("Progress (lowest)") },
-				{ value: "progress_desc", label: __("Progress (highest)") },
-			],
-		});
 		this.shipped = page.add_field({ fieldname: "shipped", fieldtype: "Check", label: __("Show Shipped"), change: reload });
+		this.make_filter_and_sort(reload);
 		if (frappe.model.can_create("Customer Order")) {
 			page.set_primary_action(__("Add Customer Order"), () => this.add_order(), "add");
 		}
@@ -80,13 +73,62 @@ class OrderStatus {
 		this.bind();
 	}
 
+	// The same Filter button and Sort selector as the Customer Order list, on the right of the page's filters
+	make_filter_and_sort(reload) {
+		const $tools = $(`<div class="os-tools">
+			<div class="filter-selector"><div class="btn-group">
+				<button class="btn btn-default btn-sm filter-button">
+					<span class="filter-icon">${frappe.utils.icon("es-line-filter")}</span>
+					<span class="button-label hidden-xs">${__("Filter")}</span>
+				</button>
+				<button class="btn btn-default btn-sm filter-x-button" title="${__("Clear all filters")}">
+					<span class="filter-icon">${frappe.utils.icon("es-small-close")}</span>
+				</button>
+			</div></div>
+			<div class="os-sort"></div>
+		</div>`).appendTo(this.page.page_form.addClass("os-form"));
+		frappe.model.with_doctype("Customer Order", () => {
+			this.filter_group = new frappe.ui.FilterGroup({
+				parent: $tools,
+				doctype: "Customer Order",
+				filter_button: $tools.find(".filter-button"),
+				filter_x_button: $tools.find(".filter-x-button"),
+				default_filters: [],
+				on_change: frappe.utils.debounce(reload, 300),
+			});
+		});
+		this.sort_selector = new frappe.ui.SortSelector({
+			parent: $tools.find(".os-sort"),
+			doctype: "Customer Order",
+			args: {
+				sort_by: "ship_date",
+				sort_order: "asc",
+				options: [
+					{ fieldname: "ship_date", label: __("Ship Date") },
+					{ fieldname: "modified", label: __("Last Updated On") },
+					{ fieldname: "customer_po_number", label: __("Customer PO Number") },
+					{ fieldname: "name", label: __("ID") },
+					{ fieldname: "creation", label: __("Created On") },
+					{ fieldname: "customer_name", label: __("Customer") },
+					{ fieldname: "order_date", label: __("PO Date") },
+					{ fieldname: "status", label: __("Status") },
+					{ fieldname: "order_category", label: __("Order Category") },
+					{ fieldname: "progress", label: __("Progress") },
+				],
+			},
+			onchange: reload,
+		});
+	}
+
 	filters() {
 		return {
 			search: this.search.get_value() || "",
 			customer: this.customer.get_value() || "",
 			status: this.status.get_value() || "",
 			schedule: this.schedule.get_value() || "",
-			sort: this.sort.get_value() || "ship_date",
+			sort: this.sort_selector.sort_by || "ship_date",
+			sort_order: this.sort_selector.sort_order || "asc",
+			filters: JSON.stringify(this.filter_group ? this.filter_group.get_filters() : []),
 			shipped: this.shipped.get_value() ? 1 : 0,
 		};
 	}
@@ -143,7 +185,8 @@ class OrderStatus {
 		);
 		// every route step gets the same width, sized for the longest route on the page, so Confirmed and each
 		// step after it line up from row to row
-		const steps = Math.max(1, ...this.orders.map((o) => (o.has_route ? o.route.length : 1)));
+		// (at least 8, so a page of drafts or short routes keeps the same layout)
+		const steps = Math.max(8, ...this.orders.map((o) => (o.has_route ? o.route.length : 1)));
 		this.$body.find(".os-list").css("--os-steps", steps).html(
 			this.orders.length
 				? this.orders.map((o) => `<div class="os-order" data-name="${os_esc(o.name)}">${this.row(o)}</div>`).join("")
@@ -328,6 +371,11 @@ const OS_STYLE = `<style>
 .os-step.done em { color: var(--text-color); } .os-step.now em { color: #1d4ed8; font-weight: 600; }
 .os-noroute { align-self: center; font-size: 11px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 8px; }
 .os-chev { color: var(--text-muted); }
+.os-form { flex-wrap: nowrap; position: relative; z-index: 5; }  /* sort and filter menus open above the list */
+.os-form > .frappe-control { flex: 1 1 0; max-width: 220px; min-width: 110px; }
+.os-form > .frappe-control[data-fieldtype="Check"] { flex: 0 0 auto; min-width: 0; }
+.os-tools { display: flex; align-items: center; gap: 8px; margin-left: auto; padding: 0 8px; flex: 0 0 auto; }
+.os-tools .sort-selector { margin: 0; }
 .os-wip { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .os-stage { padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 500; background: #dbeafe; color: #1e40af; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .os-more-stages { font-size: 11px; color: var(--text-muted); }

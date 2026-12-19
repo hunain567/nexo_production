@@ -17,26 +17,42 @@ PAGE = 40
 RISK_DAYS = 7  # an unfinished order shipping within this many days is at risk
 RISK_BEHIND = 25  # or one this many % behind where it should be by now (straight line from PO Date to Ship Date)
 FIELDS = ["name", "customer", "customer_name", "customer_po_number", "status", "order_date", "ship_date", "order_qty",
-	"sales_order", "production_plan", "work_orders"]
-SORTS = {
-	"ship_date": (lambda o: (not o["ship_date"], o["ship_date"] or "", o["po_date"]), False, "ship_date is null, ship_date asc"),
-	"po_date_desc": (lambda o: (o["po_date"], o["name"]), True, "order_date desc, name desc"),
-	"po_date": (lambda o: (o["po_date"], o["name"]), False, "order_date asc, name asc"),
-	"progress": (lambda o: (o["pct"], o["ship_date"] or "9999"), False, "ship_date desc"),
-	"progress_desc": (lambda o: (o["pct"], o["ship_date"] or ""), True, "ship_date desc"),
-}
+	"sales_order", "production_plan", "work_orders", "modified", "creation", "order_category"]
+# what the list can be sorted by: a Customer Order field, or progress (worked out per order)
+SORT_FIELDS = ("ship_date", "modified", "customer_po_number", "name", "creation", "customer_name", "order_date", "status",
+	"order_category", "progress")
+
+
+def sort_orders(orders, raw, field, descending):
+	"""Sort the rows by a field of their Customer Order (or by progress). Orders without a value go last
+	either way, so blank Ship Dates do not crowd the top."""
+	value = (lambda o: o["pct"]) if field == "progress" else (lambda o: raw[o["name"]].get(field))
+	filled = [o for o in orders if value(o) not in (None, "")]
+	empty = [o for o in orders if value(o) in (None, "")]
+	text = lambda v: v.casefold() if isinstance(v, str) else v  # A-Z like the list view, whatever the case
+	filled.sort(key=lambda o: (text(value(o)), o["name"]), reverse=descending)
+	return filled + empty
 
 
 @frappe.whitelist()
-def get_data(search=None, customer=None, status=None, schedule=None, sort="ship_date", shipped=0, start=0, focus=None):
+def get_data(search=None, customer=None, status=None, schedule=None, sort="ship_date", sort_order="asc", filters=None,
+	shipped=0, start=0, focus=None):
 	start = cint(start)
-	key, reverse, shipped_order = SORTS.get(sort) or SORTS["ship_date"]
+	sort = sort if sort in SORT_FIELDS else "ship_date"
+	descending = sort_order == "desc"
+	shipped_order = "{0} {1}".format("ship_date" if sort == "progress" else sort, "desc" if descending else "asc")
 	common = base_filters(search, customer)
+	# the Filter button: standard [doctype, field, operator, value] filters, checked by get_list
+	common["filters"] += [f for f in (frappe.parse_json(filters) or []) if isinstance(f, list | tuple)]
 
-	opened = rows_for(frappe.get_list("Customer Order", fields=FIELDS, limit=0,
-		filters=[["status", "in", OPEN]] + common["filters"], or_filters=common["or_filters"]))
+	docs = frappe.get_list("Customer Order", fields=FIELDS, limit=0,
+		# "not in" also takes orders whose status was never set (old imports): they are drafts
+		filters=[["status", "not in", ("Shipped", "Cancelled")]] + common["filters"], or_filters=common["or_filters"])
+	raw = {d.name: d for d in docs}
+	opened = rows_for(docs)
 	counts = {
 		"all": len(opened),
+		"draft": sum(o["group"] == "draft" for o in opened),
 		"not_started": sum(o["group"] == "not_started" for o in opened),
 		"production": sum(o["group"] == "production" for o in opened),
 		"ready": sum(o["group"] == "ready" for o in opened),
@@ -48,7 +64,7 @@ def get_data(search=None, customer=None, status=None, schedule=None, sort="ship_
 	shown = [] if only_shipped else [
 		o for o in opened if (not status or o["group"] == status) and (not schedule or o["schedule"] == schedule)
 	]
-	shown.sort(key=key, reverse=reverse)
+	shown = sort_orders(shown, raw, sort, descending)
 	if focus and not start:  # an order just added from this page comes first, so it is seen
 		shown.sort(key=lambda o: o["name"] != focus)
 	page = shown[start : start + PAGE]
@@ -224,6 +240,7 @@ def style_operations(o, r, look):
 
 
 def order_row(o, look):
+	o.status = o.status or "Draft"
 	rows = look.styles.get(o.name, [])
 	shipped = o.status == "Shipped"
 	styles = []
@@ -240,11 +257,13 @@ def order_row(o, look):
 	finished = bool(operations) and all(op["state"] == "done" for op in operations)
 	pct = 100 if shipped else average([op["pct"] for op in operations])
 	confirmed = o.status != "Draft"
-	route = [{"label": _("Confirmed"), "state": "done" if confirmed else "now" if not operations else "todo"}]
+	route = [{"label": _("Confirmed") if confirmed else _("Draft"), "state": "done" if confirmed else "now" if not operations else "todo"}]
 	route += [{k: op[k] for k in ("label", "state", "pct", "note", "outsourced")} for op in operations]
 
 	if shipped:
 		group, now = "shipped", _("Shipped")
+	elif not confirmed:
+		group, now = "draft", _("Draft")
 	elif finished:
 		group, now = "ready", _("Ready to Ship")
 	elif started:
