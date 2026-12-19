@@ -17,7 +17,7 @@ PAGE = 40
 RISK_DAYS = 7  # an unfinished order shipping within this many days is at risk
 RISK_BEHIND = 25  # or one this many % behind where it should be by now (straight line from PO Date to Ship Date)
 FIELDS = ["name", "customer", "customer_name", "customer_po_number", "status", "order_date", "ship_date", "order_qty",
-	"sales_order", "production_plan", "work_orders", "modified", "creation", "order_category"]
+	"sales_order", "production_plan", "work_orders", "modified", "creation", "order_category", "urgent"]
 # what the list can be sorted by: a Customer Order field, or progress (worked out per order)
 SORT_FIELDS = ("ship_date", "modified", "customer_po_number", "name", "creation", "customer_name", "order_date", "status",
 	"order_category", "progress")
@@ -53,6 +53,7 @@ def get_data(search=None, customer=None, status=None, schedule=None, sort="ship_
 	counts = {
 		"all": len(opened),
 		"draft": sum(o["group"] == "draft" for o in opened),
+		"urgent": sum(o["urgent"] for o in opened),
 		"not_started": sum(o["group"] == "not_started" for o in opened),
 		"production": sum(o["group"] == "production" for o in opened),
 		"ready": sum(o["group"] == "ready" for o in opened),
@@ -62,9 +63,13 @@ def get_data(search=None, customer=None, status=None, schedule=None, sort="ship_
 
 	only_shipped = status == "shipped"
 	shown = [] if only_shipped else [
-		o for o in opened if (not status or o["group"] == status) and (not schedule or o["schedule"] == schedule)
+		o for o in opened
+		if (not status or o["group"] == status or (status == "urgent" and o["urgent"]))
+		and (not schedule or o["schedule"] == schedule)
 	]
 	shown = sort_orders(shown, raw, sort, descending)
+	if sort == "ship_date" and not descending:
+		shown.sort(key=lambda o: -o["urgent"])  # urgent orders on top; the sort keeps the rest in place
 	if focus and not start:  # an order just added from this page comes first, so it is seen
 		shown.sort(key=lambda o: o["name"] != focus)
 	page = shown[start : start + PAGE]
@@ -126,6 +131,10 @@ class Lookup:
 			order_by="idx",
 		):
 			self.styles.setdefault(r.parent, []).append(r)
+		self.teams = {}
+		for r in frappe.get_all("Customer Order Item", filters={"parent": ["in", names], "parenttype": "Customer Order",
+			"team": ["is", "set"], "exclude_team": 0}, fields=["distinct parent", "team"], order_by="team"):
+			self.teams.setdefault(r.parent, []).append(r.team)
 		rows = [r for group in self.styles.values() for r in group]
 		plms = list({r.plm for r in rows if r.plm}) or [""]
 
@@ -278,6 +287,18 @@ def order_row(o, look):
 			if started:  # between departments: the last one is done, the next has not begun
 				now = _("Next: {0}").format(nxt["label"])
 
+	# the production column: the last department that has finished and the one working now
+	done_op = None
+	for op in operations:
+		if op["state"] != "done":
+			break
+		done_op = op
+	wip_op = None if shipped or finished else next((op for op in operations if op["state"] != "done"), None)
+	if not confirmed:
+		done_op = wip_op = None
+	last = operations[-1] if operations else None
+	ready = flt(last["done"]) if last and "/" in (last.get("note") or "") else 0
+
 	days_left = date_diff(o.ship_date, nowdate()) if o.ship_date else None
 	main = look.style.get(rows[0].style) if rows else None
 	return {
@@ -300,6 +321,12 @@ def order_row(o, look):
 		"wip": None if shipped else wip_stage(look.lying.get(o.name), operations, finished),
 		"route": route,
 		"has_route": bool(operations),
+		"urgent": cint(o.urgent),
+		"teams": look.teams.get(o.name, []),
+		"done_step": done_op and {"label": done_op["label"], "note": done_op["note"]},
+		"wip_step": wip_op and {"label": wip_op["label"], "note": wip_op["note"], "started": wip_op["state"] == "now",
+			"outsourced": wip_op["outsourced"]},
+		"ready": ready,
 	}
 
 
@@ -453,3 +480,11 @@ def get_order_detail(name):
 		"styles": styles,
 		"confirmed_on": next((str(getdate(l.changed_on)) for l in co.status_log if l.status == "Confirmed" and l.changed_on), None),
 	}
+
+
+@frappe.whitelist()
+def set_urgent(name, urgent):
+	"""Mark or clear an order as urgent from the list."""
+	frappe.has_permission("Customer Order", "write", name, throw=True)
+	frappe.db.set_value("Customer Order", name, "urgent", cint(urgent))
+	return cint(urgent)

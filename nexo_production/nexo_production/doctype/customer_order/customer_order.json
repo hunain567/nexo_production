@@ -5,7 +5,7 @@
  "custom": 0,
  "engine": "InnoDB",
  "creation": "2026-10-15 00:00:00",
- "modified": "2026-12-16 19:50:00",
+ "modified": "2026-12-19 16:30:00",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "fields": [
@@ -85,6 +85,14 @@
    "options": "\nClub\nBulk",
    "in_list_view": 1,
    "in_standard_filter": 1
+  },
+  {
+   "fieldname": "urgent",
+   "fieldtype": "Check",
+   "label": "Urgent",
+   "default": "0",
+   "in_standard_filter": 1,
+   "description": "Shown as URGENT on Order Status"
   },
   {
    "fieldname": "section_items",
@@ -286,6 +294,7 @@
   "ship_date",
   "status",
   "order_category",
+  "urgent",
   "section_items",
   "items",
   "section_styles",

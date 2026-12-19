@@ -12,6 +12,7 @@ const OS_METHOD = "nexo_production.nexo_production.page.order_status.order_statu
 // The counts on top; each one is a quick filter.
 const OS_COUNTS = [
 	{ key: "all", label: "Open Orders", set: { status: "", schedule: "" } },
+	{ key: "urgent", label: "Urgent", set: { status: "urgent", schedule: "" }, tone: "bad" },
 	{ key: "draft", label: "Draft", set: { status: "draft", schedule: "" } },
 	{ key: "not_started", label: "Not Started", set: { status: "not_started", schedule: "" } },
 	{ key: "production", label: "In Production", set: { status: "production", schedule: "" } },
@@ -27,6 +28,7 @@ class OrderStatus {
 		this.orders = [];
 		this.open = new Set();
 		this.details = {};
+		this.can_write = frappe.model.can_write("Customer Order");
 		const reload = () => this.load();
 		this.search = page.add_field({ fieldname: "search", fieldtype: "Data", label: __("Search PO / Style"), change: reload });
 		this.search.$input.on("input", frappe.utils.debounce(reload, 300));
@@ -35,6 +37,7 @@ class OrderStatus {
 			fieldname: "status", fieldtype: "Select", label: __("Status"), change: reload,
 			options: [
 				{ value: "", label: __("All Open") },
+				{ value: "urgent", label: __("Urgent") },
 				{ value: "draft", label: __("Draft") },
 				{ value: "not_started", label: __("Not Started") },
 				{ value: "production", label: __("In Production") },
@@ -63,8 +66,9 @@ class OrderStatus {
 			<div class="os-counts" role="toolbar" aria-label="${__("Quick filters")}"></div>
 			<div class="os-table" role="table" aria-label="${__("Customer Orders")}">
 				<div class="os-row os-head" role="row">
-					<span></span><span>${__("Customer PO / Customer")}</span><span>${__("PO Date")}</span><span>${__("Ship Date")}</span>
-					<span class="r">${__("Qty")}</span><span>${__("WIP")}</span><span>${__("Production Status")}</span><span></span>
+					<span></span><span>${__("Customer")}</span><span>${__("PO #")}</span><span>${__("Style")}</span>
+					<span class="r">${__("Qty")}</span><span>${__("PO Date")}</span><span>${__("Ship Date")}</span><span>${__("Order Status")}</span>
+					<span>${__("Production")}</span><span class="r">${__("Ready")}</span><span></span><span></span>
 				</div>
 				<div class="os-list"></div>
 			</div>
@@ -149,6 +153,17 @@ class OrderStatus {
 	}
 
 	bind() {
+		this.$body.on("click", ".os-urgent-btn", (e) => {
+			e.stopPropagation();
+			const name = $(e.currentTarget).closest(".os-main").data("name");
+			const urgent = cint($(e.currentTarget).data("urgent"));
+			frappe.call(OS_METHOD + "set_urgent", { name, urgent }).then(() => {
+				const o = this.orders.find((x) => x.name === name);
+				if (o) o.urgent = urgent;
+				this.draw_row(name);
+				frappe.show_alert({ message: urgent ? __("Marked urgent") : __("Urgent cleared"), indicator: urgent ? "red" : "green" });
+			});
+		});
 		const toggle = (name) => {
 			this.open.has(name) ? this.open.delete(name) : this.open.add(name);
 			this.draw_row(name);
@@ -183,11 +198,7 @@ class OrderStatus {
 				})
 				.join("")
 		);
-		// every route step gets the same width, sized for the longest route on the page, so Confirmed and each
-		// step after it line up from row to row
-		// (at least 8, so a page of drafts or short routes keeps the same layout)
-		const steps = Math.max(8, ...this.orders.map((o) => (o.has_route ? o.route.length : 1)));
-		this.$body.find(".os-list").css("--os-steps", steps).html(
+		this.$body.find(".os-list").html(
 			this.orders.length
 				? this.orders.map((o) => `<div class="os-order" data-name="${os_esc(o.name)}">${this.row(o)}</div>`).join("")
 				: `<div class="os-empty text-muted">${__("No orders match these filters.")}</div>`
@@ -218,25 +229,46 @@ class OrderStatus {
 
 	row(o) {
 		const open = this.open.has(o.name);
-		const style = o.styles.length > 1 ? `${o.styles.length} ${__("styles")}` : o.styles[0] || "";
-		const sub = [o.customer, style].filter(Boolean).join(" · ");
+		const style = o.styles.length > 1 ? `${o.styles.length} ${__("styles")}` : o.styles[0] || "-";
+		const teams = o.teams.length > 2 ? `${o.teams.slice(0, 2).join(", ")} +${o.teams.length - 2}` : o.teams.join(", ");
+		const urgent_btn = this.can_write
+			? `<button type="button" class="btn btn-xs ${o.urgent ? "btn-default" : "btn-default os-mark"} os-urgent-btn" data-urgent="${o.urgent ? 0 : 1}">${
+				o.urgent ? `× ${__("Clear urgent")}` : __("Mark urgent")}</button>`
+			: "";
 		return `<div class="os-row os-main ${o.schedule}" role="button" tabindex="0" data-name="${os_esc(o.name)}" aria-expanded="${open}">
 			<span class="os-thumb">${o.image ? `<img src="${os_esc(o.image)}" alt="" loading="lazy">` : ""}</span>
+			<span class="os-cust" title="${os_esc(o.customer)}">${os_esc(o.customer)}</span>
 			<span class="os-who">
 				<a class="os-po" href="/app/customer-order/${encodeURIComponent(o.name)}" title="${os_esc(o.name)}">${os_esc(o.po || o.name)}</a>
-				${o.status === "Draft" ? `<span class="os-draft">${__("Draft")}</span>` : ""}
-				<span class="os-sub" title="${os_esc(sub)}">${os_esc(sub)}</span>
+				${o.urgent ? `<span class="os-tag os-urgent">${__("URGENT")}</span>` : ""}
 			</span>
+			<span class="os-style-cell" title="${os_esc([style, teams].filter(Boolean).join(" · "))}">
+				<span class="os-style-code">${os_esc(style)}</span>${teams ? `<span class="os-sub">${os_esc(teams)}</span>` : ""}
+			</span>
+			<span class="r">${os_num(o.qty)}</span>
 			<span>${os_date(o.po_date)}</span>
 			<span class="os-ship">${os_days(o)}${os_date(o.ship_date)}</span>
-			<span class="r">${os_num(o.qty)}</span>
-			<span class="os-wip" title="${os_esc((o.wip && o.wip.tip) || "")}">${
-				o.wip ? `<span class="os-stage">${os_esc(o.wip.stage)}</span>${o.wip.more ? `<span class="os-more-stages">+${o.wip.more}</span>` : ""}`
-					: `<span class="text-muted">-</span>`}</span>
-			<span class="os-route">${o.has_route ? o.route.map((s) => os_step(s)).join("") : `${os_step(o.route[0], "solo")}<span class="os-noroute">${__("Route shows once the PLM has operations")}</span>`}</span>
+			<span><span class="os-tag os-st-${frappe.scrub(o.status)}">${__(o.status)}</span></span>
+			<span class="os-prod">${this.production(o)}</span>
+			<span class="r">${o.ready ? os_num(o.ready) : `<span class="text-muted">-</span>`}</span>
+			<span class="os-actions">${urgent_btn}</span>
 			<span class="os-chev">${frappe.utils.icon(open ? "up-line" : "down", "sm")}</span>
 		</div>
 		${open ? (this.details[o.name] ? this.detail(o, this.details[o.name]) : `<div class="os-detail text-muted">${__("Loading...")}</div>`) : ""}`;
+	}
+
+	// the last department that finished, and the one at work now with its pieces
+	production(o) {
+		if (!o.has_route) return `<span class="text-muted os-noroute" title="${__("Route shows once the PLM has operations")}">${__("No route yet")}</span>`;
+		if (o.status === "Draft") return `<span class="text-muted">-</span>`;
+		const d = o.done_step, w = o.wip_step;
+		const line = (label, html) => `<span class="os-pl"><em>${label}</em>${html}</span>`;
+		return [
+			line(__("Done"), d ? `<span class="os-tag os-done">${os_esc(d.label)} ✓</span>` : `<span class="text-muted">-</span>`),
+			line(__("WIP"), w
+				? `<span class="os-tag ${w.started ? "os-now" : "os-next"}">${os_esc(w.label)}</span>${w.outsourced ? `<span class="os-out">${__("Out")}</span>` : ""}<small>${os_esc(w.note || "")}</small>`
+				: `<span class="os-tag os-done">${__("Complete")}</span>`),
+		].join("");
 	}
 
 	detail(o, d) {
@@ -339,7 +371,7 @@ const OS_STYLE = `<style>
 .os-count:hover { border-color: var(--gray-400, #9ca3af); }
 .os-count.on { border-color: var(--primary); color: var(--text-color); box-shadow: inset 0 0 0 1px var(--primary); }
 .os-table { border: 1px solid var(--border-color); border-radius: 8px; background: var(--fg-color); }
-.os-row { display: grid; grid-template-columns: 34px minmax(180px, 1.3fr) 72px 92px 56px 120px minmax(400px, 3.4fr) 16px; gap: 10px; align-items: center; padding: 6px 10px; }
+.os-row { display: grid; grid-template-columns: 34px minmax(110px, 1.1fr) minmax(110px, 1fr) minmax(110px, 1.1fr) 52px 70px 84px 104px minmax(190px, 1.8fr) 56px 104px 16px; gap: 10px; align-items: center; padding: 6px 10px; }
 .os-head { position: sticky; top: var(--navbar-height, 48px); z-index: 2; background: var(--subtle-fg, #f8f9fa); border-bottom: 1px solid var(--border-color); border-radius: 8px 8px 0 0; font-size: 11px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: .03em; }
 .os-row .r { text-align: right; }
 .os-order + .os-order { border-top: 1px solid var(--border-color); }
@@ -373,6 +405,26 @@ const OS_STYLE = `<style>
 .os-step.done em { color: var(--text-color); } .os-step.now em { color: #1d4ed8; font-weight: 600; }
 .os-noroute { align-self: center; font-size: 11px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 8px; }
 .os-chev { color: var(--text-muted); }
+.os-cust { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.os-who { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.os-style-cell { min-width: 0; line-height: 1.3; }
+.os-style-code { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.os-tag { display: inline-block; font-size: 11px; font-weight: 500; padding: 1px 8px; border-radius: 10px; white-space: nowrap; line-height: 1.5;
+	background: var(--subtle-accent, #f1f2f3); color: var(--text-muted); }
+.os-urgent { background: #fee2e2; color: #b91c1c; font-weight: 700; font-size: 10px; letter-spacing: .03em; }
+.os-st-confirmed { background: #dcfce7; color: #166534; } .os-st-in_production { background: #dbeafe; color: #1e40af; }
+.os-st-ready_to_ship { background: #fef3c7; color: #92400e; } .os-st-shipped { background: #e0e7ff; color: #3730a3; }
+.os-done { background: #dcfce7; color: #166534; } .os-now { background: #fce7f3; color: #9d174d; } .os-next { background: #fff; color: var(--text-muted); border: 1px dashed var(--gray-300, #d1d5db); }
+.os-prod { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; }
+.os-prod .os-noroute { align-self: flex-start; padding-left: 0; }
+.os-pl { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.os-pl em { font-style: normal; font-size: 10px; text-transform: uppercase; color: var(--text-muted); width: 30px; flex: 0 0 30px; }
+.os-pl small { font-size: 11.5px; color: var(--text-color); white-space: nowrap; }
+.os-actions .btn { white-space: nowrap; }
+.os-mark { color: var(--text-muted); opacity: 0; } /* Mark urgent shows on the row under the mouse */
+.os-main:hover .os-mark, .os-mark:focus { opacity: 1; }
+[data-theme="dark"] .os-done, [data-theme="dark"] .os-st-confirmed { background: #14532d; color: #bbf7d0; }
+[data-theme="dark"] .os-now { background: #831843; color: #fbcfe8; } [data-theme="dark"] .os-urgent { background: #7f1d1d; color: #fecaca; }
 .os-form { flex-wrap: nowrap; position: relative; z-index: 5; }  /* sort and filter menus open above the list */
 .os-form > .frappe-control { flex: 1 1 0; max-width: 220px; min-width: 110px; }
 .os-form > .frappe-control[data-fieldtype="Check"] { flex: 0 0 auto; min-width: 0; }
@@ -406,16 +458,15 @@ const OS_STYLE = `<style>
 .os-empty { text-align: center; padding: 40px 0; }
 [data-theme="dark"] .os-new .os-main { background: #064e3b; } [data-theme="dark"] .os-out { background: #78350f; color: #fde68a; }
 [data-theme="dark"] .os-step.now em { color: #93c5fd; }
-@media (max-width: 1200px) {
-	.os-row { grid-template-columns: 34px minmax(150px, 1.4fr) 72px 92px 56px 120px 16px; }
-	.os-head span:nth-child(7) { display: none; }
-	.os-route { grid-column: 2 / -2; grid-row: 2; }
+@media (max-width: 1280px) {
+	.os-row { grid-template-columns: 34px minmax(100px, 1fr) minmax(100px, 1fr) minmax(100px, 1fr) 48px 70px 84px minmax(170px, 1.6fr) 50px 96px 16px; }
+	.os-head span:nth-child(8), .os-main > span:nth-child(8) { display: none; }
 }
 @media (max-width: 768px) {
 	.os-head { display: none; }
 	.os-row { grid-template-columns: 34px 1fr auto; }
-	.os-main > span:nth-child(3), .os-main > span:nth-child(5) { display: none; }
-	.os-route { grid-column: 2 / -1; }
+	.os-main > span:not(.os-thumb):not(.os-who):not(.os-prod):not(.os-chev) { display: none; }
+	.os-prod { grid-column: 2 / -1; }
 	.os-detail { grid-template-columns: 1fr; padding-left: 14px; }
 	.os-ops-wrap { overflow-x: auto; }
 }
