@@ -16,7 +16,15 @@ frappe.ui.form.on("PLM", {
 		);
 		render_qty_matrix(frm);
 	},
+	image: (frm) => plm_image_preview(frm),
 	refresh(frm) {
+		compact_plm_header(frm);
+		// the left sidebar starts closed so the PLM gets the full width; the toggle next to the title opens it
+		if (!frm.sidebar_closed_once && !(frappe.utils.is_xs() || frappe.utils.is_sm())) {
+			frm.sidebar_closed_once = true;
+			frm.page.wrapper.find(".layout-side-section").hide();
+			frm.page.update_sidebar_icon();
+		}
 		render_qty_matrix(frm);
 		frm.set_df_property("markers", "cannot_add_rows", true);
 		frm.set_df_property("marker_colors", "cannot_add_rows", true);
@@ -735,4 +743,46 @@ if (!window.plm_job_listener) {
 			frm.reload_doc();
 		}
 	});
+}
+
+// Details tab laid out like the Customer Order header: four columns, with a large preview of the style's
+// image on the right. Description and Instructions are not used, so they stay hidden.
+function compact_plm_header(frm) {
+	if (!document.getElementById("plm-compact-header")) {
+		$(`<style id="plm-compact-header">
+			.plm-compact .section-body { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 24px; padding: 0 15px; }
+			.plm-compact .section-body > .form-column, .plm-compact .section-body > .form-column > form { display: contents; }
+			.plm-compact .frappe-control { margin-bottom: 10px; grid-column: span 1; }
+			.plm-compact .help-box { display: none; }
+			.plm-compact [data-fieldname="customer_order"] { order: 1; } .plm-compact [data-fieldname="customer"] { order: 2; }
+			.plm-compact [data-fieldname="customer_po_number"] { order: 3; } .plm-compact [data-fieldname="style"] { order: 4; }
+			.plm-compact [data-fieldname="style_name"] { order: 5; } .plm-compact [data-fieldname="merchandiser"] { order: 6; }
+			.plm-compact [data-fieldname="deadline"] { order: 7; } .plm-compact [data-fieldname="order_revision"] { order: 8; }
+			.plm-compact [data-fieldname="dress_category"] { order: 9; } .plm-compact [data-fieldname="gender"] { order: 10; }
+			.plm-compact [data-fieldname="spec_file"] { order: 11; } .plm-compact [data-fieldname="image"] { order: 12; }
+			.plm-compact .plm-preview { grid-column: 4; grid-row: 1 / span 4; order: 0; margin-bottom: 10px; }
+			.plm-compact .plm-preview a, .plm-compact .plm-preview .plm-noimg { display: flex; align-items: center; justify-content: center;
+				height: 100%; min-height: 220px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--fg-color); overflow: hidden; }
+			.plm-compact .plm-preview img { max-width: 100%; max-height: 300px; object-fit: contain; }
+			.plm-compact .plm-noimg { color: var(--text-muted); font-size: 12px; }
+			@media (max-width: 767px) {
+				.plm-compact .section-body { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+				.plm-compact .plm-preview { grid-column: 1 / span 2; grid-row: auto; }
+			}
+		</style>`).appendTo("head");
+	}
+	frm.toggle_display("section_instructions", false);
+	const $body = frm.fields_dict.customer_order.$wrapper.closest(".form-section").addClass("plm-compact").find(".section-body").first();
+	if (!$body.children(".plm-preview").length) $body.prepend(`<div class="plm-preview"></div>`);
+	plm_image_preview(frm);
+}
+
+function plm_image_preview(frm) {
+	const $preview = frm.fields_dict.customer_order.$wrapper.closest(".form-section").find(".plm-preview");
+	const src = frm.doc.image;
+	$preview.html(
+		src
+			? `<a href="${encodeURI(src)}" target="_blank" title="${__("Open full size")}"><img src="${encodeURI(src)}" alt=""></a>`
+			: `<div class="plm-noimg">${__("No image")}</div>`
+	);
 }
