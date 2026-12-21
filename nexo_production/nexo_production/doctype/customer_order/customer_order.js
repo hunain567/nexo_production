@@ -601,15 +601,17 @@ class AddItemsDialog {
 			   on the right. */
 			.add-items-dialog .ai-split { display: flex; gap: 20px; align-items: flex-start; }
 			.add-items-dialog .ai-left { flex: 1 1 auto; min-width: 0; }
-			/* the photo on the left of the pane, the Style and the photo's buttons beside it: the pane is no
+			/* the Style and the photo's buttons on the left of the pane, the photo on its right: the pane is no
 			   taller than the two lines of fields */
-			.add-items-dialog .ai-right { flex: 0 0 330px; display: grid; grid-template-columns: 130px minmax(0, 1fr);
+			.add-items-dialog .ai-right { flex: 0 0 330px; display: grid; grid-template-columns: minmax(0, 1fr) 130px;
 				column-gap: 12px; align-items: start; padding-left: 20px; border-left: 1px solid var(--border-color); }
 			.add-items-dialog .ai-right .frappe-control { margin-bottom: 8px; }
-			.add-items-dialog .ai-right [data-fieldname="style"] { grid-column: 2; grid-row: 1; }
+			.add-items-dialog .ai-right [data-fieldname="style"] { grid-column: 1; grid-row: 1; }
+			/* no photo yet (no style chosen): the Style takes the whole pane */
+			.add-items-dialog .ai-right:not(:has(.ai-photo)) [data-fieldname="style"] { grid-column: 1 / -1; }
 			.add-items-dialog .ai-right [data-fieldname="style_preview"], .add-items-dialog .ai-right .ai-style-box { display: contents; }
-			.add-items-dialog .ai-right .ai-style-box > a, .add-items-dialog .ai-right .ai-style-box > .ai-no-photo { grid-column: 1; grid-row: 1 / span 2; }
-			.add-items-dialog .ai-right .ai-style-actions { grid-column: 2; grid-row: 2; flex-direction: row; flex-wrap: wrap; }
+			.add-items-dialog .ai-right .ai-style-box > a, .add-items-dialog .ai-right .ai-style-box > .ai-no-photo { grid-column: 2; grid-row: 1 / span 2; }
+			.add-items-dialog .ai-right .ai-style-actions { grid-column: 1; grid-row: 2; flex-direction: row; flex-wrap: wrap; }
 			/* the window stays inside the screen: its buttons always show, only its body scrolls when long */
 			.add-items-dialog .modal-dialog { margin-top: 12px; margin-bottom: 12px; }
 			.add-items-dialog .modal-content { max-height: calc(100vh - 24px); display: flex; flex-direction: column; }
