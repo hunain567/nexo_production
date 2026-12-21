@@ -13,7 +13,8 @@ from nexo_production.piece_progress import done_by_style, waiting_pieces
 from nexo_production.production import held_qty
 
 OPEN = ("Draft", "Confirmed", "In Production")
-PAGE = 40
+PAGE = 20
+PAGE_LENGTHS = (20, 100, 500, 2500)
 RISK_DAYS = 7  # an unfinished order shipping within this many days is at risk
 RISK_BEHIND = 25  # or one this many % behind where it should be by now (straight line from PO Date to Ship Date)
 FIELDS = ["name", "customer", "customer_name", "customer_po_number", "status", "order_date", "ship_date", "order_qty",
@@ -36,8 +37,10 @@ def sort_orders(orders, raw, field, descending):
 
 @frappe.whitelist()
 def get_data(search=None, customer=None, status=None, schedule=None, sort="ship_date", sort_order="asc", filters=None,
-	shipped=0, start=0, focus=None):
+	shipped=0, start=0, focus=None, page_length=None):
 	start = cint(start)
+	# the page lengths of a doctype list: 20, 100, 500 or 2500 orders at a time
+	page_size = cint(page_length) if cint(page_length) in PAGE_LENGTHS else PAGE
 	sort = sort if sort in SORT_FIELDS else "ship_date"
 	descending = sort_order == "desc"
 	shipped_order = "{0} {1}".format("ship_date" if sort == "progress" else sort, "desc" if descending else "asc")
@@ -72,7 +75,7 @@ def get_data(search=None, customer=None, status=None, schedule=None, sort="ship_
 		shown.sort(key=lambda o: -o["urgent"])  # urgent orders on top; the sort keeps the rest in place
 	if focus and not start:  # an order just added from this page comes first, so it is seen
 		shown.sort(key=lambda o: o["name"] != focus)
-	page = shown[start : start + PAGE]
+	page = shown[start : start + page_size]
 
 	with_shipped = only_shipped or (cint(shipped) and not status and not schedule)
 	shipped_total = 0
@@ -80,7 +83,7 @@ def get_data(search=None, customer=None, status=None, schedule=None, sort="ship_
 		shipped_filters = [["status", "=", "Shipped"]] + common["filters"]
 		shipped_total = frappe.get_list("Customer Order", fields=["count(name) as n"], filters=shipped_filters,
 			or_filters=common["or_filters"])[0].n
-		room = PAGE - len(page)
+		room = page_size - len(page)
 		if room > 0:
 			page += rows_for(frappe.get_list("Customer Order", fields=FIELDS, filters=shipped_filters,
 				or_filters=common["or_filters"], order_by=shipped_order, start=max(start - len(shown), 0), page_length=room))

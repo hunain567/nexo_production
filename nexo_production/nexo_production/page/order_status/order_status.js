@@ -8,6 +8,17 @@ frappe.pages["order-status"].on_page_show = function (wrapper) {
 };
 
 const OS_METHOD = "nexo_production.nexo_production.page.order_status.order_status.";
+const OS_PAGE_LENGTHS = [20, 100, 500, 2500];
+
+// A setting of this page kept in the browser (read with one argument, saved with two).
+function os_stored(key, value) {
+	try {
+		if (value === undefined) return localStorage.getItem("order_status_" + key);
+		localStorage.setItem("order_status_" + key, value);
+	} catch (e) {
+		return null;
+	}
+}
 
 // The counts on top; each one is a quick filter.
 const OS_COUNTS = [
@@ -26,6 +37,8 @@ class OrderStatus {
 	constructor(page) {
 		this.page = page;
 		this.orders = [];
+		// orders per page, as in a doctype list; kept for the next visit
+		this.page_length = OS_PAGE_LENGTHS.includes(cint(os_stored("page_length"))) ? cint(os_stored("page_length")) : 20;
 		this.open = new Set();
 		this.details = {};
 		this.can_write = frappe.model.can_write("Customer Order");
@@ -139,7 +152,8 @@ class OrderStatus {
 
 	load(more) {
 		const ask = (this.ask = {});
-		const args = { ...this.filters(), start: more ? this.orders.length : 0, focus: frappe.nexo_order_status_new };
+		const args = { ...this.filters(), start: more ? this.orders.length : 0, page_length: this.page_length,
+			focus: frappe.nexo_order_status_new };
 		this.$body.find(".os-more").prop("disabled", true);
 		return frappe.call({ method: OS_METHOD + "get_data", args, freeze: !this.orders.length && !more }).then((r) => {
 			if (ask !== this.ask) return;
@@ -185,6 +199,13 @@ class OrderStatus {
 			// set_value calls load through change; one more call is not needed
 		});
 		this.$body.on("click", ".os-more", () => this.load(true));
+		this.$body.on("click", ".os-paging button", (e) => {
+			const size = cint($(e.currentTarget).attr("data-size"));
+			if (size === this.page_length) return;
+			this.page_length = size;
+			os_stored("page_length", size);
+			this.load();
+		});
 	}
 
 	draw() {
@@ -203,11 +224,18 @@ class OrderStatus {
 				? this.orders.map((o) => `<div class="os-order" data-name="${os_esc(o.name)}">${this.row(o)}</div>`).join("")
 				: `<div class="os-empty text-muted">${__("No orders match these filters.")}</div>`
 		);
+		// as at the foot of a doctype list: the page lengths on the left, Load More on the right
+		const sizes = OS_PAGE_LENGTHS.map((n) =>
+			`<button type="button" class="btn btn-default btn-sm${n === this.page_length ? " active" : ""}" data-size="${n}">${n}</button>`
+		).join("");
 		this.$body.find(".os-foot").html(
-			this.orders.length < this.total
-				? `<button type="button" class="btn btn-default btn-sm os-more">${__("Load More")}</button>
-					<span class="text-muted">${__("{0} of {1} orders", [this.orders.length, this.total])}</span>`
-				: this.total ? `<span class="text-muted">${__("{0} orders", [this.total])}</span>` : ""
+			this.total
+				? `<div class="btn-group os-paging" role="group" aria-label="${__("Orders per page")}">${sizes}</div>
+					<span class="os-foot-right">
+						<span class="text-muted">${__("{0} of {1}", [this.orders.length, this.total])}</span>
+						${this.orders.length < this.total ? `<button type="button" class="btn btn-default btn-sm os-more">${__("Load More")}</button>` : ""}
+					</span>`
+				: ""
 		);
 	}
 
@@ -454,7 +482,14 @@ const OS_STYLE = `<style>
 [data-theme="dark"] .os-ops th { background: var(--gray-800, #2a2a2a); }
 [data-theme="dark"] .os-state.done { background: #14532d; color: #bbf7d0; } [data-theme="dark"] .os-state.now { background: #1e3a8a; color: #bfdbfe; }
 .os-out { font-size: 10px; padding: 0 5px; border-radius: 3px; background: #fef3c7; color: #92400e; }
-.os-foot { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 12px; }
+.os-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; padding: 10px 12px;
+	border: 1px solid var(--border-color); border-radius: var(--border-radius-md, 8px); background: var(--fg-color); font-size: 12px; }
+.os-foot:empty { display: none; }
+.os-foot-right { display: flex; align-items: center; gap: 12px; }
+.order-status .os-paging { background: var(--control-bg, #f3f3f3); border-radius: var(--border-radius, 6px); padding: 2px; }
+.order-status .os-paging .btn { min-width: 44px; box-shadow: none; background: transparent; border: 0; color: var(--text-muted); }
+.order-status .os-paging .btn.active, .order-status .os-paging .btn.active:hover { background: var(--fg-color); color: var(--text-color);
+	font-weight: 600; box-shadow: 0 0 0 1px var(--border-color); border-radius: var(--border-radius, 6px); }
 .os-empty { text-align: center; padding: 40px 0; }
 [data-theme="dark"] .os-new .os-main { background: #064e3b; } [data-theme="dark"] .os-out { background: #78350f; color: #fde68a; }
 [data-theme="dark"] .os-step.now em { color: #93c5fd; }
