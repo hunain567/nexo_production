@@ -2,9 +2,40 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
+from nexo_production.nexo_production.doctype.plm.plm import PLM
+
 
 class Style(Document):
-	pass
+	def validate(self):
+		# same letter for teams whose parts have the same colors, as on the PLM
+		PLM.set_color_combinations(self)
+
+	@frappe.whitelist()
+	def load_markers(self):
+		"""Build the Markers from the Parts as the PLM does, keeping the consumption entered; the Marker Colors
+		follow the new markers, keeping the colors entered for each garment color and team."""
+		PLM.validate_parts(self)
+		PLM.set_markers(self)
+		self.set_marker_colors()
+
+	def set_marker_colors(self):
+		colors = {(r.garment_color, r.team or "", r.marker): r for r in self.marker_colors}
+		combos = list(dict.fromkeys((r.garment_color, r.team or "") for r in self.marker_colors))
+		self.set("marker_colors", [])
+		for garment_color, team in combos:
+			for m in self.markers:
+				old = colors.get((garment_color, team, m.marker))
+				self.append(
+					"marker_colors",
+					{
+						"garment_color": garment_color,
+						"team": team or None,
+						"colorway": old.colorway if old else None,
+						"marker": m.marker,
+						"fabric": m.fabric,
+						"fabric_color": (old.fabric_color if old else None) or garment_color,
+					},
+				)
 
 
 @frappe.whitelist()
