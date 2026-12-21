@@ -54,6 +54,13 @@
    "description": "Users with the Designer role."
   },
   {
+   "fieldname": "machine",
+   "fieldtype": "Select",
+   "label": "Machine",
+   "options": "\nDyed\nGZ\nGZ-dyed\nTJ\nXT",
+   "description": "The machine the designer sends the job to"
+  },
+  {
    "fieldname": "column_break_1",
    "fieldtype": "Column Break"
   },
@@ -289,6 +296,7 @@
   "customer",
   "customer_name",
   "designer",
+  "machine",
   "column_break_1",
   "order_date",
   "ship_date",

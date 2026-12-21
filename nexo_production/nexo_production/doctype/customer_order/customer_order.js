@@ -107,27 +107,29 @@ frappe.ui.form.on("Customer Order Item", {
 function compact_header(frm) {
 	if (!document.getElementById("co-compact-header")) {
 		$(`<style id="co-compact-header">
-			/* all on one line: PO, Customer, Order Date, Ship Date, Category, Status, Designer, Urgent */
-			.co-compact .section-body { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.5fr) repeat(5, minmax(0, 1fr)) auto;
-				column-gap: 16px; padding: 0 15px; }
+			/* all on one line: PO, Customer, Order Date, Ship Date, Category, Status, Designer, Machine, Urgent */
+			.co-compact .section-body { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.4fr) repeat(6, minmax(0, 1fr)) auto;
+				column-gap: 14px; padding: 0 15px; }
+			/* a label stays on one line so every box sits on the same line */
+			.co-compact .control-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 			.co-compact .section-body > .form-column, .co-compact .section-body > .form-column > form { display: contents; }
 			.co-compact .frappe-control { margin-bottom: 10px; }
 			.co-compact .help-box { display: none; }
 			.co-compact [data-fieldname="customer_po_number"] { order: 1; } .co-compact [data-fieldname="customer"] { order: 2; }
 			.co-compact [data-fieldname="order_date"] { order: 3; } .co-compact [data-fieldname="ship_date"] { order: 4; }
 			.co-compact [data-fieldname="order_category"] { order: 5; } .co-compact [data-fieldname="status"] { order: 6; }
-			.co-compact [data-fieldname="designer"] { order: 7; }
+			.co-compact [data-fieldname="designer"] { order: 7; } .co-compact [data-fieldname="machine"] { order: 8; }
 			/* Urgent's label sits on the labels' line, its box on the boxes' line, like the fields beside it */
-			.co-compact [data-fieldname="urgent"] { order: 8; white-space: nowrap; }
+			.co-compact [data-fieldname="urgent"] { order: 9; white-space: nowrap; }
 			.co-compact [data-fieldname="urgent"] .checkbox { margin: 0; }
 			.co-compact [data-fieldname="urgent"] label { display: flex; flex-direction: column; align-items: center; gap: 0; margin: 0; padding: 0; }
 			.co-compact [data-fieldname="urgent"] .label-area { order: -1; font-size: var(--text-sm, 13px); color: var(--text-muted);
-				line-height: 1.5; margin: 2px 0 var(--margin-xs, 4px) 0; padding: 0; }
+				line-height: 1.5; margin: 0 0 10px 0; padding: 0; }
 			.co-compact [data-fieldname="urgent"] .input-area, .co-compact [data-fieldname="urgent"] .disp-area { display: flex !important;
 				align-items: center; height: var(--input-height, 32px); }
 			.co-compact [data-fieldname="urgent"] .disp-area[style*="none"] { display: none !important; }
 			.co-compact [data-fieldname="urgent"] input { margin: 0 !important; }
-			@media (max-width: 1199px) { .co-compact .section-body { grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 24px; } }
+			@media (max-width: 1199px) { .co-compact .section-body { grid-template-columns: repeat(5, minmax(0, 1fr)); column-gap: 24px; } }
 			@media (max-width: 767px) { .co-compact .section-body { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 		</style>`).appendTo("head");
 	}
@@ -500,6 +502,21 @@ class AddItemsDialog {
 				},
 				{ fieldtype: "Column Break" },
 				{
+					fieldname: "designer", fieldtype: "Link", label: __("Designer"), options: "User",
+					default: this.frm.doc.designer,
+					get_query: () => ({ query: "nexo_production.nexo_production.doctype.customer_order.customer_order.designer_query" }),
+					onchange: () => this.set_header("designer"),
+				},
+				{ fieldtype: "Column Break" },
+				{
+					fieldname: "machine", fieldtype: "Select", label: __("Machine"),
+					// the same list as the order's Machine field
+					options: (frappe.meta.get_docfield("Customer Order", "machine") || {}).options || "",
+					default: this.frm.doc.machine,
+					onchange: () => this.set_header("machine"),
+				},
+				{ fieldtype: "Column Break" },
+				{
 					fieldname: "style", fieldtype: "Link", label: __("Style"), options: "Style", reqd: 1,
 					read_only: edit && has_plm ? 1 : 0,
 					depends_on: "eval:doc.customer",
@@ -590,20 +607,22 @@ class AddItemsDialog {
 				border: 1px solid var(--border-color); border-radius: var(--border-radius-md, 8px); }
 			.add-items-dialog .ai-no-photo { display: flex; align-items: center; justify-content: center; color: var(--text-muted); background: var(--subtle-fg); }
 			.add-items-dialog .ai-style-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
-			/* left pane: Customer, PO, Category on the first line; Color, Team, Colorway on the second;
-			   the picked colors and teams under their own fields */
-			.ai-compact .section-body { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 14px; align-items: start; }
+			/* left pane: Customer, PO, Category, Designer on the first line; Machine, Color, Team, Colorway
+			   on the second; the picked colors and teams under their own fields */
+			.ai-compact .section-body { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 14px; align-items: start; }
 			.ai-compact .section-body > .form-column, .ai-compact .section-body > .form-column > form { display: contents; }
 			.ai-compact .frappe-control { margin-bottom: 8px; }
 			.ai-compact .help-box { display: none; }
 			.ai-compact [data-fieldname="customer"] { grid-column: 1; grid-row: 1; }
 			.ai-compact [data-fieldname="customer_po_number"] { grid-column: 2; grid-row: 1; }
 			.ai-compact [data-fieldname="order_category"] { grid-column: 3; grid-row: 1; }
-			.ai-compact [data-fieldname="color"] { grid-column: 1; grid-row: 2; }
-			.ai-compact [data-fieldname="team"] { grid-column: 2; grid-row: 2; }
-			.ai-compact [data-fieldname="colorway"] { grid-column: 3; grid-row: 2; }
-			.ai-compact [data-fieldname="color_list"] { grid-column: 1; grid-row: 3; }
-			.ai-compact [data-fieldname="team_list"] { grid-column: 2; grid-row: 3; }
+			.ai-compact [data-fieldname="designer"] { grid-column: 4; grid-row: 1; }
+			.ai-compact [data-fieldname="machine"] { grid-column: 1; grid-row: 2; }
+			.ai-compact [data-fieldname="color"] { grid-column: 2; grid-row: 2; }
+			.ai-compact [data-fieldname="team"] { grid-column: 3; grid-row: 2; }
+			.ai-compact [data-fieldname="colorway"] { grid-column: 4; grid-row: 2; }
+			.ai-compact [data-fieldname="color_list"] { grid-column: 2; grid-row: 3; }
+			.ai-compact [data-fieldname="team_list"] { grid-column: 3; grid-row: 3; }
 			.ai-compact [data-fieldname="color_list"]:empty, .ai-compact [data-fieldname="team_list"]:empty { display: none; }
 			@media (max-width: 767px) {
 				.add-items-dialog .ai-split { flex-direction: column; }
@@ -757,6 +776,12 @@ class AddItemsDialog {
 			if ($style && $style.is(":focus")) $style.trigger("input");
 		});
 		this.dialog.set_value("size_type", "");
+	}
+
+	// Designer and Machine belong to the whole order: what is chosen here goes into the order.
+	set_header(fieldname) {
+		const value = this.dialog.get_value(fieldname) || "";
+		if (value !== (this.frm.doc[fieldname] || "")) this.frm.set_value(fieldname, value);
 	}
 
 	set_po_number() {
