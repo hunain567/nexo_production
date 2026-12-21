@@ -601,12 +601,15 @@ class AddItemsDialog {
 			   on the right. */
 			.add-items-dialog .ai-split { display: flex; gap: 20px; align-items: flex-start; }
 			.add-items-dialog .ai-left { flex: 1 1 auto; min-width: 0; }
-			.add-items-dialog .ai-right { flex: 0 0 300px; position: sticky; top: 0; padding: 0 0 12px 20px; border-left: 1px solid var(--border-color); }
+			.add-items-dialog .ai-right { flex: 0 0 300px; padding: 0 0 12px 20px; border-left: 1px solid var(--border-color); }
 			.add-items-dialog .ai-right .frappe-control { margin-bottom: 12px; }
-			.add-items-dialog .ai-photo { display: block; width: 100%; aspect-ratio: 1 / 1; object-fit: contain; background: #fff;
+			/* photo and its buttons side by side, so the pane is no taller than the fields beside it */
+			.add-items-dialog .ai-style-box { display: flex; gap: 10px; align-items: flex-start; }
+			.add-items-dialog .ai-style-box > a, .add-items-dialog .ai-style-box > .ai-no-photo { flex: 1 1 auto; min-width: 0; }
+			.add-items-dialog .ai-photo { display: block; width: 100%; height: 120px; object-fit: contain; background: #fff;
 				border: 1px solid var(--border-color); border-radius: var(--border-radius-md, 8px); }
 			.add-items-dialog .ai-no-photo { display: flex; align-items: center; justify-content: center; color: var(--text-muted); background: var(--subtle-fg); }
-			.add-items-dialog .ai-style-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+			.add-items-dialog .ai-style-actions { display: flex; flex-direction: column; gap: 6px; flex: 0 0 auto; }
 			/* left pane: Customer, PO, Category, Designer on the first line; Machine, Color, Team, Colorway
 			   on the second; the picked colors and teams under their own fields */
 			.ai-compact .section-body { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 14px; align-items: start; }
@@ -666,14 +669,15 @@ class AddItemsDialog {
 		return (this.frm.doc.items || []).filter((r) => style && r.style === style);
 	}
 
-	// The window in two panes: every section on the left, the Style and its photo on the right.
+	// The order's fields with the Style and its photo beside them; Size and Qty below, the full width,
+	// so the quantities table has room for every size without scrolling sideways.
 	split_layout() {
-		const $page = this.dialog.$body.find(".form-page").first();
-		if (!$page.length) return;
+		const $first = this.wrapper("customer").closest(".form-section");
+		if (!$first.length) return;
 		const $split = $(`<div class="ai-split"><div class="ai-left"></div><div class="ai-right"></div></div>`);
-		$page.children(".form-section").appendTo($split.find(".ai-left"));
+		$split.insertBefore($first);
+		$first.appendTo($split.find(".ai-left"));
 		$split.find(".ai-right").append(this.wrapper("style"), this.wrapper("style_preview"));
-		$page.append($split);
 	}
 
 	// The style's photo, with what can be done about them without leaving the window.
@@ -695,7 +699,7 @@ class AddItemsDialog {
 				? `<a href="${url}" target="_blank" rel="noopener" title="${__("Open photo")}"><img class="ai-photo" src="${url}" alt=""></a>`
 				: style && d.name ? `<div class="ai-photo ai-no-photo">${__("No photo")}</div>` : "";
 			this.wrapper("style_preview").html(
-				photo || actions ? `${photo}${actions ? `<div class="ai-style-actions">${actions}</div>` : ""}` : ""
+				photo || actions ? `<div class="ai-style-box">${photo}${actions ? `<div class="ai-style-actions">${actions}</div>` : ""}</div>` : ""
 			);
 		};
 		show();
