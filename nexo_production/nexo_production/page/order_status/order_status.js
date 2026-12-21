@@ -10,6 +10,12 @@ frappe.pages["order-status"].on_page_show = function (wrapper) {
 const OS_METHOD = "nexo_production.nexo_production.page.order_status.order_status.";
 const OS_PAGE_LENGTHS = [20, 100, 500, 2500];
 
+// A style that has its PLM opens the PLM; one without shows as plain text.
+function os_style_link(style, plm) {
+	if (!plm) return `<span class="os-style-code" title="${__("No PLM yet")}">${os_esc(style)}</span>`;
+	return `<a class="os-style-code os-plm-link" href="/app/plm/${encodeURIComponent(plm)}" title="${os_esc(__("Open PLM {0}", [plm]))}">${os_esc(style)}</a>`;
+}
+
 // A setting of this page kept in the browser (read with one argument, saved with two).
 function os_stored(key, value) {
 	try {
@@ -262,7 +268,7 @@ class OrderStatus {
 				${o.urgent ? `<span class="os-tag os-urgent">${__("URGENT")}</span>` : ""}
 			</span>
 			<span class="os-style-cell" title="${os_esc([style, teams].filter(Boolean).join(" · "))}">
-				<span class="os-style-code">${os_esc(style)}</span>${teams ? `<span class="os-sub">${os_esc(teams)}</span>` : ""}
+				${os_style_link(style, o.lines.length === 1 && o.lines[0].plm)}${teams ? `<span class="os-sub">${os_esc(teams)}</span>` : ""}
 			</span>
 			<span class="r">${os_num(o.qty)}</span>
 			<span>${os_date(o.po_date)}</span>
@@ -306,15 +312,13 @@ class OrderStatus {
 	}
 
 	style_line(o, l, last) {
-		const link = l.plm
-			? `<a class="btn btn-xs btn-default" href="/app/plm/${encodeURIComponent(l.plm)}">${__("PLM")}</a>`
-			: `<span class="os-hint">${__("No PLM yet")}</span>`;
+		const link = l.plm ? "" : `<span class="os-hint">${__("No PLM yet")}</span>`;
 		return `<div class="os-row os-line${last ? " os-line-last" : ""}">
 			<span class="os-thumb">${l.image ? `<img src="${os_esc(l.image)}" alt="" loading="lazy">` : ""}</span>
 			<span class="os-line-mark" aria-hidden="true"></span>
 			<span class="text-muted">${os_esc(o.po || o.name)}</span>
 			<span class="os-style-cell" title="${os_esc([l.style, l.style_name].filter(Boolean).join(" · "))}">
-				<a class="os-style-code" href="/app/style/${encodeURIComponent(l.style)}">${os_esc(l.style)}</a>
+				${os_style_link(l.style, l.plm)}
 				${l.style_name ? `<span class="os-sub">${os_esc(l.style_name)}</span>` : ""}
 			</span>
 			<span class="r">${os_num(l.qty)}</span>
@@ -414,6 +418,8 @@ const OS_STYLE = `<style>
 .os-who { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
 .os-style-cell { min-width: 0; line-height: 1.3; }
 .os-style-code { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.os-plm-link { color: var(--primary); font-weight: 500; }
+.os-plm-link:hover, .os-plm-link:focus-visible { color: var(--primary); text-decoration: underline; }
 .os-tag { display: inline-block; font-size: 11px; font-weight: 500; padding: 1px 8px; border-radius: 10px; white-space: nowrap; line-height: 1.5;
 	background: var(--subtle-accent, #f1f2f3); color: var(--text-muted); }
 .os-urgent { background: #fee2e2; color: #b91c1c; font-weight: 700; font-size: 10px; letter-spacing: .03em; }
