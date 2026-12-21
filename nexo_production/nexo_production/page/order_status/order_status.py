@@ -5,9 +5,8 @@ order), then filtered, sorted and sent a page at a time. An order's full detail 
 
 import frappe
 from frappe import _
-from frappe.utils import cint, date_diff, flt, getdate, nowdate
+from frappe.utils import cint, date_diff, flt, nowdate
 
-from nexo_production.nexo_production.doctype.customer_order.customer_order import production_status
 from nexo_production.nexo_production.doctype.plm.plm import operation_stages
 from nexo_production.piece_progress import done_by_style, waiting_pieces
 from nexo_production.production import held_qty
@@ -18,7 +17,7 @@ PAGE_LENGTHS = (20, 100, 500, 2500)
 RISK_DAYS = 7  # an unfinished order shipping within this many days is at risk
 RISK_BEHIND = 25  # or one this many % behind where it should be by now (straight line from PO Date to Ship Date)
 FIELDS = ["name", "customer", "customer_name", "customer_po_number", "status", "order_date", "ship_date", "order_qty",
-	"sales_order", "production_plan", "work_orders", "modified", "creation", "order_category", "urgent"]
+	"sales_order", "production_plan", "work_orders", "modified", "creation", "order_category", "urgent", "merchandiser"]
 # what the list can be sorted by: a Customer Order field, or progress (worked out per order)
 SORT_FIELDS = ("ship_date", "modified", "customer_po_number", "name", "creation", "customer_name", "order_date", "status",
 	"order_category", "progress")
@@ -255,12 +254,21 @@ def order_row(o, look):
 	o.status = o.status or "Draft"
 	rows = look.styles.get(o.name, [])
 	shipped = o.status == "Shipped"
-	styles = []
+	confirmed = o.status != "Draft"
+	styles, lines = [], []
 	for r in rows:
 		ops = style_operations(o, r, look)
 		if o.status == "Draft":  # nothing counts before the order is confirmed
 			ops = [dict(x, pct=0, done=0) for x in ops]
 		styles.append({"qty": flt(r.total_qty) or 1, "operations": ops})
+		# the style's own line under the order: its photo, qty and where its pieces are
+		own = merge_operations([styles[-1]])
+		if shipped:
+			for op in own:
+				op.update(state="done", pct=100)
+		info = look.style.get(r.style) or {}
+		lines.append({"style": r.style, "style_name": info.get("style_name"), "image": info.get("image"),
+			"qty": flt(r.total_qty), "plm": r.plm, "has_route": bool(own), **steps(own, shipped, confirmed)})
 	operations = merge_operations(styles)
 	if shipped:
 		for op in operations:
@@ -268,7 +276,6 @@ def order_row(o, look):
 	started = any(op["pct"] or op["done"] for op in operations)
 	finished = bool(operations) and all(op["state"] == "done" for op in operations)
 	pct = 100 if shipped else average([op["pct"] for op in operations])
-	confirmed = o.status != "Draft"
 	route = [{"label": _("Confirmed") if confirmed else _("Draft"), "state": "done" if confirmed else "now" if not operations else "todo"}]
 	route += [{k: op[k] for k in ("label", "state", "pct", "note", "outsourced")} for op in operations]
 
@@ -290,17 +297,6 @@ def order_row(o, look):
 			if started:  # between departments: the last one is done, the next has not begun
 				now = _("Next: {0}").format(nxt["label"])
 
-	# the production column: the last department that has finished and the one working now
-	done_op = None
-	for op in operations:
-		if op["state"] != "done":
-			break
-		done_op = op
-	wip_op = None if shipped or finished else next((op for op in operations if op["state"] != "done"), None)
-	if not confirmed:
-		done_op = wip_op = None
-	last = operations[-1] if operations else None
-	ready = flt(last["done"]) if last and "/" in (last.get("note") or "") else 0
 
 	days_left = date_diff(o.ship_date, nowdate()) if o.ship_date else None
 	main = look.style.get(rows[0].style) if rows else None
@@ -326,10 +322,31 @@ def order_row(o, look):
 		"has_route": bool(operations),
 		"urgent": cint(o.urgent),
 		"teams": look.teams.get(o.name, []),
+		"order_category": o.order_category,
+		"merchandiser": o.merchandiser and frappe.utils.get_fullname(o.merchandiser),
+		"lines": lines,
+		**steps(operations, shipped, finished_order=finished, confirmed=confirmed),
+	}
+
+
+def steps(operations, shipped, confirmed, finished_order=None):
+	"""The production column: the last department that has finished, the one working now, and the pieces ready."""
+	finished = finished_order if finished_order is not None else bool(operations) and all(
+		op["state"] == "done" for op in operations)
+	done_op = None
+	for op in operations:
+		if op["state"] != "done":
+			break
+		done_op = op
+	wip_op = None if shipped or finished else next((op for op in operations if op["state"] != "done"), None)
+	if not confirmed:
+		done_op = wip_op = None
+	last = operations[-1] if operations else None
+	return {
 		"done_step": done_op and {"label": done_op["label"], "note": done_op["note"]},
 		"wip_step": wip_op and {"label": wip_op["label"], "note": wip_op["note"], "started": wip_op["state"] == "now",
 			"outsourced": wip_op["outsourced"]},
-		"ready": ready,
+		"ready": flt(last["done"]) if last and "/" in (last.get("note") or "") else 0,
 	}
 
 
@@ -427,62 +444,6 @@ def merge_operations(styles):
 			}
 		)
 	return out
-
-
-@frappe.whitelist()
-def get_order_detail(name):
-	"""One order opened in the list: each style's PLM route, department by department."""
-	co = frappe.get_doc("Customer Order", name)
-	co.check_permission("read")
-	status = production_status(name) if co.status != "Draft" else {"styles": []}
-	made = {s["style"]: s for s in status["styles"]}
-	plms = {r.plm: r for r in co.styles if r.plm}
-	plm_info = {
-		p.name: p
-		for p in frappe.get_all("PLM", filters={"name": ["in", list(plms) or [""]]},
-			fields=["name", "route", "dress_category", "modified"])
-	}
-	styles = []
-	for r in co.styles:
-		s = made.get(r.style) or {}
-		ops = s.get("operations") or [] if r.plm else []  # without a PLM there is no route yet
-		for op in ops:
-			op["pending"] = max(flt(op["of"]) - flt(op["done"]), 0)
-			op["state"] = "done" if op["pct"] >= 100 else "now" if op["pct"] or op["done"] else "todo"
-			if co.status == "Shipped":
-				op.update(state="done", pct=100)
-		info = plm_info.get(r.plm) or {}
-		styles.append(
-			{
-				"style": r.style,
-				"style_name": frappe.db.get_value("Style", r.style, "style_name"),
-				"qty": flt(r.total_qty),
-				"plm": r.plm,
-				"routing": info.get("route"),
-				"operations": ops,
-				"finished": (s.get("finished") or 0) if r.plm else 0,
-				"not_cut": s.get("not_cut") if r.plm else None,
-			}
-		)
-	return {
-		"name": co.name,
-		"order_type": co.order_type,
-		"order_category": co.order_category,
-		"mode_of_delivery": co.mode_of_delivery,
-		"port": co.port,
-		"incoterm": co.incoterm,
-		"merchandiser": co.merchandiser and frappe.utils.get_fullname(co.merchandiser),
-		"comments": co.comments,
-		"revision": co.revision,
-		"delivered_qty": co.delivered_qty,
-		"documents": [
-			{"doctype": "Sales Order", "name": co.sales_order},
-			{"doctype": "Production Plan", "name": co.production_plan},
-		],
-		"work_orders": cint(co.work_orders),
-		"styles": styles,
-		"confirmed_on": next((str(getdate(l.changed_on)) for l in co.status_log if l.status == "Confirmed" and l.changed_on), None),
-	}
 
 
 @frappe.whitelist()

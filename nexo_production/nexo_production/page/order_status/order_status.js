@@ -40,7 +40,6 @@ class OrderStatus {
 		// orders per page, as in a doctype list; kept for the next visit
 		this.page_length = OS_PAGE_LENGTHS.includes(cint(os_stored("page_length"))) ? cint(os_stored("page_length")) : 20;
 		this.open = new Set();
-		this.details = {};
 		this.can_write = frappe.model.can_write("Customer Order");
 		const reload = () => this.load();
 		this.search = page.add_field({ fieldname: "search", fieldtype: "Data", label: __("Search PO / Style"), change: reload });
@@ -245,14 +244,6 @@ class OrderStatus {
 		const $order = this.$body.find(`.os-order[data-name="${CSS.escape(name)}"]`);
 		$order.html(this.row(o));
 		$order.find(".os-main").trigger("focus");
-		if (this.open.has(name) && !this.details[name]) {
-			frappe.call({ method: OS_METHOD + "get_order_detail", args: { name } }).then((r) => {
-				this.details[name] = r.message;
-				// the list may have been drawn again meanwhile: find the row as it is now
-				const $now = this.$body.find(`.os-order[data-name="${CSS.escape(name)}"]`);
-				if (this.open.has(name)) $now.find(".os-detail").replaceWith(this.detail(o, r.message));
-			});
-		}
 	}
 
 	row(o) {
@@ -264,7 +255,7 @@ class OrderStatus {
 				o.urgent ? `× ${__("Clear urgent")}` : __("Mark urgent")}</button>`
 			: "";
 		return `<div class="os-row os-main ${o.schedule}" role="button" tabindex="0" data-name="${os_esc(o.name)}" aria-expanded="${open}">
-			<span class="os-thumb">${o.image ? `<img src="${os_esc(o.image)}" alt="" loading="lazy">` : ""}</span>
+			<span class="os-thumb">${o.image && o.styles.length < 2 ? `<img src="${os_esc(o.image)}" alt="" loading="lazy">` : ""}</span>
 			<span class="os-cust" title="${os_esc(o.customer)}">${os_esc(o.customer)}</span>
 			<span class="os-who">
 				<a class="os-po" href="/app/customer-order/${encodeURIComponent(o.name)}" title="${os_esc(o.name)}">${os_esc(o.po || o.name)}</a>
@@ -282,7 +273,7 @@ class OrderStatus {
 			<span class="os-actions">${urgent_btn}</span>
 			<span class="os-chev">${frappe.utils.icon(open ? "up-line" : "down", "sm")}</span>
 		</div>
-		${open ? (this.details[o.name] ? this.detail(o, this.details[o.name]) : `<div class="os-detail text-muted">${__("Loading...")}</div>`) : ""}`;
+		${open ? this.detail(o) : ""}`;
 	}
 
 	// the last department that finished, and the one at work now with its pieces
@@ -299,54 +290,40 @@ class OrderStatus {
 		].join("");
 	}
 
-	detail(o, d) {
+	// Opened: each style of an order of more than one style on a line of its own, under the same columns, with its
+	// photo and where its pieces are; then the order's category and merchandiser.
+	detail(o) {
 		const dash = `<span class="text-muted">-</span>`;
+		const lines = o.lines.length > 1 ? o.lines.map((l) => this.style_line(o, l)).join("") : "";
 		const facts = [
-			[__("Customer PO No."), o.po, `<a href="/app/customer-order/${encodeURIComponent(o.name)}">${os_esc(o.po)}</a>`],
-			[__("Customer"), o.customer],
-			[__("Order Category"), d.order_category],
-			[__("PO Date"), o.po_date, os_date(o.po_date)],
-			[__("Ship Date"), o.ship_date, os_date(o.ship_date)],
-			[__("Merchandiser"), d.merchandiser],
-		]
-			.map(([k, raw, html]) => [k, raw ? html || os_esc(raw) : dash]);
-		return `<div class="os-detail">
-			<dl class="os-facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
-			<div class="os-styles">${d.styles.map((s) => this.style_table(s)).join("") || `<div class="text-muted">${__("No styles yet.")}</div>`}</div>
+			[__("Order Category"), o.order_category],
+			[__("Merchandiser"), o.merchandiser],
+		].map(([k, v]) => `<span><em>${k}</em> ${v ? os_esc(v) : dash}</span>`).join("");
+		return `<div class="os-detail">${lines}
+			<div class="os-facts-line">${facts}
+				<a href="/app/customer-order/${encodeURIComponent(o.name)}">${__("Open Customer Order")}</a></div>
 		</div>`;
 	}
 
-	style_table(s) {
-		const head = `<div class="os-style-head">
-			<a href="/app/style/${encodeURIComponent(s.style)}"><b>${os_esc(s.style)}</b></a>
-			<span class="text-muted">${os_num(s.qty)} ${__("pcs")}</span>
-			${s.plm ? `<a href="/app/plm/${encodeURIComponent(s.plm)}">${os_esc(s.plm)}</a>` : `<span class="os-hint">${__("No PLM yet")}</span>`}
-			${s.finished ? `<span class="os-chip">${__("Finished")} <b>${os_num(s.finished)}</b></span>` : ""}
+	style_line(o, l) {
+		const link = l.plm
+			? `<a class="btn btn-xs btn-default" href="/app/plm/${encodeURIComponent(l.plm)}">${__("PLM")}</a>`
+			: `<span class="os-hint">${__("No PLM yet")}</span>`;
+		return `<div class="os-row os-line">
+			<span class="os-thumb">${l.image ? `<img src="${os_esc(l.image)}" alt="" loading="lazy">` : ""}</span>
+			<span class="os-line-mark text-muted">↳</span>
+			<span class="text-muted">${os_esc(o.po || o.name)}</span>
+			<span class="os-style-cell" title="${os_esc([l.style, l.style_name].filter(Boolean).join(" · "))}">
+				<a class="os-style-code" href="/app/style/${encodeURIComponent(l.style)}">${os_esc(l.style)}</a>
+				${l.style_name ? `<span class="os-sub">${os_esc(l.style_name)}</span>` : ""}
+			</span>
+			<span class="r">${os_num(l.qty)}</span>
+			<span></span><span></span><span></span>
+			<span class="os-prod">${this.production({ ...l, status: o.status })}</span>
+			<span class="r">${l.ready ? os_num(l.ready) : `<span class="text-muted">-</span>`}</span>
+			<span class="os-actions">${link}</span>
+			<span></span>
 		</div>`;
-		if (!s.operations.length) {
-			return `<div class="os-style">${head}<div class="text-muted small">${
-				s.plm ? __("Add operations in the PLM's Operations tab to see its route.") : __("The route shows once the PLM is made.")
-			}</div></div>`;
-		}
-		const state = { done: __("Completed"), now: __("In Progress"), todo: __("Not Started") };
-		const rows = s.operations
-			.map((op) => {
-				const unit = op.stage === "fabric" ? ` ${os_esc(op.uom || "")}` : "";
-				const qty = (n) => (op.stage === "fabric" ? format_number(n || 0, null, 2) : os_num(n)) + unit;
-				return `<tr class="${op.state}">
-					<td>${os_esc(op.operation)}${op.type === "Outsourced" ? ` <span class="os-out">${__("Outsourced")}</span>` : ""}</td>
-					<td><span class="os-state ${op.state}">${state[op.state]}</span>${op.inferred ? ` <span class="text-muted" title="${__("Nothing booked; at least as far as Cutting")}">*</span>` : ""}</td>
-					<td>${os_date(op.first_on)}</td><td>${op.state === "done" ? os_date(op.last_on) : ""}</td>
-					<td class="r">${qty(op.done)}</td><td class="r">${op.of ? qty(op.of) : "-"}</td><td class="r">${op.of ? qty(op.pending) : "-"}</td>
-					<td class="r">${op.pct}%</td>
-					<td class="r">${op.waiting ? os_num(op.waiting) : ""}</td>
-				</tr>`;
-			})
-			.join("");
-		return `<div class="os-style">${head}
-			<div class="os-ops-wrap"><table class="os-ops"><thead><tr><th>${__("Department")}</th><th>${__("Status")}</th><th>${__("Started")}</th><th>${__("Completed")}</th>
-				<th class="r">${__("Completed Qty")}</th><th class="r">${__("Total Qty")}</th><th class="r">${__("Pending Qty")}</th><th class="r">%</th><th class="r">${__("Waiting")}</th></tr></thead>
-			<tbody>${rows}</tbody></table></div></div>`;
 	}
 
 	highlight() {
@@ -462,25 +439,16 @@ const OS_STYLE = `<style>
 .os-stage { padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 500; background: #dbeafe; color: #1e40af; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .os-more-stages { font-size: 11px; color: var(--text-muted); }
 [data-theme="dark"] .os-stage { background: #1e3a8a; color: #bfdbfe; }
-.os-detail { display: grid; grid-template-columns: 240px 1fr; gap: 16px; padding: 10px 14px 14px 47px; background: var(--subtle-fg, #fafafa); border-top: 1px dashed var(--border-color); }
-.os-facts { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0; font-size: 12px; align-content: start; }
-.os-facts dt { font-weight: 400; color: var(--text-muted); } .os-facts dd { margin: 0; overflow-wrap: anywhere; }
+.os-detail { background: var(--subtle-fg, #fafafa); border-top: 1px dashed var(--border-color); }
+.os-line { min-height: 46px; border-left: 3px solid transparent; }
+.os-line + .os-line { border-top: 1px solid var(--border-color); }
+.os-line-mark { padding-left: 4px; }
+.os-facts-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 22px; padding: 8px 10px 10px 57px; font-size: 12px;
+	border-top: 1px solid var(--border-color); }
+.os-line + .os-facts-line { border-top: 1px dashed var(--border-color); }
+.os-facts-line em { font-style: normal; color: var(--text-muted); margin-right: 4px; }
+.os-facts-line a { margin-left: auto; }
 .os-comments { white-space: pre-wrap; }
-.os-style + .os-style { margin-top: 16px; }
-.os-style-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 6px; font-size: 13px; }
-.os-chip { font-size: 11px; padding: 0 8px; border-radius: 10px; background: var(--fg-color); border: 1px solid var(--border-color); }
-.os-ops-wrap { border: 1px solid var(--border-color); border-radius: 8px; overflow: hidden; background: var(--fg-color); }
-.os-ops { width: 100%; border-collapse: collapse; font-size: 12px; }
-.os-ops th { font-weight: 600; color: var(--text-muted); font-size: 11px; padding: 7px 12px; background: #eef0f2;
-	border-bottom: 1px solid var(--border-color); text-align: left; white-space: nowrap; }
-.os-ops td { padding: 7px 12px; border-bottom: 1px solid var(--border-color); white-space: nowrap; }
-.os-ops tbody tr:last-child td { border-bottom: 0; }
-.os-ops tbody tr:hover td { background: var(--subtle-fg, #fafafa); }
-.os-ops .r { text-align: right; font-variant-numeric: tabular-nums; }
-.os-state { display: inline-block; font-size: 11px; font-weight: 500; padding: 1px 8px; border-radius: 10px; background: var(--subtle-accent, #f1f2f3); color: var(--text-muted); }
-.os-state.done { background: #dcfce7; color: #166534; } .os-state.now { background: #dbeafe; color: #1e40af; }
-[data-theme="dark"] .os-ops th { background: var(--gray-800, #2a2a2a); }
-[data-theme="dark"] .os-state.done { background: #14532d; color: #bbf7d0; } [data-theme="dark"] .os-state.now { background: #1e3a8a; color: #bfdbfe; }
 .os-out { font-size: 10px; padding: 0 5px; border-radius: 3px; background: #fef3c7; color: #92400e; }
 .os-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; padding: 10px 12px;
 	border: 1px solid var(--border-color); border-radius: var(--border-radius-md, 8px); background: var(--fg-color); font-size: 12px; }
@@ -495,14 +463,14 @@ const OS_STYLE = `<style>
 [data-theme="dark"] .os-step.now em { color: #93c5fd; }
 @media (max-width: 1280px) {
 	.os-row { grid-template-columns: 34px minmax(100px, 1fr) minmax(100px, 1fr) minmax(100px, 1fr) 48px 70px 84px minmax(170px, 1.6fr) 50px 96px 16px; }
-	.os-head span:nth-child(8), .os-main > span:nth-child(8) { display: none; }
+	.os-head span:nth-child(8), .os-main > span:nth-child(8), .os-line > span:nth-child(8) { display: none; }
 }
 @media (max-width: 768px) {
 	.os-head { display: none; }
 	.os-row { grid-template-columns: 34px 1fr auto; }
 	.os-main > span:not(.os-thumb):not(.os-who):not(.os-prod):not(.os-chev) { display: none; }
+	.os-line > span:not(.os-thumb):not(.os-style-cell):not(.os-prod) { display: none; }
+	.os-facts-line { padding-left: 14px; }
 	.os-prod { grid-column: 2 / -1; }
-	.os-detail { grid-template-columns: 1fr; padding-left: 14px; }
-	.os-ops-wrap { overflow-x: auto; }
 }
 </style>`;
