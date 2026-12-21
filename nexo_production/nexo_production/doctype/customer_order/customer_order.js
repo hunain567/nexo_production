@@ -445,10 +445,10 @@ class AddItemsDialog {
 		const rank = frm.size_order || {};
 		this.all_sizes = [...new Set([...all_sizes, ...used])].sort((a, b) => (rank[a] || 0) - (rank[b] || 0) || a.localeCompare(b));
 		this.sizes = new Set();
-		// sizes of the chosen Size Type, in its order
+		// sizes of the chosen Size Type, in its order (the field is hidden; every size shows at once)
 		this.type_sizes = [];
 		this.last_type = "";
-		this.show_all = false;
+		this.show_all = true;
 		// one line per color, colorway and team; qty by size, and the order's own rows by size
 		this.lines = [];
 		// teams of the style: every color gets a line for each team
@@ -524,13 +524,13 @@ class AddItemsDialog {
 				},
 				{ fieldtype: "Section Break", label: __("Size") },
 				{
+					// every size shows at once (this.show_all); kept only so a style with many sizes can
+					// still be narrowed down from the console or a future "Add Size" of a given type
 					fieldname: "size_type", fieldtype: "Link", label: __("Size Type"), options: "Size Type", only_select: 1,
-					description: __("Shows only the sizes of this type"),
+					hidden: 1,
 					get_query: () => ({ filters: { disabled: 0, customer: ["in", [this.frm.doc.customer || "", ""]] } }),
 					onchange: () => this.size_type_changed(),
 				},
-				{ fieldtype: "Column Break" },
-				{ fieldtype: "Section Break", hide_border: 1 },
 				{ fieldname: "size_list", fieldtype: "HTML" },
 				{ fieldtype: "Section Break", label: __("Qty") },
 				{ fieldname: "qty_grid", fieldtype: "HTML" },
@@ -552,7 +552,7 @@ class AddItemsDialog {
 		$(`<style>
 			.add-items-dialog .ai-chip { display: inline-flex; align-items: center; gap: 6px; margin: 0 6px 6px 0; padding: 2px 4px 2px 10px; border: 1px solid var(--border-color); border-radius: 12px; background: var(--subtle-fg); font-size: 13px; }
 			.add-items-dialog .ai-chip button, .add-items-dialog .ai-act button { border: 0; background: none; padding: 0 4px; line-height: 1; color: var(--text-muted); }
-			.add-items-dialog .ai-sizes { display: grid; grid-template-columns: repeat(auto-fill, minmax(90px, 1fr)); gap: 4px 12px; max-height: 190px; overflow-y: auto; }
+			.add-items-dialog .ai-sizes { display: flex; flex-wrap: wrap; gap: 4px 20px; max-height: 190px; overflow-y: auto; }
 			.add-items-dialog .ai-sizes label { display: flex; align-items: center; margin: 0; padding: 3px 0; cursor: pointer; }
 			.add-items-dialog .ai-links { margin-bottom: 8px; display: flex; gap: 6px; flex-wrap: wrap; }
 			.add-items-dialog .ai-scroll { overflow-x: auto; }
@@ -565,40 +565,40 @@ class AddItemsDialog {
 			.add-items-dialog .ai-grid input:focus { outline: 2px solid var(--primary); outline-offset: -2px; }
 			.add-items-dialog .ai-grid .ai-total { font-weight: 600; }
 			.add-items-dialog .ai-grid .ai-left { text-align: left; }
-			/* Customer, PO, Category, Style, Color and Team all on one tight line, like the Customer Order
-			   header, instead of a few wide boxes with empty space around them */
-			.ai-compact .section-body { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); column-gap: 14px; }
+			/* Two panes: the order's fields, sizes and quantities on the left; the style and its big photo
+			   on the right. */
+			.add-items-dialog .ai-split { display: flex; gap: 20px; align-items: flex-start; }
+			.add-items-dialog .ai-left { flex: 1 1 auto; min-width: 0; }
+			.add-items-dialog .ai-right { flex: 0 0 300px; position: sticky; top: 0; padding: 0 0 12px 20px; border-left: 1px solid var(--border-color); }
+			.add-items-dialog .ai-right .frappe-control { margin-bottom: 12px; }
+			.add-items-dialog .ai-photo { display: block; width: 100%; aspect-ratio: 1 / 1; object-fit: contain; background: #fff;
+				border: 1px solid var(--border-color); border-radius: var(--border-radius-md, 8px); }
+			.add-items-dialog .ai-no-photo { display: flex; align-items: center; justify-content: center; color: var(--text-muted); background: var(--subtle-fg); }
+			.add-items-dialog .ai-style-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+			/* left pane: Customer, PO, Category on the first line; Color, Team, Colorway on the second;
+			   the picked colors and teams under their own fields */
+			.ai-compact .section-body { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 14px; align-items: start; }
 			.ai-compact .section-body > .form-column, .ai-compact .section-body > .form-column > form { display: contents; }
 			.ai-compact .frappe-control { margin-bottom: 8px; }
+			.ai-compact .help-box { display: none; }
 			.ai-compact [data-fieldname="customer"] { grid-column: 1; grid-row: 1; }
 			.ai-compact [data-fieldname="customer_po_number"] { grid-column: 2; grid-row: 1; }
 			.ai-compact [data-fieldname="order_category"] { grid-column: 3; grid-row: 1; }
-			.ai-compact [data-fieldname="style"] { grid-column: 4; grid-row: 1; }
-			.ai-compact [data-fieldname="color"] { grid-column: 5; grid-row: 1; }
-			.ai-compact [data-fieldname="team"] { grid-column: 6; grid-row: 1; }
-			.ai-compact [data-fieldname="style_preview"] { grid-column: 4; grid-row: 2; }
-			.ai-compact [data-fieldname="color_list"] { grid-column: 5; grid-row: 2; }
-			.ai-compact [data-fieldname="team_list"] { grid-column: 6; grid-row: 2; }
-			.ai-compact [data-fieldname="colorway"] { grid-column: 1 / -1; grid-row: 3; }
-			@media (max-width: 991px) {
-				.ai-compact .section-body { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-				.ai-compact [data-fieldname="customer"] { grid-column: 1; grid-row: 1; }
-				.ai-compact [data-fieldname="customer_po_number"] { grid-column: 2; grid-row: 1; }
-				.ai-compact [data-fieldname="order_category"] { grid-column: 3; grid-row: 1; }
-				.ai-compact [data-fieldname="style"] { grid-column: 1; grid-row: 2; }
-				.ai-compact [data-fieldname="color"] { grid-column: 2; grid-row: 2; }
-				.ai-compact [data-fieldname="team"] { grid-column: 3; grid-row: 2; }
-				.ai-compact [data-fieldname="style_preview"] { grid-column: 1; grid-row: 3; }
-				.ai-compact [data-fieldname="color_list"] { grid-column: 2; grid-row: 3; }
-				.ai-compact [data-fieldname="team_list"] { grid-column: 3; grid-row: 3; }
-				.ai-compact [data-fieldname="colorway"] { grid-row: 4; }
-			}
+			.ai-compact [data-fieldname="color"] { grid-column: 1; grid-row: 2; }
+			.ai-compact [data-fieldname="team"] { grid-column: 2; grid-row: 2; }
+			.ai-compact [data-fieldname="colorway"] { grid-column: 3; grid-row: 2; }
+			.ai-compact [data-fieldname="color_list"] { grid-column: 1; grid-row: 3; }
+			.ai-compact [data-fieldname="team_list"] { grid-column: 2; grid-row: 3; }
+			.ai-compact [data-fieldname="color_list"]:empty, .ai-compact [data-fieldname="team_list"]:empty { display: none; }
 			@media (max-width: 767px) {
+				.add-items-dialog .ai-split { flex-direction: column; }
+				.add-items-dialog .ai-right { order: -1; flex-basis: auto; width: 100%; position: static; padding: 0; border-left: 0; }
 				.ai-compact .section-body { grid-template-columns: 1fr; }
 				.ai-compact .section-body > * { grid-column: 1 !important; grid-row: auto !important; }
 			}
 		</style>`).appendTo(this.dialog.$body);
 		this.dialog.get_field("customer").$wrapper.closest(".form-section").addClass("ai-compact");
+		this.split_layout();
 		this.bind();
 		// a click outside doesn't close the window and lose the entry; the close button does
 		this.dialog.get_close_btn().show();
@@ -632,6 +632,16 @@ class AddItemsDialog {
 		return (this.frm.doc.items || []).filter((r) => style && r.style === style);
 	}
 
+	// The window in two panes: every section on the left, the Style and its photo on the right.
+	split_layout() {
+		const $page = this.dialog.$body.find(".form-page").first();
+		if (!$page.length) return;
+		const $split = $(`<div class="ai-split"><div class="ai-left"></div><div class="ai-right"></div></div>`);
+		$page.children(".form-section").appendTo($split.find(".ai-left"));
+		$split.find(".ai-right").append(this.wrapper("style"), this.wrapper("style_preview"));
+		$page.append($split);
+	}
+
 	// The style's photo, with what can be done about them without leaving the window.
 	draw_style() {
 		const style = this.style;
@@ -645,11 +655,13 @@ class AddItemsDialog {
 				style ? `<a class="btn btn-default btn-xs" target="_blank" rel="noopener" href="/app/style/${encodeURIComponent(style)}">${__("Open Style")}</a>` : "",
 				!style && !this.edit_style && this.frm.doc.customer && frappe.model.can_create("Style") ? button("new", __("New Style")) : "",
 			].join(" ");
+			// a big photo; a grey box saying so once the style is known to have none
+			const url = d.image ? esc(d.image) : "";
+			const photo = url
+				? `<a href="${url}" target="_blank" rel="noopener" title="${__("Open photo")}"><img class="ai-photo" src="${url}" alt=""></a>`
+				: style && d.name ? `<div class="ai-photo ai-no-photo">${__("No photo")}</div>` : "";
 			this.wrapper("style_preview").html(
-				actions || style
-					? `<div style="display:flex;gap:12px;align-items:center;margin-bottom:10px">${style_photo(this.frm, style, 72)}
-						<div>${actions}</div></div>`
-					: ""
+				photo || actions ? `${photo}${actions ? `<div class="ai-style-actions">${actions}</div>` : ""}` : ""
 			);
 		};
 		show();
