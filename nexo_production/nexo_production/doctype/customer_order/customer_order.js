@@ -531,11 +531,11 @@ class AddItemsDialog {
 					onchange: () => this.style_changed(),
 				},
 				{
-					// the Style's own Description: written here, it is saved on the Style
+					// the Style's own Description: saved on the Style with Add to Order, Add and Next Style or Update
 					fieldname: "style_description", fieldtype: "Small Text", label: __("Description"),
 					depends_on: "eval:doc.style",
 					read_only: frappe.model.can_write("Style") ? 0 : 1,
-					onchange: () => this.save_description(),
+					onchange: () => this.keep_description(),
 				},
 				{ fieldname: "style_preview", fieldtype: "HTML" },
 				{ fieldtype: "Column Break" },
@@ -716,18 +716,25 @@ class AddItemsDialog {
 		$split.find(".ai-right").append(this.wrapper("style"), this.wrapper("style_description"), this.wrapper("style_preview"));
 	}
 
-	// The Description typed here goes on the Style, for every order of it.
+	// The Description typed here is only kept in the window until the style is added to the order.
+	keep_description() {
+		if (!this.style) return;
+		this.typed_description = this.typed_description || {};
+		this.typed_description[this.style] = this.dialog.get_value("style_description") || "";
+	}
+
+	// With Add to Order, Add and Next Style or Update: the Description goes on the Style, for every order of it.
 	save_description() {
 		const style = this.style;
 		const info = (this.frm.style_info || {})[style];
+		if (!style || !info || !info.name || !frappe.model.can_write("Style")) return;
 		const text = (this.dialog.get_value("style_description") || "").trim();
-		if (!style || !info || !info.name || text === plain_text(info.description)) return;
-		// taken as saved at once, so the second change event of the same edit saves nothing
-		const before = info.description;
+		delete (this.typed_description || {})[style];
+		if (text === plain_text(info.description)) return;
 		info.description = text;
-		frappe.db.set_value("Style", style, "description", text).catch(() => (info.description = before)).then(() => {
-			frappe.show_alert({ message: __("Description saved on Style {0}.", [frappe.utils.escape_html(style)]), indicator: "green" });
-		});
+		frappe.db.set_value("Style", style, "description", text).then(() =>
+			frappe.show_alert({ message: __("Description saved on Style {0}.", [frappe.utils.escape_html(style)]), indicator: "green" })
+		);
 	}
 
 	// The style's photo, with what can be done about them without leaving the window.
@@ -752,7 +759,9 @@ class AddItemsDialog {
 				photo || actions ? `<div class="ai-style-box">${photo}${actions ? `<div class="ai-style-actions">${actions}</div>` : ""}</div>` : ""
 			);
 			// the input only: setting the value would save it back to the Style
-			this.dialog.fields_dict.style_description.set_input(d.name ? plain_text(d.description) : "");
+			// what was typed for this style and not added yet, else the Style's own
+			const typed = (this.typed_description || {})[style];
+			this.dialog.fields_dict.style_description.set_input(typed !== undefined ? typed : d.name ? plain_text(d.description) : "");
 		};
 		show();
 		if (style) load_style_info(this.frm, [style]).then((fetched) => fetched && show());
@@ -1343,6 +1352,7 @@ class AddItemsDialog {
 			add.forEach((values) => frm.add_child("items", values));
 			items_changed(frm, add.length, update.length, remove.length);
 		}
+		this.save_description();
 		done();
 	}
 
