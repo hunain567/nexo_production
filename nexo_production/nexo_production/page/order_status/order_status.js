@@ -1,5 +1,5 @@
 frappe.pages["order-status"].on_page_load = function (wrapper) {
-	const page = frappe.ui.make_app_page({ parent: wrapper, title: __("Order Status"), single_column: true });
+	const page = frappe.ui.make_app_page({ parent: wrapper, title: __("Orders"), single_column: true });
 	wrapper.order_status = new OrderStatus(page);
 };
 

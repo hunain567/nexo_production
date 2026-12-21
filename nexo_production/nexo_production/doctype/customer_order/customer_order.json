@@ -99,7 +99,7 @@
    "label": "Urgent",
    "default": "0",
    "in_standard_filter": 1,
-   "description": "Shown as URGENT on Order Status"
+   "description": "Shown as URGENT on Orders"
   },
   {
    "fieldname": "section_items",
