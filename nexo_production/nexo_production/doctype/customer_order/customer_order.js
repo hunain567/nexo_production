@@ -601,12 +601,24 @@ class AddItemsDialog {
 			   on the right. */
 			.add-items-dialog .ai-split { display: flex; gap: 20px; align-items: flex-start; }
 			.add-items-dialog .ai-left { flex: 1 1 auto; min-width: 0; }
-			.add-items-dialog .ai-right { flex: 0 0 300px; padding: 0 0 12px 20px; border-left: 1px solid var(--border-color); }
-			.add-items-dialog .ai-right .frappe-control { margin-bottom: 12px; }
+			/* the photo on the left of the pane, the Style and the photo's buttons beside it: the pane is no
+			   taller than the two lines of fields */
+			.add-items-dialog .ai-right { flex: 0 0 330px; display: grid; grid-template-columns: 130px minmax(0, 1fr);
+				column-gap: 12px; align-items: start; padding-left: 20px; border-left: 1px solid var(--border-color); }
+			.add-items-dialog .ai-right .frappe-control { margin-bottom: 8px; }
+			.add-items-dialog .ai-right [data-fieldname="style"] { grid-column: 2; grid-row: 1; }
+			.add-items-dialog .ai-right [data-fieldname="style_preview"], .add-items-dialog .ai-right .ai-style-box { display: contents; }
+			.add-items-dialog .ai-right .ai-style-box > a, .add-items-dialog .ai-right .ai-style-box > .ai-no-photo { grid-column: 1; grid-row: 1 / span 2; }
+			.add-items-dialog .ai-right .ai-style-actions { grid-column: 2; grid-row: 2; flex-direction: row; flex-wrap: wrap; }
+			/* the window stays inside the screen: its buttons always show, only its body scrolls when long */
+			.add-items-dialog .modal-dialog { margin-top: 12px; margin-bottom: 12px; }
+			.add-items-dialog .modal-content { max-height: calc(100vh - 24px); display: flex; flex-direction: column; }
+			.add-items-dialog .modal-header, .add-items-dialog .modal-footer { flex: 0 0 auto; }
+			.add-items-dialog .modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 			/* photo and its buttons side by side, so the pane is no taller than the fields beside it */
 			.add-items-dialog .ai-style-box { display: flex; gap: 10px; align-items: flex-start; }
 			.add-items-dialog .ai-style-box > a, .add-items-dialog .ai-style-box > .ai-no-photo { flex: 1 1 auto; min-width: 0; }
-			.add-items-dialog .ai-photo { display: block; width: 100%; height: 120px; object-fit: contain; background: #fff;
+			.add-items-dialog .ai-photo { display: block; width: 100%; height: 150px; object-fit: contain; background: #fff;
 				border: 1px solid var(--border-color); border-radius: var(--border-radius-md, 8px); }
 			.add-items-dialog .ai-no-photo { display: flex; align-items: center; justify-content: center; color: var(--text-muted); background: var(--subtle-fg); }
 			.add-items-dialog .ai-style-actions { display: flex; flex-direction: column; gap: 6px; flex: 0 0 auto; }
