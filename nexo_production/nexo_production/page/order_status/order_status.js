@@ -220,7 +220,7 @@ class OrderStatus {
 		);
 		this.$body.find(".os-list").html(
 			this.orders.length
-				? this.orders.map((o) => `<div class="os-order" data-name="${os_esc(o.name)}">${this.row(o)}</div>`).join("")
+				? this.orders.map((o) => `<div class="os-order${this.open.has(o.name) ? " os-open" : ""}" data-name="${os_esc(o.name)}">${this.row(o)}</div>`).join("")
 				: `<div class="os-empty text-muted">${__("No orders match these filters.")}</div>`
 		);
 		// as at the foot of a doctype list: the page lengths on the left, Load More on the right
@@ -242,7 +242,7 @@ class OrderStatus {
 		const o = this.orders.find((x) => x.name === name);
 		if (!o) return;
 		const $order = this.$body.find(`.os-order[data-name="${CSS.escape(name)}"]`);
-		$order.html(this.row(o));
+		$order.html(this.row(o)).toggleClass("os-open", this.open.has(name));
 		$order.find(".os-main").trigger("focus");
 	}
 
@@ -294,7 +294,7 @@ class OrderStatus {
 	// photo and where its pieces are; then the order's category and merchandiser.
 	detail(o) {
 		const dash = `<span class="text-muted">-</span>`;
-		const lines = o.lines.length > 1 ? o.lines.map((l) => this.style_line(o, l)).join("") : "";
+		const lines = o.lines.length > 1 ? o.lines.map((l, i) => this.style_line(o, l, i === o.lines.length - 1)).join("") : "";
 		const facts = [
 			[__("Order Category"), o.order_category],
 			[__("Merchandiser"), o.merchandiser],
@@ -305,13 +305,13 @@ class OrderStatus {
 		</div>`;
 	}
 
-	style_line(o, l) {
+	style_line(o, l, last) {
 		const link = l.plm
 			? `<a class="btn btn-xs btn-default" href="/app/plm/${encodeURIComponent(l.plm)}">${__("PLM")}</a>`
 			: `<span class="os-hint">${__("No PLM yet")}</span>`;
-		return `<div class="os-row os-line">
+		return `<div class="os-row os-line${last ? " os-line-last" : ""}">
 			<span class="os-thumb">${l.image ? `<img src="${os_esc(l.image)}" alt="" loading="lazy">` : ""}</span>
-			<span class="os-line-mark text-muted">↳</span>
+			<span class="os-line-mark" aria-hidden="true"></span>
 			<span class="text-muted">${os_esc(o.po || o.name)}</span>
 			<span class="os-style-cell" title="${os_esc([l.style, l.style_name].filter(Boolean).join(" · "))}">
 				<a class="os-style-code" href="/app/style/${encodeURIComponent(l.style)}">${os_esc(l.style)}</a>
@@ -442,7 +442,21 @@ const OS_STYLE = `<style>
 .os-detail { background: var(--subtle-fg, #fafafa); border-top: 1px dashed var(--border-color); }
 .os-line { min-height: 46px; border-left: 3px solid transparent; }
 .os-line + .os-line { border-top: 1px solid var(--border-color); }
-.os-line-mark { padding-left: 4px; }
+/* an opened order and its styles in one box, the styles hanging from it like branches */
+.os-order.os-open { position: relative; z-index: 1; margin: 8px 0; border: 1.5px solid var(--primary); border-radius: 8px;
+	overflow: hidden; box-shadow: 0 4px 14px rgba(0, 0, 0, .08); }
+.os-order.os-open + .os-order, .os-order + .os-order.os-open { border-top: 1.5px solid var(--primary); }
+.os-open > .os-main { background: color-mix(in srgb, var(--primary) 9%, var(--fg-color)); font-weight: 500; }
+.os-open > .os-main:hover { background: color-mix(in srgb, var(--primary) 13%, var(--fg-color)); }
+.os-open .os-detail { background: color-mix(in srgb, var(--primary) 3%, var(--fg-color)); border-top: 1px solid color-mix(in srgb, var(--primary) 35%, transparent); }
+.os-open .os-line { border-left: 3px solid color-mix(in srgb, var(--primary) 55%, transparent); }
+.os-line-mark { position: relative; align-self: stretch; padding-left: 4px; }
+.os-open .os-line-mark::before { content: ""; position: absolute; left: 10px; top: -7px; bottom: 50%; width: 18px;
+	border-left: 2px solid color-mix(in srgb, var(--primary) 55%, transparent); border-bottom: 2px solid color-mix(in srgb, var(--primary) 55%, transparent);
+	border-bottom-left-radius: 6px; }
+.os-open .os-line:not(.os-line-last) .os-line-mark::after { content: ""; position: absolute; left: 10px; top: 50%; bottom: -7px;
+	border-left: 2px solid color-mix(in srgb, var(--primary) 55%, transparent); }
+
 .os-facts-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 22px; padding: 8px 10px 10px 57px; font-size: 12px;
 	border-top: 1px solid var(--border-color); }
 .os-line + .os-facts-line { border-top: 1px dashed var(--border-color); }
