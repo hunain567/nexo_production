@@ -1084,12 +1084,9 @@ class AddItemsDialog {
 
 	draw() {
 		const esc = frappe.utils.escape_html;
-		const chips = (values, kind) =>
-			values
-				.map((v) => `<span class="ai-chip">${esc(v)}<button type="button" data-kind="${kind}" data-value="${encodeURIComponent(v)}" title="${__("Remove")}">&times;</button></span>`)
-				.join("");
-		this.wrapper("color_list").html(chips([...new Set(this.lines.map((l) => l.color))], "color"));
-		this.wrapper("team_list").html(chips(this.teams, "team"));
+		// the picked colors and teams show as rows of the Qty table, not as chips up here
+		this.wrapper("color_list").html("");
+		this.wrapper("team_list").html("");
 		const shown = this.shown_sizes();
 		const link = (action, label) => `<button type="button" class="btn btn-default btn-xs" data-sizes="${action}">${label}</button>`;
 		this.wrapper("size_list").html(
@@ -1106,10 +1103,12 @@ class AddItemsDialog {
 		const $grid = this.wrapper("qty_grid");
 		const lines = this.lines;
 		this.grid_sizes = this.shown_sizes().filter((s) => this.sizes.has(s));
-		if (!this.style || !lines.length || !this.grid_sizes.length) {
-			$grid.html(`<div class="text-muted">${__("Select Style, Color and Size to enter the quantities.")}</div>`);
+		if (!lines.length) {
+			const teams = this.teams.length ? __("Team: {0}.", [this.teams.map(esc).join(", ")]) + " " : "";
+			$grid.html(`<div class="text-muted">${teams}${__("Select a Color: it comes here as a row to enter its quantities.")}</div>`);
 			return;
 		}
+		const sized = this.grid_sizes.length > 0;
 		const label = (l, s) => esc([l.color, l.colorway, l.team, s].filter(Boolean).join(" "));
 		const teams = lines.some((l) => l.team);
 		const colorways = lines.some((l) => l.colorway);
@@ -1117,21 +1116,21 @@ class AddItemsDialog {
 			<div class="ai-scroll"><table class="ai-grid">
 				<thead><tr><th class="ai-name">${__("Color")}</th>${colorways ? `<th class="ai-left">${__("Colorway")}</th>` : ""}
 					${teams ? `<th class="ai-left">${__("Team")}</th>` : ""}
-					${this.grid_sizes.map((s) => `<th>${esc(s)}</th>`).join("")}<th>${__("Total")}</th><th></th></tr></thead>
+					${sized ? this.grid_sizes.map((s) => `<th>${esc(s)}</th>`).join("") + `<th>${__("Total")}</th>` : `<th class="ai-left text-muted">${__("Select the sizes above")}</th>`}<th></th></tr></thead>
 				<tbody>${lines
 					.map((l, y) => `<tr><td class="ai-name">${esc(l.color)}</td>
 						${colorways ? `<td class="ai-left">${esc(l.colorway || "")}</td>` : ""}
 						${teams ? `<td class="ai-left">${esc(l.team || "")}</td>` : ""}
-						${this.grid_sizes
+						${sized ? this.grid_sizes
 							.map((s, x) => `<td class="ai-cell"><input class="ai-qty" type="text" inputmode="numeric" autocomplete="off" data-y="${y}" data-x="${x}" value="${this.qty(y, x) || ""}" aria-label="${label(l, s)}"></td>`)
-							.join("")}<td class="ai-total" data-row-total="${y}"></td>
+							.join("") + `<td class="ai-total" data-row-total="${y}"></td>` : "<td></td>"}
 						<td class="ai-act"><button type="button" class="ai-remove-line" data-y="${y}" title="${__("Remove")}">&times;</button></td></tr>`)
 					.join("")}</tbody>
-				<tfoot><tr><td class="ai-name ai-total">${__("Total")}</td>${colorways ? "<td></td>" : ""}${teams ? "<td></td>" : ""}
-					${this.grid_sizes.map((s, x) => `<td class="ai-total" data-col-total="${x}"></td>`).join("")}<td class="ai-total" data-grand-total></td><td></td></tr></tfoot>
+				${sized ? `<tfoot><tr><td class="ai-name ai-total">${__("Total")}</td>${colorways ? "<td></td>" : ""}${teams ? "<td></td>" : ""}
+					${this.grid_sizes.map((s, x) => `<td class="ai-total" data-col-total="${x}"></td>`).join("")}<td class="ai-total" data-grand-total></td><td></td></tr></tfoot>` : ""}
 			</table></div>
 			<div class="text-muted small" style="margin-top:8px">${__("Quantities can be pasted from Excel. A color or size taken out here is removed from this style in the order.")}</div>`);
-		this.show_totals();
+		if (sized) this.show_totals();
 	}
 
 	qty(y, x) {
@@ -1183,7 +1182,8 @@ class AddItemsDialog {
 			this.draw();
 		});
 		$body.on("click", ".ai-remove-line", (e) => {
-			this.lines.splice(cell(e.currentTarget)[0], 1);
+			const [line] = this.lines.splice(cell(e.currentTarget)[0], 1);
+			if (line && line.team && !this.lines.some((l) => l.team === line.team)) this.teams = this.teams.filter((t) => t !== line.team);
 			this.draw();
 		});
 		$body.on("change", ".ai-sizes input", (e) => {
