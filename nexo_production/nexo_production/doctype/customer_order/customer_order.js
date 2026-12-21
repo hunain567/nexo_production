@@ -492,7 +492,7 @@ class AddItemsDialog {
 						if (value && value !== this.frm.doc.order_category) this.frm.set_value("order_category", value);
 					},
 				},
-				{ fieldtype: "Section Break", hide_border: 1 },
+				{ fieldtype: "Column Break" },
 				{
 					fieldname: "style", fieldtype: "Link", label: __("Style"), options: "Style", reqd: 1,
 					read_only: edit && has_plm ? 1 : 0,
@@ -510,6 +510,7 @@ class AddItemsDialog {
 					get_query: () => ({ filters: { name: ["not in", this.lines.map((l) => l.color)] } }),
 				},
 				{ fieldname: "color_list", fieldtype: "HTML" },
+				{ fieldtype: "Column Break" },
 				{
 					fieldname: "team", fieldtype: "Link", label: __("Team"), options: "Team",
 					description: __("Optional. Every color gets a line for each team."),
@@ -564,7 +565,40 @@ class AddItemsDialog {
 			.add-items-dialog .ai-grid input:focus { outline: 2px solid var(--primary); outline-offset: -2px; }
 			.add-items-dialog .ai-grid .ai-total { font-weight: 600; }
 			.add-items-dialog .ai-grid .ai-left { text-align: left; }
+			/* Customer, PO, Category, Style, Color and Team all on one tight line, like the Customer Order
+			   header, instead of a few wide boxes with empty space around them */
+			.ai-compact .section-body { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); column-gap: 14px; }
+			.ai-compact .section-body > .form-column, .ai-compact .section-body > .form-column > form { display: contents; }
+			.ai-compact .frappe-control { margin-bottom: 8px; }
+			.ai-compact [data-fieldname="customer"] { grid-column: 1; grid-row: 1; }
+			.ai-compact [data-fieldname="customer_po_number"] { grid-column: 2; grid-row: 1; }
+			.ai-compact [data-fieldname="order_category"] { grid-column: 3; grid-row: 1; }
+			.ai-compact [data-fieldname="style"] { grid-column: 4; grid-row: 1; }
+			.ai-compact [data-fieldname="color"] { grid-column: 5; grid-row: 1; }
+			.ai-compact [data-fieldname="team"] { grid-column: 6; grid-row: 1; }
+			.ai-compact [data-fieldname="style_preview"] { grid-column: 4; grid-row: 2; }
+			.ai-compact [data-fieldname="color_list"] { grid-column: 5; grid-row: 2; }
+			.ai-compact [data-fieldname="team_list"] { grid-column: 6; grid-row: 2; }
+			.ai-compact [data-fieldname="colorway"] { grid-column: 1 / -1; grid-row: 3; }
+			@media (max-width: 991px) {
+				.ai-compact .section-body { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+				.ai-compact [data-fieldname="customer"] { grid-column: 1; grid-row: 1; }
+				.ai-compact [data-fieldname="customer_po_number"] { grid-column: 2; grid-row: 1; }
+				.ai-compact [data-fieldname="order_category"] { grid-column: 3; grid-row: 1; }
+				.ai-compact [data-fieldname="style"] { grid-column: 1; grid-row: 2; }
+				.ai-compact [data-fieldname="color"] { grid-column: 2; grid-row: 2; }
+				.ai-compact [data-fieldname="team"] { grid-column: 3; grid-row: 2; }
+				.ai-compact [data-fieldname="style_preview"] { grid-column: 1; grid-row: 3; }
+				.ai-compact [data-fieldname="color_list"] { grid-column: 2; grid-row: 3; }
+				.ai-compact [data-fieldname="team_list"] { grid-column: 3; grid-row: 3; }
+				.ai-compact [data-fieldname="colorway"] { grid-row: 4; }
+			}
+			@media (max-width: 767px) {
+				.ai-compact .section-body { grid-template-columns: 1fr; }
+				.ai-compact .section-body > * { grid-column: 1 !important; grid-row: auto !important; }
+			}
 		</style>`).appendTo(this.dialog.$body);
+		this.dialog.get_field("customer").$wrapper.closest(".form-section").addClass("ai-compact");
 		this.bind();
 		// a click outside doesn't close the window and lose the entry; the close button does
 		this.dialog.get_close_btn().show();
