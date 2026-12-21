@@ -433,6 +433,12 @@ function color_hex(name) {
 	return "";
 }
 
+// The sizes shown at first in Add Style: S, M, L, XL and 2XL (or XXL where 2XL is not made).
+function default_sizes(all_sizes) {
+	const has = new Set(all_sizes);
+	return ["S", "M", "L", "XL", has.has("2XL") ? "2XL" : "XXL"].filter((s) => has.has(s));
+}
+
 class AddItemsDialog {
 	constructor(frm, all_sizes, edit_style, new_style) {
 		this.frm = frm;
@@ -445,10 +451,10 @@ class AddItemsDialog {
 		const rank = frm.size_order || {};
 		this.all_sizes = [...new Set([...all_sizes, ...used])].sort((a, b) => (rank[a] || 0) - (rank[b] || 0) || a.localeCompare(b));
 		this.sizes = new Set();
-		// sizes of the chosen Size Type, in its order (the field is hidden; every size shows at once)
-		this.type_sizes = [];
+		// the common sizes show at first; Show All Sizes shows the rest, Add Size makes a new one
+		this.type_sizes = default_sizes(this.all_sizes);
 		this.last_type = "";
-		this.show_all = true;
+		this.show_all = false;
 		// one line per color, colorway and team; qty by size, and the order's own rows by size
 		this.lines = [];
 		// teams of the style: every color gets a line for each team
@@ -524,8 +530,7 @@ class AddItemsDialog {
 				},
 				{ fieldtype: "Section Break", label: __("Size") },
 				{
-					// every size shows at once (this.show_all); kept only so a style with many sizes can
-					// still be narrowed down from the console or a future "Add Size" of a given type
+					// not shown: the common sizes come first and Show All Sizes shows the rest
 					fieldname: "size_type", fieldtype: "Link", label: __("Size Type"), options: "Size Type", only_select: 1,
 					hidden: 1,
 					get_query: () => ({ filters: { disabled: 0, customer: ["in", [this.frm.doc.customer || "", ""]] } }),
@@ -552,9 +557,19 @@ class AddItemsDialog {
 		$(`<style>
 			.add-items-dialog .ai-chip { display: inline-flex; align-items: center; gap: 6px; margin: 0 6px 6px 0; padding: 2px 4px 2px 10px; border: 1px solid var(--border-color); border-radius: 12px; background: var(--subtle-fg); font-size: 13px; }
 			.add-items-dialog .ai-chip button, .add-items-dialog .ai-act button { border: 0; background: none; padding: 0 4px; line-height: 1; color: var(--text-muted); }
-			.add-items-dialog .ai-sizes { display: flex; flex-wrap: wrap; gap: 4px 20px; max-height: 190px; overflow-y: auto; }
-			.add-items-dialog .ai-sizes label { display: flex; align-items: center; margin: 0; padding: 3px 0; cursor: pointer; }
-			.add-items-dialog .ai-links { margin-bottom: 8px; display: flex; gap: 6px; flex-wrap: wrap; }
+			/* sizes as buttons of one size on one line, a ticked one filled; Add Size is the last of them */
+			.add-items-dialog .ai-links { margin-bottom: 10px; display: flex; gap: 6px; flex-wrap: wrap; }
+			.add-items-dialog .ai-sizes { display: flex; flex-wrap: wrap; gap: 8px; max-height: 200px; overflow-y: auto; padding: 2px; }
+			.add-items-dialog .ai-sizes label, .add-items-dialog .ai-sizes .ai-add-size { position: relative; display: inline-flex;
+				align-items: center; justify-content: center; min-width: 52px; height: 32px; margin: 0; padding: 0 12px;
+				border: 1px solid var(--border-color); border-radius: var(--border-radius, 6px); background: var(--fg-color);
+				font-size: 13px; font-weight: 500; color: var(--text-color); cursor: pointer; user-select: none; white-space: nowrap; }
+			.add-items-dialog .ai-sizes label:hover { border-color: var(--primary); }
+			.add-items-dialog .ai-sizes input { position: absolute; opacity: 0; width: 0; height: 0; margin: 0; pointer-events: none; }
+			.add-items-dialog .ai-sizes label:has(input:checked) { background: var(--primary); border-color: var(--primary); color: #fff; }
+			.add-items-dialog .ai-sizes label:has(input:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
+			.add-items-dialog .ai-sizes .ai-add-size { border-style: dashed; color: var(--text-muted); font-weight: 400; gap: 4px; }
+			.add-items-dialog .ai-sizes .ai-add-size:hover { border-color: var(--primary); color: var(--primary); }
 			.add-items-dialog .ai-scroll { overflow-x: auto; }
 			.add-items-dialog .ai-grid { border-collapse: collapse; }
 			.add-items-dialog .ai-grid th, .add-items-dialog .ai-grid td { border: 1px solid var(--border-color); padding: 4px 6px; text-align: right; white-space: nowrap; font-size: 13px; }
@@ -841,7 +856,9 @@ class AddItemsDialog {
 	// Sizes of the Size Type and the ticked ones; all of them only when asked for.
 	shown_sizes() {
 		if (this.show_all) return this.all_sizes;
-		return [...this.type_sizes, ...this.all_sizes.filter((s) => this.sizes.has(s) && !this.type_sizes.includes(s))];
+		// the common sizes and every ticked one (a style being edited brings its own), smallest first
+		const keep = new Set([...this.type_sizes, ...this.sizes]);
+		return this.all_sizes.filter((s) => keep.has(s));
 	}
 
 	// One size after another: the window stays open until it is closed with ×.
@@ -1051,12 +1068,10 @@ class AddItemsDialog {
 		const shown = this.shown_sizes();
 		const link = (action, label) => `<button type="button" class="btn btn-default btn-xs" data-sizes="${action}">${label}</button>`;
 		this.wrapper("size_list").html(
-			`${this.last_type || this.show_all ? "" : `<div class="text-muted" style="margin-bottom:6px">${__("Select a Size Type to see its sizes.")}</div>`}
-			<div class="ai-links">${shown.length ? link("all", __("Select All")) + link("none", __("Clear")) : ""}${this.show_all ? "" : link("show", __("Show All Sizes"))}</div>
+			`<div class="ai-links">${shown.length ? link("all", __("Select All")) + link("none", __("Clear")) : ""}${this.show_all ? link("few", __("Show Fewer Sizes")) : link("show", __("Show All Sizes"))}</div>
 			<div class="ai-sizes">${shown
 				.map((s) => `<label><input type="checkbox" data-size="${encodeURIComponent(s)}" ${this.sizes.has(s) ? "checked" : ""}>${esc(s)}</label>`)
-				.join("")}</div>
-			${frappe.model.can_create("Size") ? `<button type="button" class="btn btn-default btn-xs ai-add-size" style="margin-top:8px">${frappe.utils.icon("add", "xs")} ${__("Add Size")}</button>` : ""}`
+				.join("")}${frappe.model.can_create("Size") ? `<button type="button" class="ai-add-size">+ ${__("Add Size")}</button>` : ""}</div>`
 		);
 		this.draw_grid();
 	}
@@ -1154,6 +1169,7 @@ class AddItemsDialog {
 		$body.on("click", "[data-sizes]", (e) => {
 			const action = $(e.currentTarget).attr("data-sizes");
 			if (action === "show") this.show_all = true;
+			else if (action === "few") this.show_all = false;
 			else this.sizes = new Set(action === "all" ? this.shown_sizes() : []);
 			this.draw();
 		});
