@@ -117,7 +117,16 @@ function compact_header(frm) {
 			.co-compact [data-fieldname="order_date"] { order: 3; } .co-compact [data-fieldname="ship_date"] { order: 4; }
 			.co-compact [data-fieldname="order_category"] { order: 5; } .co-compact [data-fieldname="status"] { order: 6; }
 			.co-compact [data-fieldname="designer"] { order: 7; }
-			.co-compact [data-fieldname="urgent"] { order: 8; align-self: end; margin-bottom: 26px; white-space: nowrap; }
+			/* Urgent's label sits on the labels' line, its box on the boxes' line, like the fields beside it */
+			.co-compact [data-fieldname="urgent"] { order: 8; white-space: nowrap; }
+			.co-compact [data-fieldname="urgent"] .checkbox { margin: 0; }
+			.co-compact [data-fieldname="urgent"] label { display: flex; flex-direction: column; align-items: center; gap: 0; margin: 0; padding: 0; }
+			.co-compact [data-fieldname="urgent"] .label-area { order: -1; font-size: var(--text-sm, 13px); color: var(--text-muted);
+				line-height: 1.5; margin: 2px 0 var(--margin-xs, 4px) 0; padding: 0; }
+			.co-compact [data-fieldname="urgent"] .input-area, .co-compact [data-fieldname="urgent"] .disp-area { display: flex !important;
+				align-items: center; height: var(--input-height, 32px); }
+			.co-compact [data-fieldname="urgent"] .disp-area[style*="none"] { display: none !important; }
+			.co-compact [data-fieldname="urgent"] input { margin: 0 !important; }
 			@media (max-width: 1199px) { .co-compact .section-body { grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 24px; } }
 			@media (max-width: 767px) { .co-compact .section-body { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 		</style>`).appendTo("head");
