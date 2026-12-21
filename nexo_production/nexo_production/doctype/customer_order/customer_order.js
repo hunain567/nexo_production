@@ -616,6 +616,9 @@ class AddItemsDialog {
 			.add-items-dialog .modal-dialog { margin-top: 12px; margin-bottom: 12px; }
 			.add-items-dialog .modal-content { max-height: calc(100vh - 24px); display: flex; flex-direction: column; }
 			.add-items-dialog .modal-header, .add-items-dialog .modal-footer { flex: 0 0 auto; }
+			/* a slim title bar and button bar, so the body gets the room */
+			.add-items-dialog .modal-header { padding-top: 8px; padding-bottom: 8px; min-height: 0; }
+			.add-items-dialog .modal-footer { padding-top: 8px; padding-bottom: 8px; }
 			.add-items-dialog .modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 			/* photo and its buttons side by side, so the pane is no taller than the fields beside it */
 			.add-items-dialog .ai-style-box { display: flex; gap: 10px; align-items: flex-start; }
@@ -1146,8 +1149,7 @@ class AddItemsDialog {
 					.join("")}</tbody>
 				${sized ? `<tfoot><tr><td class="ai-name ai-total">${__("Total")}</td>${colorways ? "<td></td>" : ""}${teams ? "<td></td>" : ""}
 					${this.grid_sizes.map((s, x) => `<td class="ai-total" data-col-total="${x}"></td>`).join("")}<td class="ai-total" data-grand-total></td><td></td></tr></tfoot>` : ""}
-			</table></div>
-			<div class="text-muted small" style="margin-top:8px">${__("Quantities can be pasted from Excel. A color or size taken out here is removed from this style in the order.")}</div>`);
+			</table></div>`);
 		if (sized) this.show_totals();
 	}
 
