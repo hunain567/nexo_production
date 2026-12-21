@@ -383,7 +383,7 @@ function load_style_info(frm, styles) {
 	if (!missing.length) return Promise.resolve(false);
 	missing.forEach((s) => (info[s] = {}));
 	return frappe.db
-		.get_list("Style", { filters: { name: ["in", missing] }, fields: ["name", "style_name", "dress_category", "gender", "image"], limit: 0 })
+		.get_list("Style", { filters: { name: ["in", missing] }, fields: ["name", "style_name", "dress_category", "gender", "image", "description"], limit: 0 })
 		.then((rows) => {
 			rows.forEach((r) => Object.assign(info[r.name], r));
 			return true;
@@ -433,6 +433,12 @@ function color_hex(name) {
 		if (ctx.fillStyle !== "#010203") return ctx.fillStyle.startsWith("#") ? ctx.fillStyle : "";
 	}
 	return "";
+}
+
+// The text of a Text Editor value, its paragraphs on lines of their own.
+function plain_text(html) {
+	const text = cstr(html).replace(/<\/p>|<br\s*\/?>/gi, "\n");
+	return $("<div>").html(text).text().replace(/\n{2,}/g, "\n").trim();
 }
 
 // The sizes shown at first in Add Style: S, M, L, XL and 2XL (or XXL where 2XL is not made).
@@ -524,6 +530,13 @@ class AddItemsDialog {
 					get_route_options_for_new_doc: () => ({ customer: this.frm.doc.customer }),
 					onchange: () => this.style_changed(),
 				},
+				{
+					// the Style's own Description: written here, it is saved on the Style
+					fieldname: "style_description", fieldtype: "Small Text", label: __("Description"),
+					depends_on: "eval:doc.style",
+					read_only: frappe.model.can_write("Style") ? 0 : 1,
+					onchange: () => this.save_description(),
+				},
 				{ fieldname: "style_preview", fieldtype: "HTML" },
 				{ fieldtype: "Column Break" },
 				{
@@ -603,15 +616,20 @@ class AddItemsDialog {
 			.add-items-dialog .ai-left { flex: 1 1 auto; min-width: 0; }
 			/* the Style and the photo's buttons on the left of the pane, the photo on its right: the pane is no
 			   taller than the two lines of fields */
-			.add-items-dialog .ai-right { flex: 0 0 330px; display: grid; grid-template-columns: minmax(0, 1fr) 130px;
-				column-gap: 12px; align-items: start; padding-left: 20px; border-left: 1px solid var(--border-color); }
+			.add-items-dialog .ai-right { flex: 0 0 380px; display: grid; grid-template-columns: minmax(0, 1fr) 130px;
+				column-gap: 12px; align-items: start; padding: 0 0 10px 20px; border-left: 1px solid var(--border-color); }
 			.add-items-dialog .ai-right .frappe-control { margin-bottom: 8px; }
 			.add-items-dialog .ai-right [data-fieldname="style"] { grid-column: 1; grid-row: 1; }
+			.add-items-dialog .ai-right [data-fieldname="style_description"] { grid-column: 1; grid-row: 2; }
+			/* two lines, its name inside the box, so the pane stays as short as the fields beside it */
+			.add-items-dialog .ai-right [data-fieldname="style_description"] .control-label { display: none; }
+			.add-items-dialog .ai-right [data-fieldname="style_description"] textarea { height: 52px !important; min-height: 52px; resize: vertical; }
 			/* no photo yet (no style chosen): the Style takes the whole pane */
 			.add-items-dialog .ai-right:not(:has(.ai-photo)) [data-fieldname="style"] { grid-column: 1 / -1; }
 			.add-items-dialog .ai-right [data-fieldname="style_preview"], .add-items-dialog .ai-right .ai-style-box { display: contents; }
-			.add-items-dialog .ai-right .ai-style-box > a, .add-items-dialog .ai-right .ai-style-box > .ai-no-photo { grid-column: 2; grid-row: 1 / span 2; }
-			.add-items-dialog .ai-right .ai-style-actions { grid-column: 1; grid-row: 2; flex-direction: row; flex-wrap: wrap; }
+			.add-items-dialog .ai-right .ai-style-box > a, .add-items-dialog .ai-right .ai-style-box > .ai-no-photo { grid-column: 2; grid-row: 1 / span 3; }
+			.add-items-dialog .ai-right .ai-style-actions { grid-column: 1; grid-row: 3; flex-direction: row; flex-wrap: nowrap; }
+			.add-items-dialog .ai-right .ai-style-actions .btn { flex: 1 1 0; white-space: nowrap; }
 			/* the window stays inside the screen: its buttons always show, only its body scrolls when long */
 			.add-items-dialog .modal-dialog { margin-top: 12px; margin-bottom: 12px; }
 			.add-items-dialog .modal-content { max-height: calc(100vh - 24px); display: flex; flex-direction: column; }
@@ -653,6 +671,7 @@ class AddItemsDialog {
 		</style>`).appendTo(this.dialog.$body);
 		this.dialog.get_field("customer").$wrapper.closest(".form-section").addClass("ai-compact");
 		this.split_layout();
+		this.dialog.fields_dict.style_description.$input.attr("placeholder", __("Description"));
 		this.bind();
 		// a click outside doesn't close the window and lose the entry; the close button does
 		this.dialog.get_close_btn().show();
@@ -694,7 +713,21 @@ class AddItemsDialog {
 		const $split = $(`<div class="ai-split"><div class="ai-left"></div><div class="ai-right"></div></div>`);
 		$split.insertBefore($first);
 		$first.appendTo($split.find(".ai-left"));
-		$split.find(".ai-right").append(this.wrapper("style"), this.wrapper("style_preview"));
+		$split.find(".ai-right").append(this.wrapper("style"), this.wrapper("style_description"), this.wrapper("style_preview"));
+	}
+
+	// The Description typed here goes on the Style, for every order of it.
+	save_description() {
+		const style = this.style;
+		const info = (this.frm.style_info || {})[style];
+		const text = (this.dialog.get_value("style_description") || "").trim();
+		if (!style || !info || !info.name || text === plain_text(info.description)) return;
+		// taken as saved at once, so the second change event of the same edit saves nothing
+		const before = info.description;
+		info.description = text;
+		frappe.db.set_value("Style", style, "description", text).catch(() => (info.description = before)).then(() => {
+			frappe.show_alert({ message: __("Description saved on Style {0}.", [frappe.utils.escape_html(style)]), indicator: "green" });
+		});
 	}
 
 	// The style's photo, with what can be done about them without leaving the window.
@@ -718,6 +751,8 @@ class AddItemsDialog {
 			this.wrapper("style_preview").html(
 				photo || actions ? `<div class="ai-style-box">${photo}${actions ? `<div class="ai-style-actions">${actions}</div>` : ""}</div>` : ""
 			);
+			// the input only: setting the value would save it back to the Style
+			this.dialog.fields_dict.style_description.set_input(d.name ? plain_text(d.description) : "");
 		};
 		show();
 		if (style) load_style_info(this.frm, [style]).then((fetched) => fetched && show());
